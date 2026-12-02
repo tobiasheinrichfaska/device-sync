@@ -174,7 +174,9 @@ the 64-byte P1363 form (r, s), 86 base64url characters. Signing normalises to **
 becomes n - s; n is the order of the P-256 group, `FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551`),
 and verification refuses a high s, because (r, n - s) also verifies and would give a signed change a
 second spelling. Verification is strict: a signature that is not canonical base64url (one spelling
-per signature), not 64 bytes, high-s, or not valid is simply `false`.
+per signature), not 64 bytes, high-s, or not valid is simply `false`. A text with a **lone surrogate** has no
+UTF-8 form (an encoder would silently write U+FFFD, so two different texts would carry one signature):
+`signText` throws a `TypeError` for it (as `canonical` does) and `verifyText` answers `false`.
 
 **Signed text of a change** (`changeSigningText(appId, change, dataSet)`):
 
@@ -1139,8 +1141,11 @@ is one SHA-256 per slot that opened.
 | `maxFans`          | 64 slots     | Readers plus padding; rounded down to a multiple of 8, 8 to 4 096      |
 
 A partial override (`resolveEnvelopeLimits`) takes own, safe, non-negative integers only; anything else keeps
-the default. The largest content that can fit is a little under 8 250 bytes (3/4 of the size limit, less
-the fixed members and the fan).
+the default. The largest content that fits depends on the number of readers: with the default limits and ONE reader it is
+about 5 600 bytes (5 619 with short ids) (the wire text is base64url of the sealed content, 4/3 larger, plus the header, the ephemeral
+key, the nonce and the fan of slots, which grows with the readers up to `maxFans`). More readers, a longer
+device id or channel name leave less room. The tests pin the exact boundary for one reader
+(`tests/core/envelope.test.ts`).
 
 ### What the envelope hides, and what it does not
 
@@ -1238,6 +1243,14 @@ stay) and forgotten with its day after `postDays`. At most `maxReceipts` receipt
 app checks the signature and the right before it passes the receipt on. A compromised device that is
 allowed to acknowledge can make carriers drop envelopes early (a denial of service, nothing more).
 `readReceipts` reads receipts from untrusted data strictly (fresh copies).
+
+The receipt record in the app's data (`writeReceiptRecord`, `receiptsOf`): one field per day with the sorted ids of
+that day. One field of the log holds at most 200 ids (default limits), so a day with more ids continues in the same
+field of the next record of the device (`device~1`, ...): at most `maxReceiptIds` (400) ids a day in all. Ids once
+written stay (no flapping); new ids are added in sorted order until the day is full, the rest is not acknowledged
+and its envelopes stay with the carriers until they expire. `receiptsOf(replica, { mayAcknowledge })` applies the
+app's predicate to the authors before the `maxReceipts` cut, so a writer the app does not accept cannot take the
+places of accepted ones.
 
 ### Check values
 

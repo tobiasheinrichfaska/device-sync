@@ -168,3 +168,47 @@ describe('parseDeadline', () => {
     expect(() => setDeadlineMs(good, 1)).toThrow(RangeError);
   });
 });
+
+describe('an unusable clock reading fails closed', () => {
+  const good = deadlineStart('A', T0, 10 * DAY);
+  const bad = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1.5, -1];
+  const locked = checkDeadline(good, T0 + 11 * DAY).state;
+  it('checkDeadline reports locked and changes nothing', () => {
+    for (const now of bad) {
+      const v = checkDeadline(good, now);
+      expect(v.locked, String(now)).toBe(true);
+      expect(v.state).toBe(good);
+      expect(v.until).toBeUndefined();
+      const again = checkDeadline(locked, now);
+      expect(again.locked).toBe(true);
+      expect(again.reason).toBe('deadline');
+    }
+  });
+  it('contactDeadline lifts and renews nothing', () => {
+    for (const now of bad) {
+      for (const created of [now, T0 + 12 * DAY]) {
+        const r = contactDeadline(locked, contact('b', now, { created }));
+        expect(r.counts, String(now)).toBe(false);
+        expect(r.state).toBe(locked);
+        expect(r.reason).toBe('clock');
+      }
+    }
+  });
+  it('a removal still locks, with the last good reading as `since`', () => {
+    for (const now of bad) {
+      const r = contactDeadline(good, contact('b', now, { removed: true }));
+      expect(r.state.lock).toEqual({ reason: 'removed', since: good.used });
+      expect(parseDeadline(r.state)).toBeDefined();
+    }
+  });
+  it('setDeadlineMs with `now` observes the old limit first; a bad `now` throws', () => {
+    const late = T0 + 11 * DAY;
+    // without `now` a longer limit hides an expiry nobody noticed yet
+    expect(checkDeadline(setDeadlineMs(good, 30 * DAY), late).locked).toBe(false);
+    // with `now` the lock of the old limit stays
+    const kept = setDeadlineMs(good, 30 * DAY, late);
+    expect(kept.lock?.reason).toBe('deadline');
+    expect(checkDeadline(kept, late).locked).toBe(true);
+    for (const now of bad) expect(() => setDeadlineMs(good, 30 * DAY, now)).toThrow(RangeError);
+  });
+});

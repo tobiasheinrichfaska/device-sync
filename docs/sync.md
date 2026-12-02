@@ -223,6 +223,17 @@ of them changes anything. At most `maxNoticesPerStep` notices are judged per ste
 A notice is only taken from a peer (the transport filter above); a relay or a stranger that forges one
 gets `unknown-sender` before anything is read.
 
+**Limits of the proof.** (1) A voucher can write into an entry again and again (renames): when the writes
+that prove a removal come to more than `maxChanges` (2000), the notice is never built (`notice-too-large`) for
+as long as those writes stay in the entry, and nothing can be done about it from the package (only the
+newest write of a field matters to the value, but the receiver's judgement needs the signed chain of the
+vouching devices and the sender cannot tell which older write it can leave out). The removed device then
+learns of its removal only through the app's lock by time; `tests/trust/removal.test.ts` pins this. (2) The
+notice is judged against the receiver's own replica plus the notice: a notice that was true when it was sent
+can say `no-proof` at a receiver whose replica holds later writes that change the outcome (a stale notice),
+and it never overrides what the receiver's replica shows. Every trusted device that sees the removal sends
+it again at `retellMs`, so a stale one is followed by a current one.
+
 **The app** feeds `report.notice` to the lock: `lockRemovedBy(lockState, report.notice)` locks the device
 for good with the reason `removed`. The step keeps the proof in RAM only: after a restart, the stored lock
 state is what keeps the device shut, so an app that cannot read it must treat the device as locked. The
@@ -243,6 +254,12 @@ gapless prefix and at least one applicable group (progress guarantee). If its fr
 most `maxDropsPerStep` relay calls are made per step, one frame per recipient per call; the rest of the
 queue waits for the next step. Every message dropped is at most the relay's `maxContentBytes` (a test
 watches every drop).
+
+A cut answer is the same prefix of the sender's log for the same stand: when the receiver refuses or cannot
+take that prefix (a hook that does not apply it, a limit of its own, a hostile piece), the next round asks the
+same question and gets the same prefix again, so a refused prefix can be refused repeatedly (bounded by
+`maxAsksPerWindow` and the round limits, never by progress). The app decides what to do with a peer whose
+prefix is refused again and again (stop exchanging with it, raise the receiver's limits).
 
 | Limit                  | Default   | Meaning                                                                                        |
 | ---------------------- | --------- | ---------------------------------------------------------------------------------------------- |

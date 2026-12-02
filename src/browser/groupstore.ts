@@ -48,9 +48,33 @@ export async function generateWrapKey(
  * a sealed state means the old wrap key vanished: that state can never be opened again (treat it like
  * a lost key store: ask the other devices for the keys again, `docs/browser.md`).
  */
-export async function loadOrCreateWrapKey(
+export function loadOrCreateWrapKey(
   store: KeyStore,
   name: string = RECORD_NAMES.groupWrapKey,
+  cryptoHolder?: SubtleHolderLike,
+): Promise<BrowserResult<{ key: CryptoKey; created: boolean }, StoreReason | WrapKeyReason>> {
+  // Calls on one store (one name) wait in line, so two callers of one tab agree on one key.
+  const lines = LINES.get(store) ?? new Map<string, Promise<unknown>>();
+  LINES.set(store, lines);
+  const run = (lines.get(name) ?? Promise.resolve()).then(() =>
+    loadOrCreateOnce(store, name, cryptoHolder),
+  );
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  lines.set(name, tail);
+  void tail.then(() => {
+    if (lines.get(name) === tail) lines.delete(name);
+  });
+  return run;
+}
+
+const LINES = new WeakMap<KeyStore, Map<string, Promise<unknown>>>();
+
+async function loadOrCreateOnce(
+  store: KeyStore,
+  name: string,
   cryptoHolder?: SubtleHolderLike,
 ): Promise<BrowserResult<{ key: CryptoKey; created: boolean }, StoreReason | WrapKeyReason>> {
   const got = await store.getWrapKey(name);
@@ -59,7 +83,13 @@ export async function loadOrCreateWrapKey(
   const made = await generateWrapKey(cryptoHolder);
   if (!made.ok) return made;
   const put = await store.putWrapKey(name, made.value);
-  return put.ok ? pass({ key: made.value, created: true }) : put;
+  if (!put.ok) return put;
+  // Read back what the store holds: a tab that wrote at the same moment may have won, and every caller
+  // must end with the key that is really stored (a sealed state is only opened by that one).
+  const stored = await store.getWrapKey(name);
+  if (!stored.ok) return stored;
+  if (!stored.value) return fail('failed');
+  return pass({ key: stored.value, created: true });
 }
 
 /** The record name of the sealed state of one data set (a hash: any data set name is a valid record name). */

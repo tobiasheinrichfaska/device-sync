@@ -36,6 +36,9 @@ export function readAccess(
   return { app: m[1] as string, device: m[2] as string, endS };
 }
 
+/** The UTC day `YYYY-MM-DD` of a time in seconds. */
+const dayOfSeconds = (s: number): string => new Date(s * 1000).toISOString().slice(0, 10);
+
 /** An invitation `e1.<app>.<end>.<random>.<mac>`: its app, or undefined. */
 export function readInvitation(text: unknown): { readonly app: string } | undefined {
   if (typeof text !== 'string' || text.length > 200) return undefined;
@@ -61,6 +64,8 @@ export function readEnrolAnswer(text: unknown, appId: string): EnrolAnswer | und
   if (!isDevice(geraet) || !isCalendarDay(bis) || typeof zugang !== 'string') return undefined;
   const a = readAccess(zugang);
   if (!a || a.app !== appId || a.device !== geraet) return undefined;
+  // `bis` is the end day of the access that came with it
+  if (bis !== dayOfSeconds(a.endS)) return undefined;
   return { device: geraet, access: zugang, until: bis };
 }
 
@@ -76,6 +81,7 @@ export function readRenewAnswer(
   if (!isCalendarDay(bis) || typeof zugang !== 'string') return undefined;
   const a = readAccess(zugang);
   if (!a || a.app !== appId || a.device !== device) return undefined;
+  if (bis !== dayOfSeconds(a.endS)) return undefined;
   return { access: zugang, until: bis };
 }
 
@@ -181,6 +187,8 @@ export interface CollectAnswer {
   /** Only ids that were asked about, each once. */
   readonly present: readonly string[];
   readonly more: boolean;
+  /** Set by the client (never read from the relay) when the call was repeated after an unclear outcome. */
+  readonly retried?: true;
 }
 
 /**

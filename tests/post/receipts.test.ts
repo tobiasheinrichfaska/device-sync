@@ -117,6 +117,53 @@ describe('the receipt record', () => {
     expect(list.every((x) => x.ids.length <= 50)).toBe(true);
   });
 
+  it('`mayAcknowledge` is applied before the `maxReceipts` cut: a low-id junk writer cannot crowd out', () => {
+    let office = rec(emptyReplica('office'), [{ id: id(1), day: TODAY }]);
+    const junk = rec(emptyReplica('aaa'), [{ id: id(2), day: TODAY }]);
+    office = merge(office, junk.log).replica;
+    const limits = { maxReceipts: 1 };
+    // without the predicate the junk writer takes the only slot
+    expect(receiptsOf(office, { limits }).map((r) => r.by)).toEqual(['aaa']);
+    expect(
+      receiptsOf(office, { limits, mayAcknowledge: (by) => by === 'office' }).map((r) => r.by),
+    ).toEqual(['office']);
+    expect(
+      receiptsOf(office, {
+        mayAcknowledge: () => {
+          throw new Error('x');
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it('a day with 400 ids keeps all of them in two records, stable, and never flaps', () => {
+    const many = Array.from({ length: 400 }, (_, i) => ({
+      id: Buffer.from(
+        Uint8Array.from({ length: 16 }, (_, j) => (j === 0 ? i & 255 : j === 1 ? i >> 8 : 7)),
+      ).toString('base64url'),
+      day: TODAY,
+    }));
+    let r = rec(emptyReplica('office'), many);
+    const total = (x: Replica): string[] =>
+      Object.values(x.collections[RECEIPT_COLLECTION] ?? {}).flatMap(
+        (c) => (c.fields[TODAY]?.value as string[]) ?? [],
+      );
+    expect([...total(r)].sort()).toEqual(many.map((m) => m.id).sort());
+    expect(Object.keys(r.collections[RECEIPT_COLLECTION] ?? {}).sort()).toEqual([
+      'office',
+      'office~1',
+    ]);
+    // every id is read back as the office's receipt
+    expect(receiptsOf(r).flatMap((x) => x.ids).length).toBe(400);
+    // writing the same again, or a lower id later, changes nothing for the ids already held
+    const again = writeReceiptRecord(r, many.slice(0, 5), TODAY, { time: 2 });
+    expect(again).toMatchObject({ ok: true, written: false });
+    const extra = { id: Buffer.from(new Uint8Array(16)).toString('base64url'), day: TODAY };
+    r = rec(r, [extra]);
+    expect(total(r).length).toBe(400);
+    expect(total(r)).not.toContain(extra.id);
+  });
+
   it('end to end: a carrier that holds the envelope drops it once an allowed device receipted it', () => {
     const e = fakeEnvelope(TODAY, 1);
     const box = addEnvelopes('demo', EMPTY_MAILBOX, [e], TODAY);

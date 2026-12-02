@@ -31,7 +31,7 @@ are (a decision that knew the heads settles the notice too). Scope the review to
 
 ```ts
 const config: ReviewConfig = {
-  isApprover: (device) => roleOf(device) === 'office', // the only app-specific question
+  isApprover: (device) => view.trusted(device) && roleOf(device) === 'office', // the only app-specific question
   reviewed: (collection) => collection !== 'times', // default: every collection
   hiddenField: 'deleted', // the soft-delete field, default DELETED_FIELD
 };
@@ -48,6 +48,11 @@ correctValue(replica, request, value, config, { origin }); // "correct"
 approveAll(replica, requests, config, { select, origin }); // "take all"
 takeApproverValue(replica, conflict, value, config, { origin }); // pick one of several approved values
 ```
+
+`isApprover` must ask `view.trusted(device)` (the trust layer's `rightsView`) as well as the role: the role is
+read from the device's own entry, which a removed device (or one that fell out of trust) still carries, and an
+entry is raw self-declared data (`listDevices`), never authorization. Without the trust check a removed
+approver keeps deciding.
 
 `isApprover` must be a pure function of the device and of state that every device derives alike from the
 log (for example a role from the trust layer); a throwing answer counts as `false`. Two devices that hold

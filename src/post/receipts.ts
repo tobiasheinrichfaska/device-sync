@@ -34,15 +34,27 @@ export interface ReceiptOptions {
   /** The collection of the record (default `RECEIPT_COLLECTION`). */
   readonly collection?: string;
   readonly limits?: Partial<PostLimits>;
+  /**
+   * `receiptsOf` only: which devices' receipts are wanted. It is asked once per author BEFORE the
+   * `maxReceipts` cut, so a device the app does not accept (a junk writer with a low id) cannot crowd
+   * accepted receipts out. A throwing predicate counts as "no". Without it every author counts.
+   */
+  readonly mayAcknowledge?: (by: string) => boolean;
 }
+
+/** The id of the `k`-th record of a device's receipts: the first is the device itself, then `device~1`, ... */
+const recordOf = (device: string, k: number): string => (k === 0 ? device : `${device}~${k}`);
 
 /**
  * This device's receipt for the envelopes it took in (`taken`: id and day of each) as a write into its
- * own record: one field per day of the window with the sorted ids of that day (at most `maxReceiptIds`
- * and what one field of the log may hold: 200 with the default limits),
- * days that left the window cleared (null). Nothing is written when the record already stands so
- * (`{ ok: true, replica, written: false }`). Ids of earlier writes of the same day are kept (a receipt
- * grows), ones of days outside the window are not.
+ * own records: one field per day of the window with the sorted ids of that day, days that left the
+ * window cleared (null). One field of the log holds at most `perDay` ids (200 with the default limits),
+ * so a day with more ids continues in the same field of the next record (`device~1`, ...): up to
+ * `maxReceiptIds` ids a day (400 by default) in all, spread over `ceil(maxReceiptIds / perDay)` records.
+ * Ids of earlier writes are kept (a receipt only grows, nothing flaps); new ids are added in sorted
+ * order until the day holds `maxReceiptIds`, the rest of that day is not acknowledged (the carriers
+ * keep those envelopes until they expire). Nothing is written when the records already stand so
+ * (`{ ok: true, replica, written: false }`); ones of days outside the window are not kept.
  */
 export function writeReceiptRecord(
   replica: Replica,
@@ -60,30 +72,63 @@ export function writeReceiptRecord(
     1,
     Math.min(lim.maxReceiptIds, log.maxEntries, Math.floor((log.maxValueChars - 2) / 26)),
   );
-  const record = replica.collections[collection]?.[replica.device];
-  const old = (day: string): readonly string[] => {
-    const value = record?.fields[day]?.value;
+  const parts = Math.max(1, Math.ceil(lim.maxReceiptIds / perDay));
+  const capacity = Math.min(lim.maxReceiptIds, parts * perDay);
+  const records = Array.from(
+    { length: parts },
+    (_, k) => replica.collections[collection]?.[recordOf(replica.device, k)],
+  );
+  const oldPart = (day: string, k: number): readonly string[] => {
+    const value = records[k]?.fields[day]?.value;
     return Array.isArray(value) ? (value as unknown[]).filter(isId) : [];
   };
-  const days = new Map<string, Set<string>>();
+  const old = (day: string): string[] =>
+    records.flatMap((_, k) => oldPart(day, k)).filter((x, i, all) => all.indexOf(x) === i);
+  const fresh = new Map<string, Set<string>>();
   for (const { id, day } of taken) {
     if (!isId(id) || !isDay(day) || !inWindow(day, today, lim)) continue;
-    if (!days.has(day)) days.set(day, new Set(old(day)));
-    days.get(day)?.add(id);
+    if (!fresh.has(day)) fresh.set(day, new Set());
+    fresh.get(day)?.add(id);
   }
-  const fields: Record<string, unknown> = {};
-  for (const [day, ids] of days) {
-    const sorted = [...ids].sort().slice(0, perDay);
-    if (JSON.stringify(old(day)) !== JSON.stringify(sorted)) fields[day] = sorted;
-  }
-  for (const [name, field] of Object.entries(record?.fields ?? {})) {
-    if (!days.has(name) && field.value !== null && (!isDay(name) || !inWindow(name, today, lim))) {
-      fields[name] = null;
+  const fields: Record<string, unknown>[] = records.map(() => ({}));
+  const fieldsOf = (k: number): Record<string, unknown> => fields[k] ?? {};
+  for (const [day, ids] of fresh) {
+    const kept = old(day);
+    const have = new Set(kept);
+    const added = [...ids].filter((x) => !have.has(x)).sort();
+    const all = [...kept, ...added.slice(0, Math.max(0, capacity - kept.length))];
+    for (let k = 0; k < parts; k++) {
+      const chunk = all.slice(k * perDay, (k + 1) * perDay).sort();
+      if (
+        JSON.stringify(oldPart(day, k)) !== JSON.stringify(chunk) &&
+        (chunk.length > 0 || k === 0)
+      )
+        (fields[k] as Record<string, unknown>)[day] = chunk;
     }
   }
-  if (Object.keys(fields).length === 0) return { ok: true, replica, written: false };
-  const out = write(replica, collection, replica.device, fields, origin, options);
-  return out.ok ? { ...out, written: true } : out;
+  records.forEach((record, k) => {
+    for (const [name, field] of Object.entries(record?.fields ?? {})) {
+      if (
+        !fresh.has(name) &&
+        field.value !== null &&
+        (!isDay(name) || !inWindow(name, today, lim))
+      ) {
+        (fields[k] as Record<string, unknown>)[name] = null;
+      }
+    }
+  });
+  let next = replica;
+  let written = false;
+  for (let k = 0; k < parts; k++) {
+    if (Object.keys(fieldsOf(k)).length === 0) continue;
+    const out = write(next, collection, recordOf(replica.device, k), fieldsOf(k), origin, options);
+    if (!out.ok) return out;
+    next = out.replica;
+    written = true;
+  }
+  return written
+    ? { ok: true, replica: next, written: true }
+    : { ok: true, replica, written: false };
 }
 
 /**
@@ -92,7 +137,8 @@ export function writeReceiptRecord(
  * fields it wrote. Records that were finally deleted, fields that are not a day, and values that are
  * not a list of ids count for nothing. At most `maxReceipts` receipts of at most `maxReceiptIds` ids
  * (the rest is left out; the next step brings it again). Sorted, so the answer does not depend on
- * the order of the log.
+ * the order of the log. With `options.mayAcknowledge` only the authors it accepts are read, and the cut
+ * is made after that.
  */
 export function receiptsOf(replica: Replica, options: ReceiptOptions = {}): Receipt[] {
   const lim = resolvePostLimits(options.limits);
@@ -108,7 +154,16 @@ export function receiptsOf(replica: Replica, options: ReceiptOptions = {}): Rece
     }
   }
   const out: Receipt[] = [];
+  const accepts = (by: string): boolean => {
+    if (!options.mayAcknowledge) return true;
+    try {
+      return options.mayAcknowledge(by) === true;
+    } catch {
+      return false;
+    }
+  };
   for (const [by, ids] of [...byAuthor].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!accepts(by)) continue;
     const list = [...ids].sort();
     for (let i = 0; i < list.length && out.length < lim.maxReceipts; i += lim.maxReceiptIds) {
       out.push({ by, ids: list.slice(i, i + lim.maxReceiptIds) });

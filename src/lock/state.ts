@@ -327,13 +327,23 @@ export const lockRemovedBy = (
 
 /**
  * This device's own deadline (e.g. a private device: shorter). A lock that stands stays; `warnDays`
- * must not exceed `maxDays`.
+ * must not exceed `maxDays`. Pass `now` (the device clock) so the old limit is observed first (`lockObserve`):
+ * otherwise a longer limit set before the app looked again undoes an expiry that had already happened; without
+ * `now` the caller must have stored `lockObserve`'s state just before.
  */
-export function lockSetDays(state: LockState, maxDays: number, warnDays: number): LockResult {
+export function lockSetDays(
+  state: LockState,
+  maxDays: number,
+  warnDays: number,
+  now?: number,
+): LockResult {
+  if (now !== undefined && !isTime(now)) return { ok: false, reason: 'bad-input' };
   if (!isDays(maxDays) || !isDays(warnDays) || warnDays > maxDays) {
     return { ok: false, reason: 'bad-config' };
   }
-  return { ok: true, state: { ...state, maxDays, warnDays } };
+  // A longer limit must not undo an expiry that was not noticed yet: with `now` the old limit is observed first.
+  const base = now === undefined ? state : lockObserve(state, now);
+  return { ok: true, state: { ...base, maxDays, warnDays } };
 }
 
 /** The app says it erased what the lock asked for. */

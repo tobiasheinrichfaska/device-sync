@@ -51,6 +51,17 @@ is the caller's check (trust layer: `deviceStatus`); it only passes a contact it
 `lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock; without it
 only a new `lockStart` does (the server variant: a locked device is wiped at its next contact).
 
+## Changing the limit
+
+`lockSetDays(state, maxDays, warnDays, now?)` changes this device's own limit. A longer limit set before the app
+looked at the clock again would undo an expiry that had already happened, so pass `now`: the old limit is then
+observed first (`lockObserve`) and the expiry or clock lock stays. Without `now` the caller must have stored
+`lockObserve`'s state just before. A `now` that is not a time is refused (`bad-input`). The contact deadline of
+the trust layer (`src/trust/deadline.ts`) works the same way: `setDeadlineMs(state, ms, now?)`; its
+`checkDeadline` and `contactDeadline` fail closed on a `now` that is not a usable time (nothing is renewed or
+lifted), and the `removed` flag of `contactDeadline` must come from a proof the trust layer judged
+(`judgeRemovalNotice`), never from unchecked data.
+
 ## Removal
 
 `lockRemoved(state)` locks the device for good with the reason `removed`: only a new `lockStart` helps. The

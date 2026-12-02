@@ -1,6 +1,6 @@
 # Browser layer: key storage, one listener per device, camera and audio
 
-**New, not yet reviewed, and never run in a real browser.** This document says what `src/browser/` builds,
+**New, not yet reviewed, and only exercised in real Chromium by the opt-in `npm run test:browser` suite (24 tests, headless, no real camera, microphone or other browsers).** This document says what `src/browser/` builds,
 what it does not protect, and the numbers and codes the tests hold the code to
 (`tests/browser/docs.test.ts`). Everything was tested against small fakes written for this repository (an
 in-memory IndexedDB, a Web Locks manager, a broadcast channel, a virtual clock, a `MediaDevices` with counted
@@ -113,7 +113,9 @@ them `corrupt`).
 - **A vanished wrap key.** `loadOrCreateWrapKey` answers `created: true` when it made a new key. If a sealed
   record of the app already exists, the old key is gone and that record never opens (`cannot-open`): treat it
   as a lost key store for the group keys (delete the record, ask the other devices for grants again). This
-  layer never decides that for the app.
+  layer never decides that for the app. Calls on one store wait in line and the key is read back after it was
+  written, so two concurrent callers (also of two tabs, as far as the store's last write goes) end with the key that
+  is really stored.
 - Tested on the in-memory IndexedDB (`tests/browser/groupstore.test.ts`) and on the real one, across a page
   reload, with the wrap key refused for export (`tests/real-browser/browser.real.ts`).
 
@@ -164,7 +166,9 @@ One exclusive lock named `device-sync:<name>`; a tab waits in line, holds it whi
 on `release`. The browser frees the lock when the tab dies, so a crashed leader is replaced at once, with no
 timeout. A tab that releases before it was granted aborts its request, so it never leads. No `steal`, no
 `ifAvailable`: waiting in line is what makes the hand-over automatic. A rejecting lock manager is reported
-as `locks-failed` through `onError`; one that throws on `request` is a result `locks-failed`. Names may not
+as `locks-failed` through `onError` and the request is made again after a growing, bounded pause (`retryMs`, doubling
+up to `maxRetryMs`; default 1 s to 60 s; `timers` if given, else `setTimeout`; reset once the lock is granted; `release`
+stops it), so a tab does not stay without a listener for good; one that throws on the first `request` is a result `locks-failed`. Names may not
 start with `-` (reserved by Web Locks): `isName` refuses them.
 
 ### Without Web Locks: a heartbeat election over a channel

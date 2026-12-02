@@ -7,7 +7,7 @@ import { mergeRetained } from './merge.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import { fingerprint } from './protocol.ts';
 import { judgeRetained, type JudgeOptions, type Rejection } from './signing.ts';
-import type { Change, DeviceId, Replica, VersionVector } from './types.ts';
+import type { ApprovalHook, Change, DeviceId, Replica, VersionVector } from './types.ts';
 import { dict, isPlain, label, own } from './validate.ts';
 import { seen } from './vector.ts';
 
@@ -304,6 +304,13 @@ export interface CatchUpOptions extends ParseOptions {
    * checked; a snapshot is accepted on its producer's word for what the retained changes do not show.
    */
   readonly trustProducer: (producer: DeviceId, info: SnapshotInfo, replica: Replica) => boolean;
+  /**
+   * The app's hold-back hook (`mergeApproved`). A replica that uses hold-back should pass the same hook:
+   * every retained change that is new to the replica and is a `set` or `delete` is asked, and anything but
+   * `apply` refuses the snapshot (`not-approved`). Nothing is held or rejected by a snapshot (see
+   * `docs/snapshot.md`). Without it the retained changes are taken without being asked.
+   */
+  readonly approval?: ApprovalHook;
 }
 
 export type CatchUpFailure =
@@ -316,7 +323,11 @@ export type CatchUpFailure =
   | 'forged'
   | 'unknown-author'
   /** A replica that started from nothing does not end with the data the producer signed. */
-  | 'inconsistent';
+  | 'inconsistent'
+  /** The replica holds a change back (`Replica.approval`) that the snapshot's stand would cover. */
+  | 'held-change'
+  /** The hook (`CatchUpOptions.approval`) did not apply a retained change. */
+  | 'not-approved';
 
 export type CatchUpResult =
   | {
@@ -378,6 +389,14 @@ export async function catchUp(
       base[device] = n;
     }
   }
+  // A change held back by the approval layer is outside `vector`: raising the stand over it would make
+  // the next approval-aware call drop it silently. Refuse instead; decide it (`approve`/`reject`) first.
+  for (const entry of replica.approval?.entries ?? []) {
+    const c = entry.change;
+    if (c.seq > seen(replica.vector, c.device) && c.seq <= seen(vector, c.device)) {
+      return { ok: false, reason: 'held-change' };
+    }
+  }
   const taken = (): Replica => mergeRetained(replica, news, vector, snap.clock, base);
   const judge: JudgeOptions =
     options.fieldRules && !options.judge.fieldRules
@@ -416,6 +435,18 @@ export async function catchUp(
       };
     }
     if (verdict?.verdict === 'pending') return { ok: false, reason: 'unknown-author' };
+  }
+  if (options.approval) {
+    for (const change of news) {
+      if (change.kind === 'redacted') continue;
+      let answer: unknown;
+      try {
+        answer = options.approval(change, replica);
+      } catch {
+        answer = undefined;
+      }
+      if (answer !== true && answer !== 'apply') return { ok: false, reason: 'not-approved' };
+    }
   }
   const result = keyState === replica ? taken() : keyState;
   const fresh = replica.log.length === 0 && Object.keys(replica.vector).length === 0;

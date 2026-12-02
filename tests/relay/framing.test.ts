@@ -284,6 +284,36 @@ describe('framing: reassembly', () => {
     expect(a.transferCount).toBe(3);
   });
 
+  it('one sender cannot fill the whole buffer: its share is refused as sender-full, others still fit', () => {
+    const lim: FramingLimits = {
+      ...small,
+      maxBufferedBytes: 100,
+      maxBufferedBytesPerSender: 40,
+    };
+    const a = new FrameAssembler('alpha', lim);
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    for (let n = 1; n <= 4; n += 1) {
+      expect(a.accept(sender(1), frames(payload(25), id(n), lim)[0] as Uint8Array, 0).kind).toBe(
+        'pending',
+      );
+    }
+    expect(a.bufferedBytes).toBe(40);
+    // a fifth transfer of the same sender would push the oldest out but still exceed nothing: allowed
+    expect(a.accept(sender(1), frames(payload(25), id(5), lim)[0] as Uint8Array, 0).kind).toBe(
+      'pending',
+    );
+    // a second part of a held transfer would go over the share
+    const more = frames(payload(25), id(5), lim)[1] as Uint8Array;
+    expect(a.accept(sender(1), more, 0)).toEqual({ kind: 'refused', reason: 'sender-full' });
+    expect(a.bufferedBytes).toBe(40);
+    // other senders are not starved
+    expect(a.accept(sender(2), frames(payload(25), id(9), lim)[0] as Uint8Array, 0).kind).toBe(
+      'pending',
+    );
+    expect(a.bufferedBytes).toBe(50);
+  });
+
   it('memory and work stay bounded under a flood of random frames from many senders', () => {
     const lim: FramingLimits = { ...FRAMING_LIMITS, partBytes: 2000, maxBufferedBytes: 200_000 };
     const a = new FrameAssembler('alpha', lim);

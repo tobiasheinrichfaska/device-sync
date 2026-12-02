@@ -206,6 +206,68 @@ describe('enrolment', () => {
   });
 });
 
+describe('hard cases of the client', () => {
+  it('a collect repeated after a lost answer says so (`retried`), and collectAll passes it on', async () => {
+    const { server, a, b: first, idB } = await pair();
+    await a.client.drop([{ device: idB, content: bytes(1) }]);
+    let lose = true;
+    const b = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      const r = await inner(url, init);
+      if (lose && url.includes('abholen')) {
+        lose = false;
+        throw new Error('answer lost');
+      }
+      return r;
+    });
+    const got = await b.client.collect();
+    // the first answer was lost after the relay deleted the message: the repeat is empty, and says it was a repeat
+    expect(got).toEqual({
+      ok: true,
+      value: { messages: [], present: [], more: false, retried: true },
+    });
+    // a call that needed no repeat has no such member
+    expect(await b.client.collect()).toEqual({
+      ok: true,
+      value: { messages: [], present: [], more: false },
+    });
+    lose = true;
+    const all = await b.client.collectAll();
+    expect(all).toMatchObject({ ok: true, value: { messages: [], more: false, retried: true } });
+  });
+
+  it('an e2 invitation without a signer is refused with its own code before anything is sent', async () => {
+    const h = harness();
+    const e2 = `e2.${ALPHA.app}.1.${'geraet-' + 'a'.repeat(32)}.buero.1802476800.${'A'.repeat(22)}.${'A'.repeat(43)}`;
+    const r = fail(await h.client.enrol({ invitation: e2 }));
+    expect(r.kind).toBe('no-signer');
+    expect(r.class).toBe('fatal');
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it('a store that cannot be read, or holds an unreadable text, never lets the device enrol again', async () => {
+    const throwing = harness({
+      store: {
+        get: () => {
+          throw new Error('locked');
+        },
+        set: () => undefined,
+        remove: () => undefined,
+      },
+    });
+    expect(fail(await throwing.client.enrol({ proof: await proofFor(throwing) })).kind).toBe(
+      'storage',
+    );
+    expect(throwing.calls).toHaveLength(0);
+    const odd = harness();
+    odd.store.value = '{"v":99,"kind":"blocked-in-a-newer-format"}';
+    expect(fail(await odd.client.enrol({ proof: await proofFor(odd) })).kind).toBe('storage');
+    expect(odd.calls).toHaveLength(0);
+    // forgetting clears it, and the device may enrol
+    expect((await odd.client.forget()).ok).toBe(true);
+    expect((await odd.client.enrol({ proof: await proofFor(odd) })).ok).toBe(true);
+  });
+});
+
 describe('requests are what the protocol says', () => {
   it('method, address, headers, no cookies, no redirects, no cache, token only where needed', async () => {
     const h = harness();

@@ -9,6 +9,7 @@ import { emptyReplica, merge, write, type Change, type Replica } from '../../src
 import {
   REMOVAL_LIMITS,
   computeTrust,
+  renameDevice,
   judgeRemovalNotice,
   looksLikeRemovalNotice,
   readRemovalNotice,
@@ -447,3 +448,23 @@ describe('seeded scenarios with the real trust layer', () => {
 });
 
 void SET;
+
+describe('N1: a voucher can make the notice too large (accepted, pinned)', () => {
+  it('more than maxChanges renames of one entry by a voucher give `too-large` for good', async () => {
+    const [a, b, c] = [await dev('A'), await dev('B'), await dev('C')];
+    let ra = await enter(a, emptyOf(a), b, 'admin', O);
+    ra = await enter(a, ra, c, 'member', O);
+    // the voucher renames C's entry again and again: every write is a signed write into that entry
+    for (let i = 0; i <= REMOVAL_LIMITS.maxChanges; i += 1) {
+      const r = renameDevice(ra, O, c.id, i % 2 === 0 ? 'Name one' : 'Name two', { time: 10 + i });
+      if (!r.ok) throw new Error(r.reason);
+      ra = r.replica;
+    }
+    ra = await signed(ra, a);
+    const rb = await drop(b, merge(emptyOf(b), ra.log).replica, c, O);
+    const atA = merge(ra, rb.log).replica;
+    // the removal counts, yet it cannot be told (sparse proof of this size is never sent);
+    // the app's lock by time is then the only thing that stops C. Documented in docs/sync.md.
+    expect(removalNotice(atA, c.id, O)).toEqual({ ok: false, reason: 'too-large' });
+  }, 60_000);
+});

@@ -96,6 +96,18 @@ make the authors and the producer known.
 | `forged`                 | a retained change is false; `rejection` names it and the reason (as in a session) |
 | `unknown-author`         | no key for the author of a retained change                                        |
 | `inconsistent`           | an empty replica does not end with the data the producer signed                   |
+| `held-change`            | the replica holds a change back (`Replica.approval`) that the stand would cover   |
+| `not-approved`           | the app's `approval` hook did not answer `apply` for a retained change            |
+
+**Hold-back.** A change held by the approval layer (`docs/approval.md`) lives outside `vector`. A snapshot
+raises the stand over what it condenses, so a held change under that stand would be dropped silently at the
+next approval-aware call (its number counts as seen). `catchUp` therefore refuses with `held-change` while an
+entry of `Replica.approval` (held, approved or rejected but not yet applied) lies under the stand the snapshot
+would reach: decide it first (`approve`, `reject`), then catch up. A replica that uses hold-back also passes
+the same hook as `CatchUpOptions.approval`: every retained change new to the replica (`set` or `delete`) is
+asked, and any answer but `apply` refuses the snapshot with `not-approved`. A snapshot never holds or rejects
+a change itself (it must raise the stand over the whole condensed part), so the app gets the whole snapshot or
+none of it. Without the hook the retained changes are taken without being asked.
 
 `Replica.base` (new, optional, plain JSON) remembers per device the number up to which the log is
 condensed. It is why a caught-up replica behaves a little differently as a sender: it can hand out

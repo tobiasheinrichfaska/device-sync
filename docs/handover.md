@@ -26,7 +26,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 npm run typecheck
 npx vitest run                  # default suite (about 40-60 s; the machine's load changes timings)
 npx prettier --check src tests docs CLAUDE.md
-npm run test:browser            # opt-in: 25 tests in real Chromium (Playwright is preinstalled, do not install)
+npm run test:browser            # opt-in: 24 tests in real Chromium (Playwright is preinstalled, do not install)
 RELAY_REAL_PATH=<path to the relay server's source> npm run test:relay-real   # opt-in, real relay server
 ```
 

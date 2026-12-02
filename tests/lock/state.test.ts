@@ -42,6 +42,17 @@ describe('status boundaries', () => {
     expect(lockSetDays(s, 3, 4)).toEqual({ ok: false, reason: 'bad-config' });
     expect(lockSetDays(s, 0, 0)).toEqual({ ok: false, reason: 'bad-config' });
   });
+  it('a longer limit set with `now` does not undo an expiry the old limit already caused', () => {
+    const late = 11 * DAY_MS;
+    const hidden = lockSetDays(s, 30, 20);
+    if (!hidden.ok) throw new Error();
+    expect(lockStatus(hidden.state, late).status).not.toBe('locked');
+    const kept = lockSetDays(s, 30, 20, late);
+    if (!kept.ok) throw new Error();
+    expect(lockStatus(kept.state, late)).toMatchObject({ status: 'locked', reason: 'expired' });
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5])
+      expect(lockSetDays(s, 30, 20, bad)).toEqual({ ok: false, reason: 'bad-input' });
+  });
   it('refuses bad configuration', () => {
     for (const bad of [
       { ...PEER, maxDays: 0 },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { base64url, fromBase64url } from '../../src/core/encoding.ts';
-import { generateDeviceKeys } from '../../src/core/keys.ts';
+import { generateDeviceKeys, importPublicKey, publicKeys } from '../../src/core/keys.ts';
 import { signText, verifyText } from '../../src/core/signature.ts';
 
 const pair = async () => (await generateDeviceKeys()).signing;
@@ -76,5 +76,20 @@ describe('signText / verifyText', () => {
     expect(variant).not.toBe(sig);
     expect(await verifyText(keys.publicKey, 'x', sig)).toBe(true);
     expect(await verifyText(keys.publicKey, 'x', variant)).toBe(false);
+  });
+});
+
+describe('lone surrogates (review C3)', () => {
+  it('signText refuses a text with a lone surrogate and verifyText never accepts one', async () => {
+    const keys = await generateDeviceKeys();
+    const pub = (await importPublicKey((await publicKeys(keys)).sig, 'sig')) as CryptoKey;
+    for (const bad of ['a\ud800', '\udc00b', 'x\ud83dy']) {
+      await expect(signText(keys.signing.privateKey, bad)).rejects.toThrow(TypeError);
+      // a signature over U+FFFD (what an encoder would write for the surrogate) must not verify for it
+      const sig = await signText(keys.signing.privateKey, bad.replace(/[\ud800-\udfff]/g, '�'));
+      expect(await verifyText(pub, bad, sig)).toBe(false);
+    }
+    const ok = await signText(keys.signing.privateKey, 'fine 😀');
+    expect(await verifyText(pub, 'fine 😀', ok)).toBe(true);
   });
 });

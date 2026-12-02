@@ -242,10 +242,16 @@ export function readEnrolAnswerR2(
 
 const TICKET =
   /^z1\.([a-z][a-z0-9]{1,15})\.(geraet-[0-9a-f]{32})\.([1-9][0-9]{0,11})\.([A-Za-z0-9_-]{43})$/;
-function isTicketOf(text: unknown, appId: string, device: string): boolean {
-  if (typeof text !== 'string' || text.length > 200) return false;
+/** The end second of an old access (ticket) for this app and device, or undefined. */
+function ticketEnd(text: unknown, appId: string, device: string): number | undefined {
+  if (typeof text !== 'string' || text.length > 200) return undefined;
   const m = TICKET.exec(text);
-  return !!m && m[1] === appId && m[2] === device && !!readBytes(m[4], 32, 32);
+  if (!m || m[1] !== appId || m[2] !== device || !readBytes(m[4], 32, 32)) return undefined;
+  const end = Number(m[3]);
+  return Number.isSafeInteger(end) ? end : undefined;
+}
+function isTicketOf(text: unknown, appId: string, device: string): boolean {
+  return ticketEnd(text, appId, device) !== undefined;
 }
 
 export interface RenewAnswerR2 {
@@ -294,7 +300,9 @@ export function readUpgradeAnswer(
   const c = readCertificate(o['zertifikat']);
   if (!c || c.app !== appId || c.device !== device || c.key !== key) return undefined;
   if (o['mandant'] !== c.group || o['rolle'] !== c.role) return undefined;
-  if (!isTicketOf(o['zugang'], appId, device) || !isCalendarDay(o['bis'])) return undefined;
+  // `bis` is the end day of the NEW access (the ticket beside the certificate)
+  const end = ticketEnd(o['zugang'], appId, device);
+  if (end === undefined || !isCalendarDay(o['bis']) || o['bis'] !== dayOfS(end)) return undefined;
   const info = readInfo(o);
   if (info === null) return undefined;
   return {

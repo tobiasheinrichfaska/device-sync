@@ -26,6 +26,12 @@ export interface FramingLimits {
   readonly maxSenders: number;
   /** Payload bytes held for all incomplete transfers together. */
   readonly maxBufferedBytes: number;
+  /**
+   * Payload bytes one sender may hold in incomplete transfers: its share of `maxBufferedBytes`, so one
+   * device cannot fill the whole buffer and starve the others. Keep it at least `maxPayloadBytes`, or a
+   * largest payload cannot complete.
+   */
+  readonly maxBufferedBytesPerSender: number;
   /** An incomplete transfer is dropped this long after its first part came. */
   readonly holdMs: number;
 }
@@ -37,6 +43,7 @@ export const FRAMING_LIMITS: FramingLimits = {
   maxTransfersPerSender: 4,
   maxSenders: 64,
   maxBufferedBytes: 16_777_216,
+  maxBufferedBytesPerSender: 8_388_608,
   holdMs: 120_000,
 };
 
@@ -135,7 +142,8 @@ export type AssembleRefusal =
   | 'conflicting-duplicate'
   | 'too-large'
   | 'too-many-senders'
-  | 'buffer-full';
+  | 'buffer-full'
+  | 'sender-full';
 
 export type AssembleResult =
   | {
@@ -188,6 +196,12 @@ export class FrameAssembler {
     return n;
   }
 
+  private heldBy(from: string, except?: Transfer): number {
+    let n = 0;
+    for (const t of this.senders.get(from)?.values() ?? []) if (t !== except) n += t.bytes;
+    return n;
+  }
+
   /** Drops the transfers whose first part came `holdMs` ago or longer; returns who and which. */
   sweep(nowMs: number): { readonly from: string; readonly id: string }[] {
     const gone: { from: string; id: string }[] = [];
@@ -221,6 +235,8 @@ export class FrameAssembler {
         return sameBytes(have, f.data) ? { kind: 'duplicate' } : refused('conflicting-duplicate');
       if (known.bytes + f.data.length > this.limits.maxPayloadBytes) return refused('too-large');
       if (this.held + f.data.length > this.limits.maxBufferedBytes) return refused('buffer-full');
+      if (this.heldBy(from) + f.data.length > this.limits.maxBufferedBytesPerSender)
+        return refused('sender-full');
       known.parts.set(f.index, f.data);
       known.bytes += f.data.length;
       this.held += f.data.length;
@@ -239,6 +255,8 @@ export class FrameAssembler {
     const freed = victim ? victim[1].bytes : 0;
     if (this.held - freed + f.data.length > this.limits.maxBufferedBytes)
       return refused('buffer-full');
+    if (this.heldBy(from, victim?.[1]) + f.data.length > this.limits.maxBufferedBytesPerSender)
+      return refused('sender-full');
     if (victim && transfers) {
       transfers.delete(victim[0]);
       this.held -= victim[1].bytes;

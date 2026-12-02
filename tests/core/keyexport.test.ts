@@ -120,3 +120,12 @@ describe('export and import of device keys', () => {
     }
   });
 });
+
+describe('importDeviceKeys never throws', () => {
+  it.each(['{"\\x":1}', '{"a\nb":1}', '{"\\u12":1}', '{"a":', '"\\', '{"a":1,"a":2}'])(
+    'malformed text %j is unreadable',
+    async (text) => {
+      await expect(importDeviceKeys(text)).resolves.toEqual({ ok: false, reason: 'unreadable' });
+    },
+  );
+});

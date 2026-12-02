@@ -1,6 +1,6 @@
 # Transfer layer: QR frames, tones, direct connection
 
-**New, not yet reviewed, never run in a real browser.** This document says what `src/transfer/` builds, what
+**New, not yet reviewed, exercised in real Chromium only by the opt-in `npm run test:browser` suite (24 tests, headless, no real camera or microphone, no other browsers).** This document says what `src/transfer/` builds, what
 it does not protect, and the numbers and codes the tests hold the code to (`tests/transfer/docs.test.ts`).
 
 The layer moves **opaque bytes** from one device to another without a server of its own: as an animated
@@ -50,7 +50,8 @@ spelling: the length must fit the block count and block size exactly, blocks and
 The text form is unpadded base64url, one spelling.
 
 The receiver stays with the first transfer it sees and ignores frames of another one (`other-transfer`), unless
-it was made with `switchOnOther`. When all blocks are known it checks the payload check **and that the padding
+it was made with `switchOnOther` (which switches only while the transfer is incomplete or its payload has been read
+with `payload()`: a finished payload that nobody has read yet is never discarded by a foreign frame, only by `reset()`). When all blocks are known it checks the payload check **and that the padding
 after the payload is zero**; on a failure it throws everything away and starts again (`check-failed`, counted in
 `checkFailures`): one bad frame that passed its own check does not stop the transfer for good. Memory is
 bounded by the limits (at most 1024 rows of at most 2048 octets plus their bit sets); the work per frame is
@@ -114,7 +115,7 @@ still waits there.
   payload. The check values are not secret. Frames carry the transfer id, the number of blocks and the payload
   length in clear. Whoever can show frames can also show forged ones: an attacker with a valid frame format
   can make a receiver throw its progress away (`check-failed`) or, if `switchOnOther` is set, switch to
-  another transfer; both only cost time. Put a sealed file or session inside.
+  another transfer (never away from a completed payload not yet read); both only cost time. Put a sealed file or session inside.
 - **Tones.** Everyone in earshot (or with a recording) hears the message. 16 octets at most, no secrecy, no
   authentication; ultrasound is inaudible to most people but not to a microphone. Another app's message fails
   the check; the same app's message can be replayed. Use it as an acknowledgement or a hint, not for a secret.

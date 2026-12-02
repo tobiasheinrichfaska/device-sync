@@ -52,6 +52,13 @@ const rights: RightsOptions<TrustView> = {
 
 ## What it does not do
 
+- A rule that reads a role (`view.roleOf`) must ask `view.trusted(author)` too: a removed device, or one that
+  only fell out of trust, still has its entry and its role, and an entry is raw self-declared data. The same
+  holds for the review's `isApprover` (`docs/review.md`: `view.trusted(device) && roleOf(device) === ...`).
+- The hooks get the live replica and the change for reading only. A hook that mutates a record or a change
+  (or anything reachable from them) breaks the immutability that every derivation and cache relies on; the
+  package does not freeze them. The hold-back hook (`docs/approval.md`) is the same.
+
 - A partial session (`more`, `Session.truncated`) holds only a prefix of the sender's log: a rule that needs
   a change of another author that was cut off refuses the batch until the next session brings it. Where that
   matters, decide ownership from the record id or the change itself, or raise the session limits.

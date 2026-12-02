@@ -96,10 +96,17 @@ export async function importDeviceKeys(
   options: { readonly expect?: PublicKeys } = {},
 ): Promise<ImportKeysResult> {
   const fail = (reason: ImportKeysFailure): ImportKeysResult => ({ ok: false, reason });
-  if (typeof text !== 'string' || text.length > 4000 || hasDuplicateKeys(text)) {
+  if (typeof text !== 'string' || text.length > 4000) return fail('unreadable');
+  // read first: the duplicate-key scan assumes well-formed JSON and may throw on anything else
+  const raw = parseJson(text);
+  if (raw === undefined) return fail('unreadable');
+  let duplicates: boolean;
+  try {
+    duplicates = hasDuplicateKeys(text);
+  } catch {
     return fail('unreadable');
   }
-  const raw = parseJson(text);
+  if (duplicates) return fail('unreadable');
   if (!isPlain(raw) || !hasMembers(raw, ['v', 'sig', 'dh']) || raw.v !== 1) {
     return fail('unreadable');
   }

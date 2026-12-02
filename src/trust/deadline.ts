@@ -140,10 +140,25 @@ export function parseDeadline(raw: unknown): DeadlineState | undefined {
   };
 }
 
-/** The state with a new limit (a role change); a lock stays. */
-export function setDeadlineMs(state: DeadlineState, deadlineMs: DeadlineMs): DeadlineState {
+/** A usable clock reading: a non-negative safe integer (ms). NaN, Infinity, fractions and negatives are not. */
+const isNow = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+/**
+ * The state with a new limit (a role change); a lock stays. A longer limit lifts a deadline that has
+ * run out but was not noticed yet, so pass `now` (the clock reading): the old limit is then checked
+ * first (`checkDeadline`) and a lock it finds stays. Without `now` the caller must have called
+ * `checkDeadline` and stored its state just before. A `now` that is not a usable time throws `RangeError`.
+ */
+export function setDeadlineMs(
+  state: DeadlineState,
+  deadlineMs: DeadlineMs,
+  now?: number,
+): DeadlineState {
   if (!isDeadlineMs(deadlineMs)) throw new RangeError('deadline out of bounds');
-  return { ...state, deadlineMs };
+  if (now === undefined) return { ...state, deadlineMs };
+  if (!isNow(now)) throw new RangeError('now out of bounds');
+  return { ...checkDeadline(state, now).state, deadlineMs };
 }
 
 export interface DeadlineVerdict {
@@ -163,6 +178,9 @@ export function checkDeadline(
   now: number,
   opt: DeadlineOptions = {},
 ): DeadlineVerdict {
+  // Fail closed: a clock reading that is no time says nothing, so the device counts as locked and the
+  // state is returned as it was (nothing is stored from a bad reading, nothing is lifted).
+  if (!isNow(now)) return { state, locked: true, reason: state.lock?.reason ?? 'clock' };
   const slack = opt.clockSlackMs ?? DEFAULT_CLOCK_SLACK_MS;
   let s = state;
   if (!s.lock && now < s.used - slack) s = locked(s, 'clock', s.used);
@@ -203,6 +221,11 @@ export interface DeadlineContactResult {
  * here, is not the device of the last renewal, the data do not show this device removed, they are newer than the
  * last renewal by the sender's clock, and the sender's clock and this device's agree (else this device's clock is
  * wrong). Data that show this device removed lock it for good.
+ *
+ * `removed` is a flag the CALLER sets: it must come from a proof the trust layer judged (for example
+ * `judgeRemovalNotice` with `selfRemoved: true`), never from the unchecked content of the data. This
+ * function trusts it, and a lock it sets is for good. `now` must be a usable clock reading (a safe
+ * integer, at least 0); anything else renews and lifts nothing (`clock`).
  */
 export function contactDeadline(
   state: DeadlineState,
@@ -212,11 +235,14 @@ export function contactDeadline(
   const diff = opt.clockDiffMs ?? DEFAULT_CLOCK_DIFF_MS;
   if (c.removed)
     return {
-      state: { ...state, lock: { reason: 'removed', since: c.now } },
+      // a removal locks even when the clock reading is unusable (then `since` is the last good reading)
+      state: { ...state, lock: { reason: 'removed', since: isNow(c.now) ? c.now : state.used } },
       counts: false,
       reason: 'removed',
     };
   if (state.lock?.reason === 'removed') return { state, counts: false, reason: 'removed' };
+  // Fail closed: nothing is renewed or lifted at a clock reading that is no time.
+  if (!isNow(c.now)) return { state, counts: false, reason: 'clock' };
   if (!c.trusted) return { state, counts: false, reason: 'not-trusted' };
   if (c.from === state.contact.device) return { state, counts: false, reason: 'same-device' };
   if (!Number.isSafeInteger(c.created) || Math.abs(c.created - c.now) > diff)

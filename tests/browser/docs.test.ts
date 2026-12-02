@@ -102,7 +102,7 @@ describe('docs/browser.md against the code', () => {
     expect(readFileSync(new URL('listener.ts', SRC), 'utf8')).toContain('`device-sync:${o.name}`');
   });
 
-  it('the text says it was not run in a browser', () => {
-    expect(DOC).toContain('never run in a real browser');
+  it('the text says what ran in a real browser and what did not', () => {
+    expect(DOC).toContain('only exercised in real Chromium');
   });
 });

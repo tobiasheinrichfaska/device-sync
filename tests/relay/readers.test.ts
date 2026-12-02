@@ -56,12 +56,17 @@ describe('strict readers: the exact shapes', () => {
   });
 
   it('renew, ping, invite, ring, error body', () => {
-    expect(readRenewAnswer(J({ zugang: access(), bis: '2027-05-01' }), 'alpha', DEV)).toEqual({
+    expect(readRenewAnswer(J({ zugang: access(), bis: '2027-02-13' }), 'alpha', DEV)).toEqual({
       access: access(),
-      until: '2027-05-01',
+      until: '2027-02-13',
     });
+    // `bis` must be the end day of the access that came with it
     expect(
-      readRenewAnswer(J({ zugang: access(), bis: '2027-05-01' }), 'alpha', DEV2),
+      readRenewAnswer(J({ zugang: access(), bis: '2027-05-01' }), 'alpha', DEV),
+    ).toBeUndefined();
+    expect(readEnrolAnswer(J({ ...enrol, bis: '2027-05-01' }), 'alpha')).toBeUndefined();
+    expect(
+      readRenewAnswer(J({ zugang: access(), bis: '2027-02-13' }), 'alpha', DEV2),
     ).toBeUndefined();
     expect(readPingAnswer(J({ geraet: DEV, app: 'alpha', bis: '2027-05-01' }))).toEqual({
       device: DEV,
@@ -307,7 +312,7 @@ const randomValue = (rng: () => number, depth = 0): unknown => {
 describe('strict readers: seeded fuzzing, never throws', () => {
   const valid: Record<string, string> = {
     enrol: J(enrol),
-    renew: J({ zugang: access(), bis: '2027-05-01' }),
+    renew: J({ zugang: access(), bis: '2027-02-13' }),
     ping: J({ geraet: DEV, app: 'alpha', bis: '2027-05-01' }),
     invite: J({ einladung: INVITATION, gueltigS: 600 }),
     drop: J({

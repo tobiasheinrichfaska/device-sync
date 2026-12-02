@@ -112,6 +112,8 @@ export const LOCAL_KINDS = {
   'blocked-mark': { class: 'fatal', retryAfterMs: null },
   /** The credential store refused to read or write. */
   storage: { class: 'fatal', retryAfterMs: null },
+  /** An invitation of revision 2 needs the device key: the client has no `signer`, nothing was sent. */
+  'no-signer': { class: 'fatal', retryAfterMs: null },
   'bad-argument': { class: 'fatal', retryAfterMs: null },
 } as const;
 

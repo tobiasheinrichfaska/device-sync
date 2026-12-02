@@ -449,8 +449,9 @@ describe('only the listed readers open it, at a bounded cost', () => {
         high = mid;
       }
     }
-    expect(low).toBeGreaterThan(5000);
-    expect(low).toBeLessThan(8250);
+    // the real maximum with ONE reader, default limits and short ids: not 8250 (that is 3/4 of the wire
+    // limit before the header, the key and the fan are paid for), and it falls with more readers
+    expect(low).toBe(5619);
   });
 });
 

@@ -193,6 +193,11 @@ export interface CollectAllValue {
   readonly more: boolean;
   /** Set when a later call failed: the messages above were collected (and are gone from the relay). */
   readonly interrupted?: RelayFailure;
+  /**
+   * Set (true) when a call needed a repeat after an unclear outcome: an earlier answer may have been lost
+   * after the relay deleted its messages, so an empty or short result is not proof that nothing was there.
+   */
+  readonly retried?: true;
 }
 
 export interface RingRequest {
@@ -219,6 +224,8 @@ interface Spec<T> {
   readonly signal?: AbortSignal | undefined;
   /** Announce the protocol revision in the version header even for an access without a certificate. */
   readonly announce?: boolean;
+  /** Marks a success that needed more than one attempt (only for a request whose repeat can hide a loss). */
+  readonly onRetried?: (value: T) => T;
 }
 
 const PROOF = /^n1\.[A-Za-z0-9_-]{1,400}\.[A-Za-z0-9_-]{86}$/;
@@ -578,7 +585,9 @@ export class RelayClient {
     for (;;) {
       attempts += 1;
       const r = await this.attempt(spec, attempts);
-      if (r.ok) return r;
+      if (r.ok) {
+        return attempts > 1 && spec.onRetried ? { ok: true, value: spec.onRetried(r.value) } : r;
+      }
       if (r.class === 'reenrol' && spec.auth && !reenrolled && this.o.reenrol) {
         reenrolled = true;
         const again = await this.runReenrol(spec.signal);
@@ -695,11 +704,24 @@ export class RelayClient {
     how: Enrolment,
     signal: AbortSignal | undefined,
   ): Promise<RelayResult<EnrolValue>> {
-    const state = await this.loadState();
-    if (state !== 'storage' && state?.kind === 'blocked') return local('blocked-mark');
+    // A blocked mark may be stored: a store that cannot be read, or holds a text this version does not
+    // understand (a mark of a newer format?), never lets the device enrol itself back. `forget()` clears it.
+    let stored: string | undefined;
+    try {
+      stored = await this.o.store.get();
+    } catch {
+      return local('storage');
+    }
+    if (stored !== undefined) {
+      const state = readStoredState(stored, this.o.appId);
+      if (state === undefined) return local('storage');
+      if (state.kind === 'blocked') return local('blocked-mark');
+    }
     const way = this.wayOf(how);
     if (!way) return local('bad-argument');
     const signer = this.o.signer;
+    // An invitation of revision 2 is taken in together with this device's key: without a signer nothing is sent.
+    if (way.member === 'einladung' && !way.old && !signer) return local('no-signer');
     const request = (withKey: boolean) => {
       const body: Record<string, string> = { [way.member]: way.text };
       if (way.group !== undefined) {
@@ -1152,6 +1174,7 @@ export class RelayClient {
       maxChars: MAX_COLLECT_TEXT,
       read: (t) => readCollectAnswer(t, ask),
       repeatable: true,
+      onRetried: (v) => ({ ...v, retried: true }),
       signal: opts.signal,
     });
   }
@@ -1167,19 +1190,23 @@ export class RelayClient {
     const messages: CollectedMessage[] = [];
     let bytes = 0;
     let present: readonly string[] = [];
+    let retried = false;
+    const note = <V extends object>(v: V): V | (V & { retried: true }) =>
+      retried ? { ...v, retried: true as const } : v;
     for (let call = 1; call <= maxCalls; call += 1) {
       const r = await this.collect(opts);
       if (!r.ok) {
         if (call === 1) return r;
-        return { ok: true, value: { messages, present, more: true, interrupted: r } };
+        return { ok: true, value: note({ messages, present, more: true, interrupted: r }) };
       }
+      if (r.value.retried) retried = true;
       messages.push(...r.value.messages);
       for (const m of r.value.messages) bytes += m.content.length;
       present = r.value.present;
-      if (!r.value.more) return { ok: true, value: { messages, present, more: false } };
+      if (!r.value.more) return { ok: true, value: note({ messages, present, more: false }) };
       if (messages.length >= maxMessages || bytes >= maxBytes) break;
     }
-    return { ok: true, value: { messages, present, more: true } };
+    return { ok: true, value: note({ messages, present, more: true }) };
   }
 
   /** `klingeln`: hands a finished push request to the relay; the push layer builds it. Not repeated after an unclear outcome. */

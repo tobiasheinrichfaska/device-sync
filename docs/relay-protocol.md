@@ -544,7 +544,8 @@ unreadable.
   the same key, group and role, 60 days from now; any member in the request is `unlesbar`. With an old access the
   body is `{}` as before, or `{"geraetSchluessel", "rolle"?}`: `rolle` only together with the key. Then the
   answer holds the new access and the certificate (`{"zugang", "bis", "zertifikat", "mandant", "rolle", ...}`,
-  `bis` the end of the NEW access): the device has made the step to a certificate. A relay of version 1
+  `bis` the end of the NEW access): the device has made the step to a certificate. A client takes an enrolment, renewal or
+  step answer only when `bis` is the end day of the access (or certificate) that came with it. A relay of version 1
   refuses the unknown member (`unlesbar`) and keeps the access.
 - **`ping`.** Body `{}`. The answer is `{"geraet", "app", "bis"}`; with a certificate it also has `mandant` and
   `rolle` and the three members of the negotiation; with an old access and the announced revision it has the
@@ -616,7 +617,8 @@ says it with `altAbgeschaltet` (for group `1` of the app of the origin).
 
 `RelayClient` (`src/relay/client.ts`) speaks revision 2 when it has a `signer` (its device key). Without a signer
 it speaks version 1 and nothing else. With it: `enrol` sends the key (and for the old ways the claimed role; a
-`unlesbar` answer makes it ask once more as version 1, for a relay that does not know the key), stores the
+`unlesbar` answer makes it ask once more as version 1, for a relay that does not know the key; an `e2` invitation
+without a signer is refused locally as `no-signer` before anything is sent), stores the
 certificate, signs every request of a certificate, `renew` and `renewIfDue` renew it, `upgrade` makes the step
 from an old access to a certificate, `negotiate` finds the revision, `invite`, `devices` and `block` are the new
 calls, and a certificate whose key is not the signer's is refused locally (`key-missing`, class `reenrol`).
@@ -626,7 +628,9 @@ client store a blocked mark in the credential store (it replaces the credentials
 the same when the relay confirms that this device blocked itself. It never happens for a network failure, a
 timeout, another refusal, a `gesperrt` that answers an enrolment (no credential was sent) or an answer to a
 credential that is no longer the stored one. With the mark stored the client refuses to enrol (`blocked-mark`)
-until `forget()`; the package wipes nothing (keys, data, screens are the app's, in the hook).
+until `forget()`; so does a credential store that cannot be read, or holds a text this version does not
+understand (it could be a mark of a newer format): `enrol` answers `storage` and sends nothing, `forget()` clears it.
+The package wipes nothing (keys, data, screens are the app's, in the hook).
 
 **Invitation links and the reply (client conventions, not part of the protocol).** An invitation link of the
 trust layer may carry the relay's own invitation `e2` (`relayInvitation`): the new device takes it in at the
@@ -850,7 +854,10 @@ are load protections, not part of the protocol, and a client treats them like an
 - A request that is not safe to repeat (`ablegen`, `einschreiben`, `einladen`, `klingeln`) is repeated only
   when the relay certainly did not process it: `zu-viele-anfragen`, `beschaeftigt`, `zu-langsam`. After a
   network error or a 5xx the outcome is unknown; the caller decides. `abholen` and `ping` and `erneuern`
-  are safe to repeat (note that a collect whose answer is lost has already deleted its messages).
+  are safe to repeat (note that a collect whose answer is lost has already deleted its messages). A `collect` that
+  succeeded only after a repeat carries `retried: true` (`collectAll` too, if any of its calls did): an empty or
+  short answer then does NOT prove that nothing was waiting, an earlier answer may have been lost after the relay
+  deleted its messages. The app treats it as a possible loss (its sync is idempotent and asks again).
 - On `reenrol` the client enrols again once (with a new proof or invitation it obtains) and retries; it does
   not loop.
 - **Polling:** the documented cadence is about every second while an exchange runs, otherwise at most
@@ -875,15 +882,16 @@ repeat is ignored; a repeat of the same part with other bytes is refused and the
 payload is dropped `holdMs` after its first part. A fifth incomplete payload from one sender pushes out the
 oldest. All limits below are `FRAMING_LIMITS` (checked by `tests/relay/docs.test.ts`).
 
-| Name                    | Value      | Meaning                                                               |
-| ----------------------- | ---------- | --------------------------------------------------------------------- |
-| `partBytes`             | 40_000     | payload bytes in one frame (base64url and the head stay under 65 536) |
-| `maxParts`              | 210        | most parts of one payload                                             |
-| `maxPayloadBytes`       | 8_388_608  | most payload bytes of one payload                                     |
-| `maxTransfersPerSender` | 4          | incomplete payloads kept per sender                                   |
-| `maxSenders`            | 64         | senders with an incomplete payload                                    |
-| `maxBufferedBytes`      | 16_777_216 | payload bytes held for all incomplete payloads together               |
-| `holdMs`                | 120_000    | an incomplete payload is dropped this long after its first part       |
+| Name                        | Value      | Meaning                                                                                        |
+| --------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
+| `partBytes`                 | 40_000     | payload bytes in one frame (base64url and the head stay under 65 536)                          |
+| `maxParts`                  | 210        | most parts of one payload                                                                      |
+| `maxPayloadBytes`           | 8_388_608  | most payload bytes of one payload                                                              |
+| `maxTransfersPerSender`     | 4          | incomplete payloads kept per sender                                                            |
+| `maxSenders`                | 64         | senders with an incomplete payload                                                             |
+| `maxBufferedBytes`          | 16_777_216 | payload bytes held for all incomplete payloads together                                        |
+| `maxBufferedBytesPerSender` | 8_388_608  | payload bytes one sender may hold in incomplete payloads (its share; refused as `sender-full`) |
+| `holdMs`                    | 120_000    | an incomplete payload is dropped this long after its first part                                |
 
 ## Test interface (optional for servers)
 

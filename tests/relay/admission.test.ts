@@ -254,7 +254,7 @@ describe('the answers of revision 2', () => {
   it('the step from an old access to a certificate: our key, the old access checked and dropped', () => {
     const body = {
       zugang: ticketText(),
-      bis: '2027-05-01',
+      bis: DAY,
       zertifikat: cert({ role: 'lb:art' }),
       mandant: '1',
       rolle: 'lb:art',
@@ -271,6 +271,10 @@ describe('the answers of revision 2', () => {
       readUpgradeAnswer(J(body), 'alpha', DEV, `${FAKE_KEY.slice(0, 80)}AAAAAAA`),
     ).toBeUndefined();
     expect(readUpgradeAnswer(J({ ...body, mandant: '2' }), 'alpha', DEV, FAKE_KEY)).toBeUndefined();
+    // `bis` is the end day of the NEW access beside the certificate
+    expect(
+      readUpgradeAnswer(J({ ...body, bis: '2027-05-01' }), 'alpha', DEV, FAKE_KEY),
+    ).toBeUndefined();
     const { zugang: _z, ...noTicket } = body;
     expect(readUpgradeAnswer(J(noTicket), 'alpha', DEV, FAKE_KEY)).toBeUndefined();
   });

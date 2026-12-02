@@ -94,6 +94,18 @@ describe('wrap key', () => {
     ).toBe(5);
   });
 
+  it('two concurrent callers end with the one stored key', async () => {
+    const { store } = await opened();
+    const [a, b] = await Promise.all([loadOrCreateWrapKey(store), loadOrCreateWrapKey(store)]);
+    if (!a.ok || !b.ok) throw new Error('load');
+    const iv = new Uint8Array(12);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, a.value.key, new Uint8Array(3));
+    expect((await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, b.value.key, ct)).byteLength).toBe(
+      3,
+    );
+    expect([a.value.created, b.value.created].sort()).toEqual([false, true]);
+  });
+
   it('an extractable key, a key of another kind and a planted record are refused', async () => {
     const { idb, store } = await opened();
     const ext = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, [
