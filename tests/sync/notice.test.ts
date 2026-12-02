@@ -7,6 +7,9 @@ import { lockRemovedBy, lockStatus } from '../../src/lock/index.ts';
 import { queueFile, totals, type SyncRelay } from '../../src/sync/index.ts';
 import { rememberTold } from '../../src/sync/notice.ts';
 import { newSyncState } from '../../src/sync/state.ts';
+import { noticeTargetsOf } from '../../src/sync/notice.ts';
+import type { Roster } from '../../src/sync/roster.ts';
+import type { Trust } from '../../src/trust/index.ts';
 import { removalNotice, writeRemovalNotice } from '../../src/trust/index.ts';
 import { start } from '../lock/helpers.ts';
 import {
@@ -195,6 +198,24 @@ describe('a received notice is judged, never believed', () => {
     expect(totals(d.state)['notice-rate-limited']).toBeGreaterThan(0);
   });
 
+  it('one peer sending junk notices cannot use up the allowance of the genuine notice of another', async () => {
+    const { w, a, b, c, d, changes } = await removed();
+    void a;
+    const last = changes.length - 1;
+    const forged = changes.map((x, i) =>
+      i === last ? { ...x, fields: { ...x.fields, name: 'Other' } } : x,
+    );
+    // B (not yet told of the removal) floods C first, then D (also still a peer) sends the genuine notice
+    for (let i = 0; i < 4; i += 1) await send(w, b, c, writeRemovalNotice(APP, forged));
+    await rounds(w, 1, [b]);
+    await send(w, d, c, writeRemovalNotice(APP, changes));
+    await rounds(w, 1, [d]);
+    await rounds(w, 3, [c]);
+    expect(totals(c.state)['notice-rate-limited']).toBeGreaterThan(0);
+    expect(c.state.removedProof).toBe(true);
+    expect(c.reports.some((r) => r.selfRemoved)).toBe(true);
+  });
+
   it('a notice from a device that is no peer is dropped before anything is read', async () => {
     const w = await world(['A', 'B', 'C', 'Z'], { outsiders: 1 });
     const [a, b, c, z] = w.members as [Member, Member, Member, Member];
@@ -248,6 +269,32 @@ describe('bounds', () => {
     await step(w, a);
     expect(a.state.noticeTargets.size).toBe(1);
     void b;
+  });
+});
+
+describe('notice targets past the cap', () => {
+  it('25 removed devices, the first 24 never present: every one is asked within a few steps, the 25th included', () => {
+    const ids = [...Array(25).keys()].map((i) => `d${String(i).padStart(2, '0')}`);
+    const relay = (i: number): string => `geraet-${i.toString(16).padStart(32, '0')}`;
+    const trust = {
+      removed: new Set(ids),
+      checkableById: new Map(ids.map((id, i) => [id, { relayId: relay(i), dh: {} }])),
+    } as unknown as Trust;
+    const roster = { byRelay: new Map() } as unknown as Roster;
+    const state = newSyncState(APP);
+    const seen = new Set<string>();
+    const first = noticeTargetsOf(trust, roster, state, 'geraet-own', 20, 1000, 60_000);
+    expect(first.size).toBe(20);
+    // the choice is stable inside one step
+    expect([
+      ...noticeTargetsOf(trust, roster, state, 'geraet-own', 20, 1000, 60_000).keys(),
+    ]).toEqual([...first.keys()]);
+    for (const id of first.keys()) seen.add(id);
+    // the next step takes the ones not asked yet before the ones asked
+    const second = noticeTargetsOf(trust, roster, state, 'geraet-own', 20, 2000, 60_000);
+    for (const id of ids.slice(20)) expect([...second.keys()]).toContain(id);
+    for (const id of second.keys()) seen.add(id);
+    expect(seen.size).toBe(25);
   });
 });
 

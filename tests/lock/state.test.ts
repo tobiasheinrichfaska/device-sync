@@ -199,13 +199,32 @@ describe('an unusable clock reading fails closed', () => {
     const s = start({ ...PEER, revive: true });
     const locked = lockObserve(s, 11 * DAY_MS);
     for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5]) {
-      expect(recordLockContact(locked, 'peer', bad, bad, { peer: 'a' })).toEqual({
-        ok: false,
-        reason: 'bad-input',
-      });
+      for (const state of [s, locked]) {
+        expect(recordLockContact(state, 'peer', bad, bad, { peer: 'a' })).toEqual({
+          ok: false,
+          reason: 'bad-input',
+        });
+        expect(recordLockContact(state, 'peer', 5 * DAY_MS, bad, { peer: 'a' })).toEqual({
+          ok: false,
+          reason: 'bad-input',
+        });
+      }
+      // the clock is not taken, so the unlocked state stays exactly as it is and is not locked by it
+      expect(lockObserve(s, bad)).toBe(s);
+      expect(lockStatus(s, 3 * DAY_MS).status).toBe('ok');
+      // a limit change with a reading that is no time is refused, not applied unobserved
+      expect(lockSetDays(locked, 100, 90, bad)).toEqual({ ok: false, reason: 'bad-input' });
       expect(lockStatus(locked, bad).status).toBe('locked');
-      expect(lockStatus(lockRemoved(s), bad).status).toBe('locked');
+      expect(lockStatus(lockRemoved(s), bad)).toMatchObject({
+        status: 'locked',
+        reason: 'removed',
+      });
     }
+    // the refused readings changed nothing: a good contact afterwards counts as usual
+    expect(recordLockContact(s, 'peer', 5 * DAY_MS, 5 * DAY_MS, { peer: 'a' })).toMatchObject({
+      ok: true,
+      counted: true,
+    });
   });
 });
 

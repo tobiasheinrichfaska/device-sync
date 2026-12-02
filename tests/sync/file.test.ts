@@ -274,11 +274,12 @@ describe('a file for a removed device', () => {
 });
 
 describe('stand memory', () => {
-  it('only grows, is bounded by peers, and reads back strictly', () => {
+  it('takes the newest stand as it is, is bounded by peers, and reads back strictly', () => {
     let m = EMPTY_STANDS;
     m = rememberStand(m, 'b', 'plan', { a: 3, b: 1 });
     m = rememberStand(m, 'b', 'plan', { a: 2, c: 4 });
-    expect(m.b?.plan).toEqual({ a: 3, b: 1, c: 4 });
+    // a peer restored from an older backup states a smaller stand: it replaces, nothing is kept of the old one
+    expect(m.b?.plan).toEqual({ a: 2, c: 4 });
     for (let i = 0; i < 300; i += 1) m = rememberStand(m, `p${i}`, 'plan', { a: 1 }, 256);
     expect(Object.keys(m).length).toBeLessThanOrEqual(256);
     expect(m.p299).toBeDefined();
@@ -296,6 +297,142 @@ describe('stand memory', () => {
       expect(readStandMemory(bad)).toBeUndefined();
     }
     expect(readStandMemory(JSON.parse('{"__proto__":{"plan":{}}}'))).toBeUndefined();
+  });
+});
+
+describe('a restored peer and the mailbox rule in files', () => {
+  const day = new Date(NOW).toISOString().slice(0, 10);
+  const envelopeFor = async (from: Member, to: Member) => {
+    const sealed = await sealEnvelope({
+      appId: APP,
+      author: { device: from.id, signing: from.keys.signing.privateKey },
+      recipients: [to.intro.dh],
+      channel: 'x',
+      day,
+      body: new Uint8Array([1]),
+      random: (n) => crypto.getRandomValues(new Uint8Array(n)),
+    });
+    if (!sealed.ok) throw new Error(sealed.reason);
+    const box = addEnvelopes(APP, EMPTY_MAILBOX, [sealed.envelope], day);
+    if (!box.ok) throw new Error(box.reason);
+    return box.mailbox;
+  };
+
+  it('a smaller stand received later makes the next file carry the numbers the peer lacks again', async () => {
+    const w = await world(['A', 'B']);
+    const [a, b] = w.members as [Member, Member];
+    let planB = put(emptyReplica(b.id), PLAN, 'r1', 1);
+    const old = planB;
+    planB = put(planB, PLAN, 'r2', 2);
+    planB = put(planB, PLAN, 'r3', 3);
+    const fromB = await makeExchangeFile(cfgOf(b), {
+      to: a.id,
+      replica: b.replica,
+      held: { sets: { [PLAN]: planB } },
+      nowMs: NOW,
+    });
+    if (!fromB.ok) throw new Error(fromB.reason);
+    const tookFull = await takeExchangeFile(cfgOf(a), {
+      file: fromB.file,
+      replica: a.replica,
+      nowMs: NOW,
+    });
+    if (!tookFull.ok) throw new Error(tookFull.reason);
+    expect(tookFull.memory[b.id]?.[PLAN]?.[b.id]).toBe(3);
+    const planA = tookFull.sets[PLAN] as Replica;
+    // B is restored from a backup that held one row only and says so
+    const fromRestored = await makeExchangeFile(cfgOf(b), {
+      to: a.id,
+      replica: b.replica,
+      held: { sets: { [PLAN]: old } },
+      nowMs: NOW,
+    });
+    if (!fromRestored.ok) throw new Error(fromRestored.reason);
+    const tookOld = await takeExchangeFile(cfgOf(a), {
+      file: fromRestored.file,
+      replica: tookFull.replica,
+      held: { sets: { [PLAN]: planA } },
+      memory: tookFull.memory,
+      nowMs: NOW,
+    });
+    if (!tookOld.ok) throw new Error(tookOld.reason);
+    expect(tookOld.memory[b.id]?.[PLAN]?.[b.id]).toBe(1);
+    const again = await makeExchangeFile(cfgOf(a), {
+      to: b.id,
+      replica: tookOld.replica,
+      held: { sets: { [PLAN]: tookOld.sets[PLAN] as Replica } },
+      memory: tookOld.memory,
+      nowMs: NOW,
+    });
+    if (!again.ok) throw new Error(again.reason);
+    expect(again.changes).toBe(2);
+  });
+
+  it('mayCarry refusing the peer leaves the envelopes out of a made file', async () => {
+    const w = await world(['A', 'B']);
+    const [a, b] = w.members as [Member, Member];
+    const mailbox = await envelopeFor(a, b);
+    const held = { mailbox };
+    const open = await makeExchangeFile(cfgOf(a), {
+      to: b.id,
+      replica: a.replica,
+      held,
+      nowMs: NOW,
+    });
+    if (!open.ok) throw new Error(open.reason);
+    expect(open.envelopes).toBe(1);
+    let asked = '';
+    const closed: ExchangeFileConfig = {
+      ...cfgOf(a),
+      post: {
+        mayCarry: (peer) => {
+          asked = peer.device;
+          return false;
+        },
+      },
+    };
+    const made = await makeExchangeFile(closed, { to: b.id, replica: a.replica, held, nowMs: NOW });
+    if (!made.ok) throw new Error(made.reason);
+    expect(asked).toBe(b.id);
+    expect(made.envelopes).toBe(0);
+  });
+
+  it('mayCarry refusing the sender drops the envelopes of a taken file as set-not-allowed', async () => {
+    const w = await world(['A', 'B']);
+    const [a, b] = w.members as [Member, Member];
+    const made = await makeExchangeFile(cfgOf(a), {
+      to: b.id,
+      replica: a.replica,
+      held: { mailbox: await envelopeFor(a, b) },
+      nowMs: NOW,
+    });
+    if (!made.ok) throw new Error(made.reason);
+    const closed: ExchangeFileConfig = { ...cfgOf(b), post: { mayCarry: () => false } };
+    const took = await takeExchangeFile(closed, {
+      file: made.file,
+      replica: b.replica,
+      nowMs: NOW,
+    });
+    if (!took.ok) throw new Error(took.reason);
+    expect(took.received).toEqual([]);
+    expect(took.mailbox.items.length).toBe(0);
+    expect(took.dropped['set-not-allowed']).toBe(1);
+    // a throwing rule counts as a refusal
+    const throwing: ExchangeFileConfig = {
+      ...cfgOf(b),
+      post: {
+        mayCarry: () => {
+          throw new Error('x');
+        },
+      },
+    };
+    const t2 = await takeExchangeFile(throwing, {
+      file: made.file,
+      replica: b.replica,
+      nowMs: NOW,
+    });
+    if (!t2.ok) throw new Error(t2.reason);
+    expect(t2.received).toEqual([]);
   });
 });
 

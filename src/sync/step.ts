@@ -408,7 +408,7 @@ async function run(
   const passed: PassedFile[] = [];
   let present: readonly string[] = [];
   let notice: NoticeVerdict | undefined;
-  let noticesJudged = 0;
+  const noticesJudged = new Map<string, number>();
   const told: string[] = [];
   let relayFailure: { kind: string; class: string } | undefined;
 
@@ -853,8 +853,9 @@ async function run(
 
   /** A removal notice from a peer: judged on a throw-away copy, never merged. */
   async function takeNotice(peer: Peer, payload: Uint8Array): Promise<void> {
-    if (noticesJudged >= lim.maxNoticesPerStep) return note('notice-rate-limited', peer.device);
-    noticesJudged += 1;
+    const judgedFor = noticesJudged.get(peer.device) ?? 0;
+    if (judgedFor >= lim.maxNoticesPerStep) return note('notice-rate-limited', peer.device);
+    noticesJudged.set(peer.device, judgedFor + 1);
     const changes = readRemovalNotice(appId, payload, {
       limits: cfg.log ?? {},
       deviceId: valid.deviceId,

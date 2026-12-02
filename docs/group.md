@@ -106,7 +106,10 @@ raises the `floor` and never drops the highest epoch. A grant below the floor is
 (`below-floor`), so a replayed old grant cannot bring a pruned key back. The package does not prune by
 itself: only the app knows when everything it keeps was re-encrypted under a newer epoch (the usual
 moment) or may be lost. `maxKeys` (64) bounds the state; a full state refuses new keys
-(`too-many-keys`) until the app prunes.
+(`too-many-keys`) until the app prunes. A rotation into a full state answers `prune-first`: the app
+must `pruneGroup` and rotate again (a removal is not answered until it does). A key (epoch, key id) is held
+under one author only: a copy under another author is refused (`duplicate-key`), so a forwarder cannot fill an
+epoch or steer the tie-break with invented authors.
 
 ## Wire formats
 
@@ -260,23 +263,24 @@ this data set; (9) the author is not removed; (10) author, sender and this devic
 
 ## Refusal codes
 
-| Code                                                                                           | Meaning                                                            |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `bad-input`, `bad-own`, `bad-random`, `bad-recipient`                                          | a parameter is unusable (random must return exactly `n` bytes)     |
-| `self-removed`                                                                                 | this device is removed: it makes no rotation and passes nothing on |
-| `epoch-exhausted`                                                                              | the next epoch would exceed 4 294 967 295                          |
-| `too-many-devices`                                                                             | the audience would exceed `maxAudience`                            |
-| `no-key`                                                                                       | nothing to pass on or encrypt with                                 |
-| `not-a-grant`, `not-a-request`                                                                 | the bytes are not a file of this app within the bound              |
-| `wrong-recipient`                                                                              | the file (or the signed payload) is for another device             |
-| `sender-not-trusted`                                                                           | the sender is not trusted or is removed                            |
-| `cannot-open`                                                                                  | the file does not open (damaged, wrong key, wrong app)             |
-| `bad-signature`                                                                                | the issuer's signature does not verify (wrong, forged or no key)   |
-| `bad-payload`                                                                                  | the opened payload is not exactly a grant (or request)             |
-| `wrong-data-set`                                                                               | it is for another data set                                         |
-| `author-removed`                                                                               | the key's author is removed                                        |
-| `not-in-audience`                                                                              | author, sender or this device is missing from the audience         |
-| `below-floor`, `epoch-jump`, `author-conflict`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention)               |
+| Code                                                                                                            | Meaning                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `bad-input`, `bad-own`, `bad-random`, `bad-recipient`                                                           | a parameter is unusable (random must return exactly `n` bytes)                                                            |
+| `self-removed`                                                                                                  | this device is removed: it makes no rotation and passes nothing on                                                        |
+| `epoch-exhausted`                                                                                               | the next epoch would exceed 4 294 967 295                                                                                 |
+| `too-many-devices`                                                                                              | the audience would exceed `maxAudience`                                                                                   |
+| `no-key`                                                                                                        | nothing to pass on or encrypt with                                                                                        |
+| `not-a-grant`, `not-a-request`                                                                                  | the bytes are not a file of this app within the bound                                                                     |
+| `wrong-recipient`                                                                                               | the file (or the signed payload) is for another device                                                                    |
+| `sender-not-trusted`                                                                                            | the sender is not trusted or is removed                                                                                   |
+| `cannot-open`                                                                                                   | the file does not open (damaged, wrong key, wrong app)                                                                    |
+| `bad-signature`                                                                                                 | the issuer's signature does not verify (wrong, forged or no key)                                                          |
+| `bad-payload`                                                                                                   | the opened payload is not exactly a grant (or request)                                                                    |
+| `wrong-data-set`                                                                                                | it is for another data set                                                                                                |
+| `author-removed`                                                                                                | the key's author is removed                                                                                               |
+| `not-in-audience`                                                                                               | author, sender or this device is missing from the audience                                                                |
+| `below-floor`, `epoch-jump`, `author-conflict`, `duplicate-key`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention); `duplicate-key`: that (epoch, key id) is held under another author  |
+| `prune-first`                                                                                                   | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing is evicted, call `pruneGroup` and rotate again |
 
 `decryptGroup` answers `not-group-data`, `wrong-data-set`, `unknown-key` (with `epoch` and `kid`),
 `cannot-open` and `bad-input`; `encryptGroup` answers `no-key`, `bad-input`, `too-large`, `bad-random`

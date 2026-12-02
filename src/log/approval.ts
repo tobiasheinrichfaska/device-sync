@@ -133,6 +133,8 @@ export function mergeApproved(
   const rejectedKeys: string[] = [];
   let held = 0;
   let dropped = 0;
+  // Keys parked in THIS call: only these were counted in `held`.
+  const parkedNow = new Set<string>();
   const park = (change: Change): void => {
     const size = sizeOf(change);
     if (entries.size >= maxPending || chars + size > maxChars) {
@@ -142,6 +144,7 @@ export function mergeApproved(
     entries.set(keyOf(change), { change, decision: 'hold' });
     chars += size;
     held += 1;
+    parkedNow.add(keyOf(change));
   };
 
   // Records whose final deletion is held (also one that did not fit): their erased changes wait with it.
@@ -256,7 +259,7 @@ export function mergeApproved(
       !isDeleted(result.replica, e.change);
     if (orphan) {
       dropped += 1;
-      held -= held > 0 ? 1 : 0;
+      if (parkedNow.has(keyOf(e.change))) held -= 1;
     }
     return !orphan;
   });

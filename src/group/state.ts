@@ -44,6 +44,7 @@ export type AddRefusal =
   | 'below-floor'
   | 'epoch-jump'
   | 'author-conflict'
+  | 'duplicate-key'
   | 'epoch-full'
   | 'too-many-keys'
   | 'audience-full';
@@ -79,6 +80,10 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
       change: 'audience',
       state: { ...state, keys: state.keys.map((k) => (k === held ? { ...k, audience } : k)) },
     };
+  }
+  // One key (epoch, kid) has one author: a forwarder cannot fill an epoch with copies under fake authors.
+  if (state.keys.some((k) => k.epoch === key.epoch && k.kid === key.kid)) {
+    return { ok: false, reason: 'duplicate-key' };
   }
   if (highestEpoch(state) > 0 || state.keys.length > 0) {
     if (key.epoch > highestEpoch(state) + lim.maxEpochJump) {

@@ -72,6 +72,13 @@ describe('catchUp and the approval hook', () => {
     const decided = approve(held, [{ device: 'a', seq: 1 }]).replica;
     const got = await catchUp(decided, made, options());
     expect(got.ok).toBe(true);
+    if (!got.ok) return;
+    // the held change is now an ordinary one and the stand reaches the snapshot's: nothing is held, nothing lost
+    expect(got.replica.vector).toEqual({ a: 2 });
+    expect(pendingApproval(got.replica)).toHaveLength(0);
+    expect(Object.keys(got.replica.collections[COL] ?? {}).sort()).toEqual(['r1', 'r2']);
+    // the refusal above ('held-change') is what separates it: the undecided replica is refused
+    expect((await catchUp(held, made, options())).ok).toBe(false);
   });
 
   it('asks the hook for every new retained change; anything but apply refuses', async () => {

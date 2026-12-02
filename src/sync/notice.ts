@@ -12,7 +12,7 @@ import type { SyncState } from './state.ts';
  * The removed devices that may be told now: removal counts, an entry that names a usable relay id and
  * agreement key, a relay id no trusted peer or this device uses, and not told within `retellMs` (a
  * message the relay lost is never noticed, but a device that learned stops collecting and so is never
- * present again, while one that did not is told again). At most `max`, in device order. They are addressed like peers (the relay id of their entry) but get nothing else.
+ * present again, while one that did not is told again). At most `max`: those asked for presence longest ago (or never) first, so a device that is never present does not hold a slot for good. They are addressed like peers (the relay id of their entry) but get nothing else.
  */
 export function noticeTargetsOf(
   trust: Trust,
@@ -23,16 +23,31 @@ export function noticeTargetsOf(
   nowMs: number,
   retellMs: number,
 ): Map<string, Peer> {
-  const out = new Map<string, Peer>();
+  const candidates: { id: string; peer: Peer; rank: number }[] = [];
   for (const id of trust.removed) {
-    if (out.size >= max) break;
     const at = state.told.get(id);
     if (at !== undefined && nowMs - at < retellMs) continue;
     const entry = trust.checkableById.get(id);
     const relayId = entry?.relayId;
     if (!entry || relayId === undefined || !RELAY_DEVICE_ID.test(relayId)) continue;
     if (relayId === ownRelayId || roster.byRelay.has(relayId)) continue;
-    out.set(id, { device: id, dh: entry.dh, relayId });
+    const asked = state.noticeAsked.get(id);
+    // chosen already in this step first (the choice is stable), then never asked, then the longest ago
+    const rank = asked === nowMs ? -2 : asked === undefined ? -1 : asked;
+    candidates.push({ id, peer: { device: id, dh: entry.dh, relayId }, rank });
+  }
+  // presence is not known yet: devices that are never present must not hold the slots for good
+  candidates.sort((x, y) => x.rank - y.rank);
+  const out = new Map<string, Peer>();
+  for (const c of candidates.slice(0, Math.max(0, max))) {
+    out.set(c.id, c.peer);
+    state.noticeAsked.delete(c.id);
+    state.noticeAsked.set(c.id, nowMs);
+  }
+  while (state.noticeAsked.size > Math.max(256, max * 4)) {
+    const oldest = state.noticeAsked.keys().next().value;
+    if (oldest === undefined) break;
+    state.noticeAsked.delete(oldest);
   }
   return out;
 }

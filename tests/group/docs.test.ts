@@ -41,14 +41,17 @@ const REFUSALS: Record<GroupRefusal, true> = {
   'below-floor': true,
   'epoch-jump': true,
   'author-conflict': true,
+  'duplicate-key': true,
   'epoch-full': true,
   'too-many-keys': true,
   'audience-full': true,
+  'prune-first': true,
 };
 const ADD: Record<GroupAddRefusal, true> = {
   'below-floor': true,
   'epoch-jump': true,
   'author-conflict': true,
+  'duplicate-key': true,
   'epoch-full': true,
   'too-many-keys': true,
   'audience-full': true,

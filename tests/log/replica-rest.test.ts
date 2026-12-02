@@ -257,6 +257,35 @@ describe('readReplica', () => {
     expect(readReplica(logged, { device: 'a' })).toEqual({ ok: false, reason: 'approval-overlap' });
   });
 
+  it('a held entry at or below the vector, or an own-device entry, is an overlap (audit GR3)', () => {
+    const hold: ApprovalHook = () => 'hold';
+    const other = okw(write(emptyReplica('b'), COL, 'x', { v: 1 }));
+    const held = mergeApproved(emptyReplica('a'), other.log, { hook: hold }).replica;
+    const stored = json(held);
+    expect(readReplica(stored, { device: 'a' }).ok).toBe(true);
+    // the vector says b#1 was applied, but the log does not hold it as such: entry seq <= vector
+    const two = okw(write(other, COL, 'y', { v: 2 }));
+    const below = {
+      ...stored,
+      log: [...two.log],
+      clock: 9,
+      vector: { b: 2 },
+    };
+    const lowEntry = { ...below, log: [two.log[1]], vector: { b: 2 }, base: { b: 1 } };
+    expect(readReplica(lowEntry, { device: 'a' })).toMatchObject({ ok: false });
+    expect(readReplica(below, { device: 'a' })).toEqual({ ok: false, reason: 'approval-overlap' });
+    // an entry of the reading device itself
+    const own = okw(write(emptyReplica('a'), COL, 'z', { v: 3 }));
+    const ownEntry = {
+      ...stored,
+      approval: { entries: [{ change: own.log[0], decision: 'hold' }] },
+    };
+    expect(readReplica(ownEntry, { device: 'a' })).toEqual({
+      ok: false,
+      reason: 'approval-overlap',
+    });
+  });
+
   it('never throws and never returns an inconsistent replica for 3000 seeded damages', () => {
     const { a } = busy();
     const stored = json(a);

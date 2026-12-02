@@ -155,7 +155,8 @@ The file is sealed for ONE device (`sealFile`) and its payload is one compact JS
 - `post` is the newest `maxExchangeEnvelopes` envelopes of the mailbox; `notice` is an opaque text of at most
   `maxNoticeChars` that the package never reads (a slot for an app message, for example about a removal).
 - **Stand memory** (`StandMemory`, `rememberStand`, `readStandMemory`): per peer and set the last stand heard.
-  Only stands received are remembered, never "what I sent" (a file may be lost). It only grows, holds at most
+  Only stands received are remembered, never "what I sent" (a file may be lost). A newly received stand replaces
+  the one remembered (a peer restored from an older backup gets the numbers it lacks), holds at most
   `maxRememberedPeers` peers (the one touched earliest goes), and costs a wrong memory one gap that the next
   file fills. A device that forgot sends everything again.
 - **Taking** is exactly as strict as the relay path: the sender is the trusted device whose key opens the file,
@@ -188,7 +189,7 @@ receiver does not obey it, it checks it.
 **Sending.** A trusted device whose replica shows a removal that counts (`Trust.removed`) addresses the
 removed device by the relay id in its entry (the entry as the vouchers wrote it; a relay id that a trusted
 peer also names is not used), asks the relay for its presence in the same call as the peers' (at most
-`maxNoticeTargets` removed devices at a time), and sends it the notice when it is present: `removalNotice`
+`maxNoticeTargets` removed devices at a time, those asked longest ago first, so removed devices that are never present do not block the others), and sends it the notice when it is present: `removalNotice`
 of the trust layer, sealed for that one device like any file, framed like any file. The device is
 remembered as told (`SyncState.told`, RAM only, at most `rememberedNotices`, oldest forgotten first) when
 the relay has taken every frame; it is told again only when it is still present `retellMs` later (a
@@ -219,7 +220,7 @@ by the derivation's rank rules); then `reason` is `removed`, the step stops for 
 collect, no sending, the queues are dropped) and `report.notice` is the verdict. A notice that names
 another device, comes from a device the receiver does not trust, is partial (the removal without the
 entries that vouch for the remover) or is changed gives `no-proof` (`notice-no-proof`) or is refused; none
-of them changes anything. At most `maxNoticesPerStep` notices are judged per step (`notice-rate-limited`).
+of them changes anything. At most `maxNoticesPerStep` notices are judged per step and peer (`notice-rate-limited`).
 A notice is only taken from a peer (the transport filter above); a relay or a stranger that forges one
 gets `unknown-sender` before anything is read.
 
@@ -290,7 +291,7 @@ prefix is refused again and again (stop exchanging with it, raise the receiver's
 | `failureCapMs`         | 60_000    | longest such pause                                                                             |
 | `maxNoticeTargets`     | 20        | removed devices asked for presence at once, to tell them of their removal                      |
 | `retellMs`             | 600_000   | a removed device still present this long after it was told is told again                       |
-| `maxNoticesPerStep`    | 2         | removal notices judged per step; more are dropped (`notice-rate-limited`)                      |
+| `maxNoticesPerStep`    | 2         | removal notices judged per step and peer; more are dropped (`notice-rate-limited`)             |
 | `rememberedNotices`    | 200       | devices remembered as told (RAM only; the oldest is forgotten first)                           |
 
 (The `## Limits` table is read by `tests/sync/docs.test.ts`: it lists exactly `SYNC_LIMITS`.)

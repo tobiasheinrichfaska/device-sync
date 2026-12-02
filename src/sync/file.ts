@@ -74,8 +74,9 @@ export const EMPTY_STANDS: StandMemory = Object.freeze({});
 const dict = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
 
 /**
- * The memory with `vector` as the last known stand of `device` in `set` (a stand that is not ahead of
- * the one remembered is not taken: remembered stands only grow). At most `maxRememberedPeers` devices
+ * The memory with `vector` as the last known stand of `device` in `set`. The vector is the peer's own
+ * statement of what it holds now and REPLACES the one remembered (a peer restored from an older backup
+ * states a smaller stand and then gets the numbers it lacks; the memory does not only grow). At most `maxRememberedPeers` devices
  * stay; the one touched earliest is forgotten first (so a forgotten peer costs one full file, nothing
  * more). A stand only ever says what the peer HAD, so a wrong memory costs a gap that the next file
  * fills, never a wrong replica.
@@ -88,10 +89,8 @@ export function rememberStand(
   maxPeers: number = resolveSyncLimits().maxRememberedPeers,
 ): StandMemory {
   if (!isDeviceText(device) || FORBIDDEN_NAMES.has(device) || !isSetName(set)) return memory;
-  const old = memory[device]?.[set] ?? {};
   const merged = dict<number>();
-  for (const [d, n] of Object.entries(old)) merged[d] = n;
-  for (const [d, n] of Object.entries(vector)) merged[d] = Math.max(merged[d] ?? 0, n);
+  for (const [d, n] of Object.entries(vector)) merged[d] = n;
   const out = dict<Record<string, VersionVector>>();
   // the touched peer goes last (most recent); the oldest are dropped past the bound
   const order = Object.keys(memory).filter((k) => k !== device);
@@ -360,7 +359,13 @@ export async function makeExchangeFile(
   const today = new Date(params.nowMs).toISOString().slice(0, 10);
   const postLim = resolvePostLimits(cfg.post?.limits);
   let envelopes: readonly Envelope[] = [];
-  if (cfg.post) {
+  let carries = false;
+  try {
+    carries = cfg.post?.mayCarry ? cfg.post.mayCarry(rosterPeer, trust) === true : true;
+  } catch {
+    carries = false;
+  }
+  if (cfg.post && carries) {
     const box = pruneMailbox(appId, params.held?.mailbox ?? EMPTY_MAILBOX, today, postLim);
     envelopes = (box ?? EMPTY_MAILBOX).items.slice(-lim.maxExchangeEnvelopes);
   }
@@ -653,8 +658,16 @@ export async function takeExchangeFile(
   let mailbox = params.held?.mailbox ?? EMPTY_MAILBOX;
   let received: readonly Envelope[] = [];
   if (payload.envelopes.length > 0) {
+    let carries = false;
+    try {
+      carries = cfg.post?.mayCarry ? cfg.post.mayCarry(rosterPeer, trust) === true : true;
+    } catch {
+      carries = false;
+    }
     if (!cfg.post) {
       drop('post-disabled');
+    } else if (!carries) {
+      drop('set-not-allowed');
     } else {
       const out = addEnvelopes(appId, mailbox, payload.envelopes, today, {
         from: peer.device,

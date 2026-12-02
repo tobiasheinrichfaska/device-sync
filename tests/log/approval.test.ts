@@ -497,6 +497,27 @@ describe('the stored state', () => {
   });
 });
 
+describe('counters (audit GR4)', () => {
+  it('an orphan from an earlier call does not reduce `held` of this call', () => {
+    const { log } = (() => {
+      let a = emptyReplica('a');
+      a = written(a, 'r1', { v: 1 });
+      a = removed(a, COL, 'r1');
+      return { log: [...a.log] };
+    })();
+    const orphan = log.find((c) => c.kind === 'redacted') as Change;
+    // a stored state holding an erased change whose held deletion is gone
+    const base: Replica = {
+      ...emptyReplica('c'),
+      approval: { entries: [{ change: orphan, decision: 'hold' }] },
+    };
+    const other = authored(1, 'b').log;
+    const r = mergeApproved(base, other, { hook: holdFrom('b') });
+    expect(r.approval.held).toBe(1);
+    expect(pendingApproval(r.replica).map((c) => c.device)).toEqual(['b']);
+  });
+});
+
 describe('bounds', () => {
   it('maxPending keeps the first by device and number, drops the rest, and they come again', () => {
     const a = authored(6);

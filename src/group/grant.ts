@@ -67,6 +67,7 @@ export type GroupRefusal =
   | 'not-in-audience'
   | 'bad-recipient'
   | 'no-key'
+  | 'prune-first'
   | AddRefusal;
 
 export interface IssuedGrant {
@@ -242,7 +243,13 @@ export async function rotateGroup(
     audience,
   };
   const added = addKey(state, record, lim);
-  if (!added.ok) return added;
+  if (!added.ok) {
+    // The state is full: a rotation never evicts. The app must `pruneGroup` and try again.
+    if (added.reason === 'too-many-keys' || added.reason === 'epoch-full') {
+      return { ok: false, reason: 'prune-first' };
+    }
+    return added;
+  }
   const grants: IssuedGrant[] = [];
   const skipped: string[] = [];
   for (const to of recipients) {

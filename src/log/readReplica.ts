@@ -192,9 +192,11 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
     const read = readApprovalState(raw.approval, options);
     if (!read.ok) return fail('bad-approval');
     for (const entry of read.state.entries) {
-      if (keys.has(`${entry.change.device}\u0000${entry.change.seq}`)) {
-        return fail('approval-overlap');
-      }
+      const { device: from, seq } = entry.change;
+      if (keys.has(`${from}\u0000${seq}`)) return fail('approval-overlap');
+      // A held change is one the replica has not applied: its number is above the vector and the base.
+      if (seq <= (vector[from] ?? 0) || seq <= (base?.[from] ?? 0)) return fail('approval-overlap');
+      if (from === device && seq > (vector[device] ?? 0)) return fail('approval-overlap');
     }
     replica = { ...replica, approval: read.state };
   }
