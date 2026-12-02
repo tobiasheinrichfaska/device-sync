@@ -15,20 +15,20 @@ sentence.
 
 ## What is built
 
-| Part                                               | What it does                                                                                                                        |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `openKeyStore(idb, { name })`                      | opens one IndexedDB database with one object store and returns a `KeyStore`                                                         |
-| `KeyStore`                                         | `getKeys`/`putKeys` (the device's key pairs), `getText`/`putText` (small named texts), `remove`, `wipe`, `close`, `isOpen`          |
-| `readRecord(value, kind)`                          | the strict reader of one stored value (exported so tests and migration code can use it)                                             |
-| `KeyStore` (group state)                           | `getWrapKey`/`putWrapKey` (a non-extractable AES-256-GCM key), `getSealed`/`putSealed` (a sealed text up to `sealedMax` characters) |
-| `generateWrapKey()`, `loadOrCreateWrapKey(store)`  | the wrap key of the group state: `extractable: false`, usages encrypt and decrypt, kept in the store                                |
-| `putGroupState`, `getGroupState`                   | seal and store, load and open the group state of one data set (one record per data set)                                             |
-| `relayCredentialStore(store)`                      | the `CredentialStore` the `RelayClient` expects, on top of one text record                                                          |
-| `createSingleListener({ name, locks \| channel })` | one tab per app and device is "the listener": Web Locks when there are any, a heartbeat election over a channel when there are not  |
-| `leaderStart`, `leaderTick`, `leaderMessage`, ...  | the pure state machine behind the channel election (no clock, timer or channel in it)                                               |
-| `streamSource`, `cameraSource`, `microphoneSource` | adapters over `MediaDevices` that map errors to codes and always stop every track                                                   |
-| `CameraSource`, `AudioSource`, `AudioSink`         | the narrow interfaces the later `transfer` layer will use (no QR or tone coding here)                                               |
-| `readCameraFrame`, `readSamples`                   | strict readers of a camera frame (RGBA, whole dimensions) and of audio samples (finite, in [-1, 1])                                 |
+| Part                                               | What it does                                                                                                                                                                                                                                        |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openKeyStore(idb, { name })`                      | opens one IndexedDB database with one object store and returns a `KeyStore`                                                                                                                                                                         |
+| `KeyStore`                                         | `getKeys`/`putKeys` (the device's key pairs), `getText`/`putText` (small named texts), `remove`, `wipe`, `close`, `isOpen`                                                                                                                          |
+| `readRecord(value, kind)`                          | the strict reader of one stored value (exported so tests and migration code can use it)                                                                                                                                                             |
+| `KeyStore` (group state)                           | `getWrapKey`/`putWrapKey`/`putWrapKeyIfAbsent` (a non-extractable AES-256-GCM key; the last is one atomic `add`, used by `loadOrCreateWrapKey`, so two tabs agree on one key), `getSealed`/`putSealed` (a sealed text up to `sealedMax` characters) |
+| `generateWrapKey()`, `loadOrCreateWrapKey(store)`  | the wrap key of the group state: `extractable: false`, usages encrypt and decrypt, kept in the store                                                                                                                                                |
+| `putGroupState`, `getGroupState`                   | seal and store, load and open the group state of one data set (one record per data set)                                                                                                                                                             |
+| `relayCredentialStore(store)`                      | the `CredentialStore` the `RelayClient` expects, on top of one text record                                                                                                                                                                          |
+| `createSingleListener({ name, locks \| channel })` | one tab per app and device is "the listener": Web Locks when there are any, a heartbeat election over a channel when there are not                                                                                                                  |
+| `leaderStart`, `leaderTick`, `leaderMessage`, ...  | the pure state machine behind the channel election (no clock, timer or channel in it)                                                                                                                                                               |
+| `streamSource`, `cameraSource`, `microphoneSource` | adapters over `MediaDevices` that map errors to codes and always stop every track                                                                                                                                                                   |
+| `CameraSource`, `AudioSource`, `AudioSink`         | the narrow interfaces the later `transfer` layer will use (no QR or tone coding here)                                                                                                                                                               |
+| `readCameraFrame`, `readSamples`                   | strict readers of a camera frame (RGBA, whole dimensions) and of audio samples (finite, in [-1, 1])                                                                                                                                                 |
 
 ## Key storage
 

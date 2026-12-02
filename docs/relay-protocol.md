@@ -880,7 +880,13 @@ Reassembly is per sender (the device id the relay names) and `id`: parts may com
 repeat is ignored; a repeat of the same part with other bytes is refused and the first stays; a part whose
 `n` differs from the first is refused; a refusal never changes the state. Time is a parameter: an incomplete
 payload is dropped `holdMs` after its first part. A fifth incomplete payload from one sender pushes out the
-oldest. All limits below are `FRAMING_LIMITS` (checked by `tests/relay/docs.test.ts`).
+oldest. All limits below are `FRAMING_LIMITS` (checked by `tests/relay/docs.test.ts`). Limits a caller passes are
+laid over these defaults (`resolveFramingLimits`): a member that is missing, not finite or not above zero keeps its
+default, so a cap is never switched off by leaving it out.
+
+The per-sender cap is an honest share, not a guarantee: it is half the buffer, so two senders can still fill the whole
+buffer together and a third is then refused (`buffer-full`) until one of them completes or expires. It stops one
+device from starving the others, it does not stop two colluding or compromised devices from doing so.
 
 | Name                        | Value      | Meaning                                                                                        |
 | --------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |

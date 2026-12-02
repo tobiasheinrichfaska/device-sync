@@ -46,3 +46,5 @@ export type {
   SignOrderParams,
   SignedOrder,
 } from './order.ts';
+export { lockPolicy } from './policy.ts';
+export type { LockPolicyOptions } from './policy.ts';

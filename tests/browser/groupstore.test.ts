@@ -106,6 +106,30 @@ describe('wrap key', () => {
     expect([a.value.created, b.value.created].sort()).toEqual([false, true]);
   });
 
+  it('two key stores (two tabs) racing on one database end with one wrap key', async () => {
+    const idb = new FakeIdb();
+    const { store: s1 } = await opened(idb);
+    const { store: s2 } = await opened(idb);
+    const [a, b] = await Promise.all([loadOrCreateWrapKey(s1), loadOrCreateWrapKey(s2)]);
+    if (!a.ok || !b.ok) throw new Error('load');
+    expect([a.value.created, b.value.created].sort()).toEqual([false, true]);
+    const iv = new Uint8Array(12);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, a.value.key, new Uint8Array(3));
+    expect((await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, b.value.key, ct)).byteLength).toBe(
+      3,
+    );
+    // The stored key is the one both hold, and a late offer never replaces it.
+    const late = await generateWrapKey();
+    if (!late.ok) throw new Error('gen');
+    const r = await s1.putWrapKeyIfAbsent(RECORD_NAMES.groupWrapKey, late.value);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.value.created).toBe(false);
+    expect(r.value.key).not.toBe(late.value);
+    expect((await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, r.value.key, ct)).byteLength).toBe(
+      3,
+    );
+  });
+
   it('an extractable key, a key of another kind and a planted record are refused', async () => {
     const { idb, store } = await opened();
     const ext = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, [

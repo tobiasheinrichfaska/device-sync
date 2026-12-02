@@ -64,6 +64,9 @@ export function writeReceiptRecord(
   options: ReceiptOptions & ParseOptions = {},
 ): WriteResult & { readonly written?: boolean } {
   if (!isDay(today)) return { ok: false, reason: 'invalid-name' };
+  // `device~k` names the overflow records: a device whose own id has a `~` could collide with another
+  // device's overflow record, so it cannot keep receipts.
+  if (replica.device.includes('~')) return { ok: false, reason: 'invalid-name' };
   const lim = resolvePostLimits(options.limits);
   const collection = options.collection ?? RECEIPT_COLLECTION;
   // what one field of the log may hold: an id is 22 characters plus quotes and a comma
@@ -148,6 +151,8 @@ export function receiptsOf(replica: Replica, options: ReceiptOptions = {}): Rece
     if (record.deleted) continue;
     for (const [name, field] of Object.entries(record.fields)) {
       if (!isDay(name) || !Array.isArray(field.value)) continue;
+      // An id with `~` cannot be a writer of receipt records (see `writeReceiptRecord`): ignored.
+      if (field.device.includes('~')) continue;
       const set = byAuthor.get(field.device) ?? new Set<string>();
       for (const id of field.value as unknown[]) if (isId(id)) set.add(id);
       byAuthor.set(field.device, set);

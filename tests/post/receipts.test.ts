@@ -23,6 +23,29 @@ const rec = (r: Replica, taken: { id: string; day: string }[], today = TODAY): R
   return out.replica;
 };
 
+describe('device ids with a tilde', () => {
+  it('cannot write receipts (their record could collide with an overflow record `device~k`) and are not read', () => {
+    const odd = emptyReplica('office~1');
+    expect(writeReceiptRecord(odd, [{ id: id(1), day: TODAY }], TODAY, {})).toMatchObject({
+      ok: false,
+      reason: 'invalid-name',
+    });
+    const w = write(
+      odd,
+      RECEIPT_COLLECTION,
+      'office~1',
+      { [TODAY]: [id(1)] },
+      { time: 1 },
+      { deviceId: () => true },
+    );
+    if (!w.ok) throw new Error(w.reason);
+    expect(receiptsOf(w.replica)).toEqual([]);
+    // a normal device is unaffected
+    const ok = rec(emptyReplica('office'), [{ id: id(1), day: TODAY }]);
+    expect(receiptsOf(ok)).toEqual([{ by: 'office', ids: [id(1)] }]);
+  });
+});
+
 describe('the receipt record', () => {
   it('writes one field per day with the sorted ids; writing the same again writes nothing', () => {
     let r = emptyReplica('office');

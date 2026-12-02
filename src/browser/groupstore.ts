@@ -82,14 +82,9 @@ async function loadOrCreateOnce(
   if (got.value) return pass({ key: got.value, created: false });
   const made = await generateWrapKey(cryptoHolder);
   if (!made.ok) return made;
-  const put = await store.putWrapKey(name, made.value);
-  if (!put.ok) return put;
-  // Read back what the store holds: a tab that wrote at the same moment may have won, and every caller
-  // must end with the key that is really stored (a sealed state is only opened by that one).
-  const stored = await store.getWrapKey(name);
-  if (!stored.ok) return stored;
-  if (!stored.value) return fail('failed');
-  return pass({ key: stored.value, created: true });
+  // One atomic add: a tab that wrote at the same moment wins and every caller ends with the stored key
+  // (a sealed state is only opened by that one).
+  return store.putWrapKeyIfAbsent(name, made.value);
 }
 
 /** The record name of the sealed state of one data set (a hash: any data set name is a valid record name). */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FRAMING_LIMITS,
+  resolveFramingLimits,
   FrameAssembler,
   RELAY_LIMITS,
   frameMark,
@@ -282,6 +283,29 @@ describe('framing: reassembly', () => {
     ).toEqual({ kind: 'refused', reason: 'buffer-full' });
     expect(a.bufferedBytes).toBe(30);
     expect(a.transferCount).toBe(3);
+  });
+
+  it('caller limits are laid over the defaults: a missing or invalid per-sender cap does not disable it', () => {
+    const sender = `geraet-${'1'.padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    for (const bad of [undefined, Number.NaN, -1, 0, Infinity, '9' as unknown as number]) {
+      const given = { maxBufferedBytesPerSender: bad } as Partial<FramingLimits>;
+      expect(resolveFramingLimits(given)).toEqual(FRAMING_LIMITS);
+      // one sender sends two almost-full payloads: the second must hit the default per-sender share
+      const a = new FrameAssembler('alpha', given);
+      let refused = 0;
+      for (let n = 1; n <= 2; n += 1) {
+        const fs = frames(new Uint8Array(190 * FRAMING_LIMITS.partBytes), id(n));
+        for (const f of fs.slice(0, 150)) {
+          const r = a.accept(sender, f, 0);
+          if (r.kind === 'refused') refused += 1;
+        }
+      }
+      expect(refused).toBeGreaterThan(0);
+      expect(a.bufferedBytes).toBeLessThanOrEqual(FRAMING_LIMITS.maxBufferedBytesPerSender);
+    }
+    expect(resolveFramingLimits({ holdMs: 5 }).holdMs).toBe(5);
+    expect(resolveFramingLimits({ holdMs: 5 }).maxParts).toBe(FRAMING_LIMITS.maxParts);
   });
 
   it('one sender cannot fill the whole buffer: its share is refused as sender-full, others still fit', () => {

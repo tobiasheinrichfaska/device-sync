@@ -56,11 +56,15 @@ only a new `lockStart` does (the server variant: a locked device is wiped at its
 `lockSetDays(state, maxDays, warnDays, now?)` changes this device's own limit. A longer limit set before the app
 looked at the clock again would undo an expiry that had already happened, so pass `now`: the old limit is then
 observed first (`lockObserve`) and the expiry or clock lock stays. Without `now` the caller must have stored
-`lockObserve`'s state just before. A `now` that is not a time is refused (`bad-input`). The contact deadline of
-the trust layer (`src/trust/deadline.ts`) works the same way: `setDeadlineMs(state, ms, now?)`; its
-`checkDeadline` and `contactDeadline` fail closed on a `now` that is not a usable time (nothing is renewed or
-lifted), and the `removed` flag of `contactDeadline` must come from a proof the trust layer judged
-(`judgeRemovalNotice`), never from unchecked data.
+`lockObserve`'s state just before. A `now` that is not a time is refused (`bad-input`). `lockObserve` and `recordLockContact`
+fail closed on a `now` that is not a usable time (nothing is renewed or lifted).
+
+## Policy
+
+`lockPolicy({ standardDays, privateDays?, noLimitRoles?, roleDays? })` (`src/lock/policy.ts`) maps a device's role and
+private flag to its limit in whole days (1 to 3650) for `LockConfig.maxDays` / `lockSetDays`, or to `null` for a role the
+app exempts (the app then starts no lock). A private device never gets the exemption of its role. A limit out of bounds
+throws `RangeError`. The package knows no role and no duration.
 
 ## Removal
 

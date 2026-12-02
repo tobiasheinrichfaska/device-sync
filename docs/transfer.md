@@ -51,7 +51,7 @@ The text form is unpadded base64url, one spelling.
 
 The receiver stays with the first transfer it sees and ignores frames of another one (`other-transfer`), unless
 it was made with `switchOnOther` (which switches only while the transfer is incomplete or its payload has been read
-with `payload()`: a finished payload that nobody has read yet is never discarded by a foreign frame, only by `reset()`). When all blocks are known it checks the payload check **and that the padding
+with `payload()`: a finished payload that nobody has read yet is never discarded by a foreign frame, only by `reset()` or `discard()`: **a completed payload that the app never reads blocks every foreign frame (`other-transfer`) for as long as it is held**, so an app that gives up on it calls `discard()`, which drops only a finished payload and answers whether there was one). When all blocks are known it checks the payload check **and that the padding
 after the payload is zero**; on a failure it throws everything away and starts again (`check-failed`, counted in
 `checkFailures`): one bad frame that passed its own check does not stop the transfer for good. Memory is
 bounded by the limits (at most 1024 rows of at most 2048 octets plus their bit sets); the work per frame is

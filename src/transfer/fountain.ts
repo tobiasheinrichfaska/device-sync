@@ -278,6 +278,17 @@ export class FountainReceiver {
     return pass(this.result.slice());
   }
 
+  /**
+   * Drops a finished payload that was never read with `payload()` (and the transfer it belonged to), so a
+   * foreign frame is taken again. Answers whether there was one. An incomplete transfer is left alone: use
+   * `reset()` for that. Without this, a completed unread payload blocks every foreign frame.
+   */
+  discard(): boolean {
+    if (!this.result) return false;
+    this.reset();
+    return true;
+  }
+
   /** Forgets everything (the app starts a new scan). */
   reset(): void {
     this.transferId = undefined;

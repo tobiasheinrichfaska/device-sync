@@ -1250,7 +1250,9 @@ field of the next record of the device (`device~1`, ...): at most `maxReceiptIds
 written stay (no flapping); new ids are added in sorted order until the day is full, the rest is not acknowledged
 and its envelopes stay with the carriers until they expire. `receiptsOf(replica, { mayAcknowledge })` applies the
 app's predicate to the authors before the `maxReceipts` cut, so a writer the app does not accept cannot take the
-places of accepted ones.
+places of accepted ones. A device whose own id contains `~` cannot keep receipts: its record name could collide
+with another device's overflow record `device~k`, so `writeReceiptRecord` refuses it (`invalid-name`) and `receiptsOf`
+ignores fields written by such an author.
 
 ### Check values
 

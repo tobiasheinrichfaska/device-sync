@@ -47,6 +47,21 @@ export const FRAMING_LIMITS: FramingLimits = {
   holdMs: 120_000,
 };
 
+/**
+ * The limits a caller gave laid over `FRAMING_LIMITS`: a member that is missing, not a finite number or
+ * not above zero keeps its default, so a cap can never be switched off by leaving it out (a `NaN` or
+ * `undefined` makes every comparison false).
+ */
+export function resolveFramingLimits(given?: Partial<FramingLimits>): FramingLimits {
+  const out = { ...FRAMING_LIMITS };
+  if (typeof given !== 'object' || given === null) return out;
+  for (const k of Object.keys(FRAMING_LIMITS) as Array<keyof FramingLimits>) {
+    const v = (given as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+  }
+  return out;
+}
+
 const APP_ID = /^[a-z][a-z0-9]{1,15}$/;
 const TRANSFER_ID = /^[0-9a-f]{16}$/;
 const utf8 = new TextEncoder();
@@ -86,8 +101,9 @@ export function splitPayload(
   appId: string,
   payload: Uint8Array,
   id: string,
-  limits: FramingLimits = FRAMING_LIMITS,
+  limitsGiven: Partial<FramingLimits> = FRAMING_LIMITS,
 ): SplitResult {
+  const limits = resolveFramingLimits(limitsGiven);
   const mark = frameMark(appId);
   if (mark === undefined) return { ok: false, reason: 'bad-app' };
   if (typeof id !== 'string' || !TRANSFER_ID.test(id)) return { ok: false, reason: 'bad-id' };
@@ -111,8 +127,9 @@ export function splitPayload(
 export function readFrame(
   appId: string,
   bytes: unknown,
-  limits: FramingLimits = FRAMING_LIMITS,
+  limitsGiven: Partial<FramingLimits> = FRAMING_LIMITS,
 ): Frame | undefined {
+  const limits = resolveFramingLimits(limitsGiven);
   const mark = frameMark(appId);
   if (mark === undefined || !(bytes instanceof Uint8Array)) return undefined;
   if (bytes.length === 0 || bytes.length > RELAY_LIMITS.maxContentBytes) return undefined;
@@ -179,10 +196,14 @@ export class FrameAssembler {
   private held = 0;
   private counter = 0;
 
+  private readonly limits: FramingLimits;
+
   constructor(
     private readonly appId: string,
-    private readonly limits: FramingLimits = FRAMING_LIMITS,
-  ) {}
+    limits: Partial<FramingLimits> = FRAMING_LIMITS,
+  ) {
+    this.limits = resolveFramingLimits(limits);
+  }
 
   /** Payload bytes held for incomplete transfers. */
   get bufferedBytes(): number {

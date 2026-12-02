@@ -109,6 +109,12 @@ asked, and any answer but `apply` refuses the snapshot with `not-approved`. A sn
 a change itself (it must raise the stand over the whole condensed part), so the app gets the whole snapshot or
 none of it. Without the hook the retained changes are taken without being asked.
 
+`not-approved` holds nothing: no change is kept back, nothing is rejected, the replica stays as it was, and the
+result does not name the change that was refused. The way out is the hook: it must answer `apply` for every
+retained change that is new to the replica (the app decides from the change alone, as for any hook), then
+`catchUp` is called again. `held-change` is different: an entry of `Replica.approval` already lies under the stand,
+and the way out is to decide that entry (`approve` or `reject`) and call `catchUp` again.
+
 `Replica.base` (new, optional, plain JSON) remembers per device the number up to which the log is
 condensed. It is why a caught-up replica behaves a little differently as a sender: it can hand out
 only what lies above its base. A peer whose stand is below it for some device gets nothing of that

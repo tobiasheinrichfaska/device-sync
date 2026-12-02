@@ -235,6 +235,37 @@ describe('hard cases of the client', () => {
     expect(all).toMatchObject({ ok: true, value: { messages: [], more: false, retried: true } });
   });
 
+  it('`retried` is not set after a clean refusal or a re-enrolment, only after an unclear outcome', async () => {
+    const { server, a, b: first, idB } = await pair();
+    await a.client.drop([{ device: idB, content: bytes(1) }]);
+    // a busy relay answered cleanly (nothing was done): the repeat is no loss risk
+    let busy = true;
+    const b = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      if (busy && url.includes('abholen')) {
+        busy = false;
+        return errorFetch(503, 'beschaeftigt')(url, init);
+      }
+      return inner(url, init);
+    });
+    const got = await b.client.collect();
+    if (!got.ok) throw new Error('collect');
+    expect(got.value.messages).toHaveLength(1);
+    expect(got.value.retried).toBeUndefined();
+    // a timeout/network failure is unclear
+    await a.client.drop([{ device: idB, content: bytes(2) }]);
+    let lose = true;
+    const c = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      const r = await inner(url, init);
+      if (lose && url.includes('abholen')) {
+        lose = false;
+        throw new Error('answer lost');
+      }
+      return r;
+    });
+    const lost = await c.client.collect();
+    expect(lost).toMatchObject({ ok: true, value: { retried: true } });
+  });
+
   it('an e2 invitation without a signer is refused with its own code before anything is sent', async () => {
     const h = harness();
     const e2 = `e2.${ALPHA.app}.1.${'geraet-' + 'a'.repeat(32)}.buero.1802476800.${'A'.repeat(22)}.${'A'.repeat(43)}`;

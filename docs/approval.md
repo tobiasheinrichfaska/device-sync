@@ -122,7 +122,7 @@ An erased change of a record is applied only together with the record's deletion
 - **Snapshots.** `catchUp` (`docs/snapshot.md`) raises the stand over the condensed part, which would drop a
   held change under it. It refuses with `held-change` while an entry of `Replica.approval` lies under that
   stand, and with `CatchUpOptions.approval` (the same hook) it asks the hook for every retained change and
-  refuses with `not-approved` unless each is applied. A snapshot is all or nothing: nothing is held by it.
+  refuses with `not-approved` unless each is applied. A snapshot is all or nothing: nothing is held by it. `not-approved` therefore holds nothing to decide later: the way out is the hook answering `apply` for the retained changes (then `catchUp` again); for `held-change` the way out is `approve` or `reject` of the held change.
 - **The hook must not change records.** It gets the live replica for reading; a hook that mutates a record
   (or anything reachable from the replica) breaks the immutability every derivation relies on.
 

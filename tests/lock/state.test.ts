@@ -194,6 +194,21 @@ describe('parity with the earlier implementation', () => {
   });
 });
 
+describe('an unusable clock reading fails closed', () => {
+  it('a contact at a reading that is no time changes nothing and a removal still locks', () => {
+    const s = start({ ...PEER, revive: true });
+    const locked = lockObserve(s, 11 * DAY_MS);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5]) {
+      expect(recordLockContact(locked, 'peer', bad, bad, { peer: 'a' })).toEqual({
+        ok: false,
+        reason: 'bad-input',
+      });
+      expect(lockStatus(locked, bad).status).toBe('locked');
+      expect(lockStatus(lockRemoved(s), bad).status).toBe('locked');
+    }
+  });
+});
+
 describe('the verdict of a removal notice', () => {
   const REVIVE = { ...PEER, revive: true, distinct: true, skewMs: DAY_MS };
   it('only a proven removal locks; every other verdict, or none, leaves the state as it is', () => {

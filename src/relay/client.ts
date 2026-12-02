@@ -582,11 +582,14 @@ export class RelayClient {
   private async call<T>(spec: Spec<T>): Promise<RelayResult<T>> {
     let attempts = 0;
     let reenrolled = false;
+    // True once an attempt ended unclearly (timeout, network, unavailable): the relay may have acted and
+    // the answer got lost. A clean refusal (busy, rate limit, stale access and a re-enrolment) is not that.
+    let unclear = false;
     for (;;) {
       attempts += 1;
       const r = await this.attempt(spec, attempts);
       if (r.ok) {
-        return attempts > 1 && spec.onRetried ? { ok: true, value: spec.onRetried(r.value) } : r;
+        return unclear && spec.onRetried ? { ok: true, value: spec.onRetried(r.value) } : r;
       }
       if (r.class === 'reenrol' && spec.auth && !reenrolled && this.o.reenrol) {
         reenrolled = true;
@@ -598,6 +601,7 @@ export class RelayClient {
         return r;
       }
       if (attempts >= this.maxAttempts || !this.retryable(r, spec.repeatable)) return r;
+      if (!NOTHING_DONE.has(r.kind)) unclear = true;
       try {
         await this.sleep(this.delayFor(attempts, r.retryAfterMs), spec.signal);
       } catch {

@@ -47,6 +47,15 @@ export interface KeyStore {
   /** A non-extractable AES-256-GCM key (the wrap key of the group state), structured-cloned. */
   getWrapKey(name: string): Promise<StoreResult<CryptoKey | undefined>>;
   putWrapKey(name: string, key: CryptoKey): Promise<StoreResult<null>>;
+  /**
+   * Stores the key only when no record of that name exists (one atomic `add`, so two tabs racing agree).
+   * Answers the key the store really holds: `created: true` when this call wrote it, `created: false`
+   * when another writer was first (then `key` is theirs and the offered one is dropped).
+   */
+  putWrapKeyIfAbsent(
+    name: string,
+    key: CryptoKey,
+  ): Promise<StoreResult<{ key: CryptoKey; created: boolean }>>;
   /** A sealed text (up to `sealedMax` characters); the layer does not look inside. */
   getSealed(name: string): Promise<StoreResult<string | undefined>>;
   putSealed(name: string, text: string): Promise<StoreResult<null>>;
@@ -382,6 +391,23 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
       if (wrapKeyProblem(key))
         return fail(key?.extractable ? 'extractable-private-key' : 'bad-value');
       return write(name, { v: BROWSER_LIMITS.recordVersion, kind: 'wrapkey', key });
+    },
+    async putWrapKeyIfAbsent(name, key) {
+      if (!isName(name)) return fail('bad-name');
+      if (wrapKeyProblem(key))
+        return fail(key?.extractable ? 'extractable-private-key' : 'bad-value');
+      let req: IdbRequestLike | undefined;
+      const r = await transact('readwrite', (os) => {
+        req = os.add({ v: BROWSER_LIMITS.recordVersion, kind: 'wrapkey', key }, name);
+        return req;
+      });
+      if (r.ok) return pass({ key, created: true });
+      if (errorName(req?.error) !== 'ConstraintError') return r;
+      // Another writer was first: the stored key is the one every caller must use.
+      const stored = await read(name, 'wrapkey');
+      if (!stored.ok) return stored;
+      if (!stored.value) return fail('failed');
+      return pass({ key: stored.value as CryptoKey, created: false });
     },
     async getSealed(name) {
       return (await read(name, 'sealed')) as StoreResult<string | undefined>;
