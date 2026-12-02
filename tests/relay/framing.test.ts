@@ -3,6 +3,7 @@ import {
   FRAMING_LIMITS,
   resolveFramingLimits,
   FrameAssembler,
+  type AssembleResult,
   RELAY_LIMITS,
   frameMark,
   readFrame,
@@ -336,6 +337,33 @@ describe('framing: reassembly', () => {
       'pending',
     );
     expect(a.bufferedBytes).toBe(50);
+  });
+
+  it('two senders fill the buffer: a third still gets in by pushing out the heaviest sender', () => {
+    const lim: FramingLimits = { ...small, maxBufferedBytes: 40, maxBufferedBytesPerSender: 40 };
+    const a = new FrameAssembler('alpha', lim);
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    const first = (n: number, who: number): AssembleResult =>
+      a.accept(sender(who), frames(payload(25), id(n), lim)[0] as Uint8Array, 0);
+    for (const n of [1, 2]) expect(first(n, 1).kind).toBe('pending');
+    for (const n of [3, 4]) expect(first(n, 2).kind).toBe('pending');
+    expect(a.bufferedBytes).toBe(40);
+    expect(first(5, 3).kind).toBe('pending');
+    expect(a.bufferedBytes).toBe(40);
+    // sender 1 now holds 10, sender 3 holds 10, sender 2 holds 20: a second transfer of sender 1 would
+    // make it as heavy as the heaviest, so it pushes nobody out and is refused, state unchanged
+    expect(first(6, 1)).toEqual({ kind: 'refused', reason: 'buffer-full' });
+    expect(a.bufferedBytes).toBe(40);
+  });
+
+  it('a lone sender still completes a payload at the default maximum', () => {
+    const a = new FrameAssembler('alpha');
+    const sender = `geraet-${'1'.padStart(32, '0')}`;
+    const fs = frames(new Uint8Array(FRAMING_LIMITS.maxPayloadBytes), ID);
+    let last: AssembleResult = { kind: 'pending' };
+    for (const f of fs) last = a.accept(sender, f, 0);
+    expect(last.kind).toBe('complete');
   });
 
   it('memory and work stay bounded under a flood of random frames from many senders', () => {

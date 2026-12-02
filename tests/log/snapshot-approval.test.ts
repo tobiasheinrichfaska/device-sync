@@ -83,7 +83,14 @@ describe('catchUp and the approval hook', () => {
     };
     const refused = await catchUp(emptyReplica('b'), made, options({ approval: hook }));
     expect(refused.ok).toBe(false);
-    if (!refused.ok) expect(refused.reason).toBe('not-approved');
+    if (!refused.ok) {
+      expect(refused.reason).toBe('not-approved');
+      expect(refused.refusedChange).toEqual({
+        device: expect.any(String),
+        seq: expect.any(Number),
+      });
+      expect(`${refused.refusedChange?.device}#${refused.refusedChange?.seq}`).toBe(asked[0]);
+    }
     expect(asked.length).toBeGreaterThan(0);
     const throwing = await catchUp(
       emptyReplica('b'),

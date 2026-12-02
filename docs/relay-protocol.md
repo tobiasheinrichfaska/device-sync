@@ -884,9 +884,13 @@ oldest. All limits below are `FRAMING_LIMITS` (checked by `tests/relay/docs.test
 laid over these defaults (`resolveFramingLimits`): a member that is missing, not finite or not above zero keeps its
 default, so a cap is never switched off by leaving it out.
 
-The per-sender cap is an honest share, not a guarantee: it is half the buffer, so two senders can still fill the whole
-buffer together and a third is then refused (`buffer-full`) until one of them completes or expires. It stops one
-device from starving the others, it does not stop two colluding or compromised devices from doing so.
+The per-sender cap is half the buffer, so one device cannot starve the others. Beyond that the buffer is shared
+fairly: when it is full and a NEW payload arrives, the oldest incomplete payload of the sender holding the most
+bytes is pushed out, as long as that sender holds strictly more than the newcomer would then hold (otherwise the
+newcomer is refused as `buffer-full`, and a refusal changes nothing). A third sender therefore still gets in when
+two others have filled the buffer; a lone 8 MiB payload still completes. Parts of a payload already held are never
+evicted for a part of another one. Colluding senders can still churn each other's payloads: a pushed-out payload
+must be sent again.
 
 | Name                        | Value      | Meaning                                                                                        |
 | --------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |

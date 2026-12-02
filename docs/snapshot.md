@@ -110,7 +110,7 @@ a change itself (it must raise the stand over the whole condensed part), so the 
 none of it. Without the hook the retained changes are taken without being asked.
 
 `not-approved` holds nothing: no change is kept back, nothing is rejected, the replica stays as it was, and the
-result does not name the change that was refused. The way out is the hook: it must answer `apply` for every
+result names the first change that was refused (`refusedChange: { device, seq }`), so the app can decide. The way out is the hook: it must answer `apply` for every
 retained change that is new to the replica (the app decides from the change alone, as for any hook), then
 `catchUp` is called again. `held-change` is different: an entry of `Replica.approval` already lies under the stand,
 and the way out is to decide that entry (`approve` or `reject`) and call `catchUp` again.

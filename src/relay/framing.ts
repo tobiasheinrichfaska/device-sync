@@ -274,10 +274,51 @@ export class FrameAssembler {
         if (!victim || entry[1].order < victim[1].order) victim = entry;
     }
     const freed = victim ? victim[1].bytes : 0;
-    if (this.held - freed + f.data.length > this.limits.maxBufferedBytes)
-      return refused('buffer-full');
     if (this.heldBy(from, victim?.[1]) + f.data.length > this.limits.maxBufferedBytesPerSender)
       return refused('sender-full');
+    // A full buffer: fair sharing. The oldest incomplete transfer of the sender holding the most bytes
+    // is pushed out, but only while that sender holds strictly more than the newcomer (counting what it
+    // would then hold); otherwise the newcomer is refused. Planned first, so a refusal changes nothing.
+    const evict: [string, string, Transfer][] = [];
+    let room = this.limits.maxBufferedBytes - (this.held - freed);
+    if (room < f.data.length) {
+      const mine = this.heldBy(from, victim?.[1]) + f.data.length;
+      const left = new Map<string, Transfer[]>();
+      for (const [who, ts] of this.senders)
+        left.set(
+          who,
+          [...ts.values()].filter((t) => who !== from || t !== victim?.[1]),
+        );
+      const ids = new Map<Transfer, string>();
+      for (const [who, ts] of this.senders) for (const [tid, t] of ts) ids.set(t, `${who}\n${tid}`);
+      while (room < f.data.length) {
+        let heavy: string | undefined;
+        let most = 0;
+        for (const [who, ts] of left) {
+          if (who === from) continue;
+          const b = ts.reduce((n, t) => n + t.bytes, 0);
+          if (b > most) {
+            most = b;
+            heavy = who;
+          }
+        }
+        if (heavy === undefined || most <= mine) return refused('buffer-full');
+        const list = left.get(heavy) as Transfer[];
+        let oldest = 0;
+        for (let k = 1; k < list.length; k += 1)
+          if ((list[k] as Transfer).order < (list[oldest] as Transfer).order) oldest = k;
+        const [gone] = list.splice(oldest, 1) as [Transfer];
+        const key = (ids.get(gone) as string).split('\n');
+        evict.push([key[0] as string, key[1] as string, gone]);
+        room += gone.bytes;
+      }
+    }
+    for (const [who, tid, t] of evict) {
+      const ts = this.senders.get(who);
+      ts?.delete(tid);
+      if (ts && ts.size === 0) this.senders.delete(who);
+      this.held -= t.bytes;
+    }
     if (victim && transfers) {
       transfers.delete(victim[0]);
       this.held -= victim[1].bytes;

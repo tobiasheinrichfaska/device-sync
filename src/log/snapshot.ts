@@ -338,7 +338,13 @@ export type CatchUpResult =
       /** The result was compared with the producer's fingerprint (only for a replica that held nothing). */
       readonly fingerprintChecked: boolean;
     }
-  | { readonly ok: false; readonly reason: CatchUpFailure; readonly rejection?: Rejection };
+  | {
+      readonly ok: false;
+      readonly reason: CatchUpFailure;
+      readonly rejection?: Rejection;
+      /** For `not-approved`: the first retained change the hook did not apply (device id and number). */
+      readonly refusedChange?: { readonly device: DeviceId; readonly seq: number };
+    };
 
 /**
  * Starts a replica from a snapshot (or moves one forward). `snapshot` is the snapshot as read from
@@ -445,7 +451,12 @@ export async function catchUp(
       } catch {
         answer = undefined;
       }
-      if (answer !== true && answer !== 'apply') return { ok: false, reason: 'not-approved' };
+      if (answer !== true && answer !== 'apply')
+        return {
+          ok: false,
+          reason: 'not-approved',
+          refusedChange: { device: change.device, seq: change.seq },
+        };
     }
   }
   const result = keyState === replica ? taken() : keyState;
