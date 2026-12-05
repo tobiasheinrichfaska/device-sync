@@ -198,6 +198,27 @@ describe('a received notice is judged, never believed', () => {
     expect(totals(d.state)['notice-rate-limited']).toBeGreaterThan(0);
   });
 
+  it('over all peers together at most maxNoticesPerStepTotal are judged per step (audit W5)', async () => {
+    const w = await world(['A', 'B', 'C', 'D', 'E'], {});
+    const [a, b, c, d, e] = w.members as [Member, Member, Member, Member, Member];
+    note(a, 'n1', 'x');
+    await rounds(w, 6);
+    a.state.told.set(c.id, w.now());
+    removeFrom(a, c);
+    await step(w, a);
+    const made = removalNotice(a.replica, c.id, { ...TRUST, direct: [] });
+    if (!made.ok) throw new Error(made.reason);
+    // three peers of D each send two notices (none proves D's removal): only four are judged in all
+    for (const from of [a, b, e]) {
+      for (let i = 0; i < 2; i += 1) await send(w, from, d, writeRemovalNotice(APP, made.changes));
+    }
+    await rounds(w, 1, [a, b, e]);
+    await step(w, d);
+    const t = totals(d.state);
+    expect((t['notice-no-proof'] ?? 0) + (t['notice-refused'] ?? 0)).toBe(4);
+    expect(t['notice-rate-limited']).toBe(2);
+  });
+
   it('one peer sending junk notices cannot use up the allowance of the genuine notice of another', async () => {
     const { w, a, b, c, d, changes } = await removed();
     void a;

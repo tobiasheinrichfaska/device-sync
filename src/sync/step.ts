@@ -142,7 +142,7 @@ export interface SyncReport {
   /** This device's own removal counts: the step did nothing else. */
   readonly selfRemoved: boolean;
   /**
-   * The verdict of a removal notice judged at this step (at most `maxNoticesPerStep` are judged; the
+   * The verdict of a removal notice judged at this step (at most `maxNoticesPerStep` per peer and `maxNoticesPerStepTotal` in all are judged; the
    * proof wins): `selfRemoved` true means a trusted device removed THIS device. Feed it to the lock:
    * `lockRemovedBy(lock, report.notice)`.
    */
@@ -409,6 +409,7 @@ async function run(
   let present: readonly string[] = [];
   let notice: NoticeVerdict | undefined;
   const noticesJudged = new Map<string, number>();
+  let noticesTotal = 0;
   const told: string[] = [];
   let relayFailure: { kind: string; class: string } | undefined;
 
@@ -854,8 +855,11 @@ async function run(
   /** A removal notice from a peer: judged on a throw-away copy, never merged. */
   async function takeNotice(peer: Peer, payload: Uint8Array): Promise<void> {
     const judgedFor = noticesJudged.get(peer.device) ?? 0;
-    if (judgedFor >= lim.maxNoticesPerStep) return note('notice-rate-limited', peer.device);
+    if (judgedFor >= lim.maxNoticesPerStep || noticesTotal >= lim.maxNoticesPerStepTotal) {
+      return note('notice-rate-limited', peer.device);
+    }
     noticesJudged.set(peer.device, judgedFor + 1);
+    noticesTotal += 1;
     const changes = readRemovalNotice(appId, payload, {
       limits: cfg.log ?? {},
       deviceId: valid.deviceId,

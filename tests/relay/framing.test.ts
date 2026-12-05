@@ -357,6 +357,34 @@ describe('framing: reassembly', () => {
     expect(a.bufferedBytes).toBe(40);
   });
 
+  it('a payload more than half complete is not pushed out by a small newcomer (audit W3)', () => {
+    const lim: FramingLimits = { ...small, maxBufferedBytes: 100, maxBufferedBytesPerSender: 100 };
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    // sender 1 holds `heldParts` of 8 parts, sender 2 holds `otherParts` of one payload of 10 parts, then
+    // sender 3 sends the first part of a small payload into the full buffer; at the end sender 1 sends
+    // the rest of its payload: does it complete?
+    const run = (heldParts: number, otherParts: number): boolean => {
+      const a = new FrameAssembler('alpha', lim);
+      const big = frames(payload(80), id(1), lim);
+      for (let k = 0; k < heldParts; k += 1) a.accept(sender(1), big[k] as Uint8Array, 0);
+      const other = frames(payload(100), id(2), lim);
+      for (let k = 0; k < otherParts; k += 1) a.accept(sender(2), other[k] as Uint8Array, 0);
+      expect(a.bufferedBytes).toBe(100);
+      const r = a.accept(sender(3), frames(payload(20), id(9), lim)[0] as Uint8Array, 0);
+      expect(r.kind).toBe('pending');
+      let done = false;
+      for (let k = heldParts; k < 8; k += 1) {
+        if (a.accept(sender(1), big[k] as Uint8Array, 0).kind === 'complete') done = true;
+      }
+      return done;
+    };
+    // 5 of 8 parts held (heaviest sender, more than half complete): kept, sender 2 makes room instead
+    expect(run(5, 5)).toBe(true);
+    // 4 of 8 parts held (not more than half): the heaviest sender is pushed out as before
+    expect(run(4, 6)).toBe(false);
+  });
+
   it('a lone sender still completes a payload at the default maximum', () => {
     const a = new FrameAssembler('alpha');
     const sender = `geraet-${'1'.padStart(32, '0')}`;

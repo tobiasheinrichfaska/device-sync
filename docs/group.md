@@ -108,8 +108,9 @@ itself: only the app knows when everything it keeps was re-encrypted under a new
 moment) or may be lost. `maxKeys` (64) bounds the state; a full state refuses new keys
 (`too-many-keys`) until the app prunes. A rotation into a full state answers `prune-first`: the app
 must `pruneGroup` and rotate again (a removal is not answered until it does). A key (epoch, key id) is held
-under one author only: a copy under another author is refused (`duplicate-key`), so a forwarder cannot fill an
-epoch or steer the tie-break with invented authors.
+as one entry only: a copy under another author (the author is the forwarder's claim) is merged into it, the
+author label becomes the lowest in UTF-8 order and the audiences are united, whatever the arrival order, so a
+forwarder cannot fill an epoch with invented authors and devices that saw the grants in another order agree.
 
 ## Wire formats
 
@@ -263,24 +264,24 @@ this data set; (9) the author is not removed; (10) author, sender and this devic
 
 ## Refusal codes
 
-| Code                                                                                                            | Meaning                                                                                                                   |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `bad-input`, `bad-own`, `bad-random`, `bad-recipient`                                                           | a parameter is unusable (random must return exactly `n` bytes)                                                            |
-| `self-removed`                                                                                                  | this device is removed: it makes no rotation and passes nothing on                                                        |
-| `epoch-exhausted`                                                                                               | the next epoch would exceed 4 294 967 295                                                                                 |
-| `too-many-devices`                                                                                              | the audience would exceed `maxAudience`                                                                                   |
-| `no-key`                                                                                                        | nothing to pass on or encrypt with                                                                                        |
-| `not-a-grant`, `not-a-request`                                                                                  | the bytes are not a file of this app within the bound                                                                     |
-| `wrong-recipient`                                                                                               | the file (or the signed payload) is for another device                                                                    |
-| `sender-not-trusted`                                                                                            | the sender is not trusted or is removed                                                                                   |
-| `cannot-open`                                                                                                   | the file does not open (damaged, wrong key, wrong app)                                                                    |
-| `bad-signature`                                                                                                 | the issuer's signature does not verify (wrong, forged or no key)                                                          |
-| `bad-payload`                                                                                                   | the opened payload is not exactly a grant (or request)                                                                    |
-| `wrong-data-set`                                                                                                | it is for another data set                                                                                                |
-| `author-removed`                                                                                                | the key's author is removed                                                                                               |
-| `not-in-audience`                                                                                               | author, sender or this device is missing from the audience                                                                |
-| `below-floor`, `epoch-jump`, `author-conflict`, `duplicate-key`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention); `duplicate-key`: that (epoch, key id) is held under another author  |
-| `prune-first`                                                                                                   | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing is evicted, call `pruneGroup` and rotate again |
+| Code                                                                                           | Meaning                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bad-input`, `bad-own`, `bad-random`, `bad-recipient`                                          | a parameter is unusable (random must return exactly `n` bytes)                                                                                   |
+| `self-removed`                                                                                 | this device is removed: it makes no rotation and passes nothing on                                                                               |
+| `epoch-exhausted`                                                                              | the next epoch would exceed 4 294 967 295                                                                                                        |
+| `too-many-devices`                                                                             | the audience would exceed `maxAudience`                                                                                                          |
+| `no-key`                                                                                       | nothing to pass on or encrypt with                                                                                                               |
+| `not-a-grant`, `not-a-request`                                                                 | the bytes are not a file of this app within the bound                                                                                            |
+| `wrong-recipient`                                                                              | the file (or the signed payload) is for another device                                                                                           |
+| `sender-not-trusted`                                                                           | the sender is not trusted or is removed                                                                                                          |
+| `cannot-open`                                                                                  | the file does not open (damaged, wrong key, wrong app)                                                                                           |
+| `bad-signature`                                                                                | the issuer's signature does not verify (wrong, forged or no key)                                                                                 |
+| `bad-payload`                                                                                  | the opened payload is not exactly a grant (or request)                                                                                           |
+| `wrong-data-set`                                                                               | it is for another data set                                                                                                                       |
+| `author-removed`                                                                               | the key's author is removed                                                                                                                      |
+| `not-in-audience`                                                                              | author, sender or this device is missing from the audience                                                                                       |
+| `below-floor`, `epoch-jump`, `author-conflict`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention); `author-conflict` also: the lower author of a copy already holds another key of that epoch |
+| `prune-first`                                                                                  | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing is evicted, call `pruneGroup` and rotate again                        |
 
 `decryptGroup` answers `not-group-data`, `wrong-data-set`, `unknown-key` (with `epoch` and `kid`),
 `cannot-open` and `bad-input`; `encryptGroup` answers `no-key`, `bad-input`, `too-large`, `bad-random`

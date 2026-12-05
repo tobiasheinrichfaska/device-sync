@@ -220,7 +220,9 @@ by the derivation's rank rules); then `reason` is `removed`, the step stops for 
 collect, no sending, the queues are dropped) and `report.notice` is the verdict. A notice that names
 another device, comes from a device the receiver does not trust, is partial (the removal without the
 entries that vouch for the remover) or is changed gives `no-proof` (`notice-no-proof`) or is refused; none
-of them changes anything. At most `maxNoticesPerStep` notices are judged per step and peer (`notice-rate-limited`).
+of them changes anything. At most `maxNoticesPerStep` notices are judged per step and peer and `maxNoticesPerStepTotal` over all peers
+together (`notice-rate-limited`): a notice costs up to 2000 signature checks, so the work of one step is bounded
+whatever the number of peers; one peer reaches only its own share, so it cannot use up the allowance of every other.
 A notice is only taken from a peer (the transport filter above); a relay or a stranger that forges one
 gets `unknown-sender` before anything is read.
 
@@ -262,37 +264,38 @@ same question and gets the same prefix again, so a refused prefix can be refused
 `maxAsksPerWindow` and the round limits, never by progress). The app decides what to do with a peer whose
 prefix is refused again and again (stop exchanging with it, raise the receiver's limits).
 
-| Limit                  | Default   | Meaning                                                                                        |
-| ---------------------- | --------- | ---------------------------------------------------------------------------------------------- |
-| `roundMs`              | 30_000    | a pull round waits this long for its answer, then it is dropped and asked again                |
-| `idleRoundMs`          | 30_000    | a peer that is in sync is asked again after this long (finds what a lost message left behind)  |
-| `outboxMs`             | 25_000    | a queued message the relay did not take within this time is dropped (the relay keeps one 30 s) |
-| `maxQueuedFrames`      | 200       | frames waiting for one peer; a message that does not fit is dropped (`outbox-full`)            |
-| `maxDropsPerStep`      | 12        | `drop` calls of one step (each carries one frame per recipient, at most 50 recipients)         |
-| `maxCollectCalls`      | 5         | `collect` calls of one step                                                                    |
-| `maxMessagesPerStep`   | 500       | messages one step takes in                                                                     |
-| `maxCollectBytes`      | 8_388_608 | content bytes one step takes in                                                                |
-| `maxPiecesPerRound`    | 200       | pieces one round takes before it is ended as hostile (`round-overflow`)                        |
-| `maxAsksPerWindow`     | 8         | asks of one peer answered per window; more are dropped (`ask-rate-limited`)                    |
-| `askWindowMs`          | 10_000    | the window of the line above                                                                   |
-| `rememberedAsks`       | 16        | round ids of answered asks remembered per peer (`duplicate-ask`)                               |
-| `answerChanges`        | 400       | budget of one answer, in changes (a cut answer says `more`; the next round continues)          |
-| `answerChars`          | 240_000   | budget of one answer, in JSON characters                                                       |
-| `maxFramesPerAnswer`   | 60        | frames of one answer; the budget is halved until it fits, else `answer-too-large`              |
-| `maxSets`              | 16        | data sets a registry may hold besides the main one                                             |
-| `maxExchangeEnvelopes` | 100       | newest envelopes one mailbox exchange (or file) offers and announces                           |
-| `maxExchangeFileBytes` | 8_000_000 | payload bytes of an exchange file; the answer budget is halved until it fits                   |
-| `maxNoticeChars`       | 8000      | characters of the notice slot of an exchange file                                              |
-| `maxRememberedPeers`   | 256       | peers the stand memory of an exchange file remembers                                           |
-| `maxPassedPerStep`     | 16        | files of trusted devices that are not sync packets (key grants) handed to the app per step     |
-| `maxEvents`            | 50        | events listed in one report                                                                    |
-| `busyHoldMs`           | 30_000    | after a frame came or went the step stays "busy" (fast cadence) this long                      |
-| `failureBaseMs`        | 2_000     | pause after a failed collect, doubled for every failure in a row                               |
-| `failureCapMs`         | 60_000    | longest such pause                                                                             |
-| `maxNoticeTargets`     | 20        | removed devices asked for presence at once, to tell them of their removal                      |
-| `retellMs`             | 600_000   | a removed device still present this long after it was told is told again                       |
-| `maxNoticesPerStep`    | 2         | removal notices judged per step and peer; more are dropped (`notice-rate-limited`)             |
-| `rememberedNotices`    | 200       | devices remembered as told (RAM only; the oldest is forgotten first)                           |
+| Limit                    | Default   | Meaning                                                                                           |
+| ------------------------ | --------- | ------------------------------------------------------------------------------------------------- |
+| `roundMs`                | 30_000    | a pull round waits this long for its answer, then it is dropped and asked again                   |
+| `idleRoundMs`            | 30_000    | a peer that is in sync is asked again after this long (finds what a lost message left behind)     |
+| `outboxMs`               | 25_000    | a queued message the relay did not take within this time is dropped (the relay keeps one 30 s)    |
+| `maxQueuedFrames`        | 200       | frames waiting for one peer; a message that does not fit is dropped (`outbox-full`)               |
+| `maxDropsPerStep`        | 12        | `drop` calls of one step (each carries one frame per recipient, at most 50 recipients)            |
+| `maxCollectCalls`        | 5         | `collect` calls of one step                                                                       |
+| `maxMessagesPerStep`     | 500       | messages one step takes in                                                                        |
+| `maxCollectBytes`        | 8_388_608 | content bytes one step takes in                                                                   |
+| `maxPiecesPerRound`      | 200       | pieces one round takes before it is ended as hostile (`round-overflow`)                           |
+| `maxAsksPerWindow`       | 8         | asks of one peer answered per window; more are dropped (`ask-rate-limited`)                       |
+| `askWindowMs`            | 10_000    | the window of the line above                                                                      |
+| `rememberedAsks`         | 16        | round ids of answered asks remembered per peer (`duplicate-ask`)                                  |
+| `answerChanges`          | 400       | budget of one answer, in changes (a cut answer says `more`; the next round continues)             |
+| `answerChars`            | 240_000   | budget of one answer, in JSON characters                                                          |
+| `maxFramesPerAnswer`     | 60        | frames of one answer; the budget is halved until it fits, else `answer-too-large`                 |
+| `maxSets`                | 16        | data sets a registry may hold besides the main one                                                |
+| `maxExchangeEnvelopes`   | 100       | newest envelopes one mailbox exchange (or file) offers and announces                              |
+| `maxExchangeFileBytes`   | 8_000_000 | payload bytes of an exchange file; the answer budget is halved until it fits                      |
+| `maxNoticeChars`         | 8000      | characters of the notice slot of an exchange file                                                 |
+| `maxRememberedPeers`     | 256       | peers the stand memory of an exchange file remembers                                              |
+| `maxPassedPerStep`       | 16        | files of trusted devices that are not sync packets (key grants) handed to the app per step        |
+| `maxEvents`              | 50        | events listed in one report                                                                       |
+| `busyHoldMs`             | 30_000    | after a frame came or went the step stays "busy" (fast cadence) this long                         |
+| `failureBaseMs`          | 2_000     | pause after a failed collect, doubled for every failure in a row                                  |
+| `failureCapMs`           | 60_000    | longest such pause                                                                                |
+| `maxNoticeTargets`       | 20        | removed devices asked for presence at once, to tell them of their removal                         |
+| `retellMs`               | 600_000   | a removed device still present this long after it was told is told again                          |
+| `maxNoticesPerStep`      | 2         | removal notices judged per step and peer; more are dropped (`notice-rate-limited`)                |
+| `maxNoticesPerStepTotal` | 4         | removal notices judged per step over all peers together; more are dropped (`notice-rate-limited`) |
+| `rememberedNotices`      | 200       | devices remembered as told (RAM only; the oldest is forgotten first)                              |
 
 (The `## Limits` table is read by `tests/sync/docs.test.ts`: it lists exactly `SYNC_LIMITS`.)
 
@@ -320,49 +323,49 @@ went, slow (`idleMs`) otherwise, and after a failed collect 2, 4, 8 ... seconds 
 
 ## Codes
 
-| Code                    | Kind     | Meaning                                                                                             |
-| ----------------------- | -------- | --------------------------------------------------------------------------------------------------- |
-| `unknown-sender`        | inbound  | the relay id is no trusted peer's (not on the list, or no relay id in the entry)                    |
-| `removed-sender`        | inbound  | the relay id belongs to a device whose removal counts                                               |
-| `frame-refused`         | inbound  | the frame is malformed or over the framing limits                                                   |
-| `duplicate-frame`       | inbound  | a frame that was already taken (counted, not an error)                                              |
-| `not-a-file`            | inbound  | the assembled bytes are not exactly a file of this app                                              |
-| `wrong-recipient`       | inbound  | the file is addressed to another device                                                             |
-| `sender-mismatch`       | inbound  | the file names another sender than the relay id says (a forged or misrouted `from`)                 |
-| `sender-not-trusted`    | inbound  | the sender named in the file is no peer now                                                         |
-| `cannot-open`           | inbound  | the file does not open with the sender's agreement key (damaged, forged, wrong key)                 |
-| `bad-packet`            | inbound  | the file opened but its payload is not exactly a sync packet                                        |
-| `ignored-message`       | inbound  | a `done` message (never sent by this layer)                                                         |
-| `ask-rate-limited`      | inbound  | more asks from one peer than the window allows                                                      |
-| `duplicate-ask`         | inbound  | a repeat of an ask that was answered                                                                |
-| `stale-round`           | inbound  | an answer for no round of ours (late, repeated, or another peer's)                                  |
-| `duplicate-piece`       | inbound  | a piece of the round that was already taken                                                         |
-| `unknown-set`           | inbound  | the packet names a data set that is not registered here                                             |
-| `set-not-allowed`       | inbound  | the set (or the mailbox) may not be exchanged with this peer (the app's `mayExchange` / `mayCarry`) |
-| `post-disabled`         | inbound  | a mailbox packet while no envelope traffic is configured                                            |
-| `post-refused`          | round    | a mailbox exchange ended: a message out of order, unreadable or over a limit (detail: the reason)   |
-| `round-timeout`         | round    | a round got no complete answer in time; it is asked again                                           |
-| `round-overflow`        | round    | too many pieces in one round                                                                        |
-| `round-refused`         | round    | the log layer refused the round (detail: refusal and reason); nothing of it was taken               |
-| `diverged`              | round    | an ask's tips contradict our log (no culprit named, `detail` is the device whose history differs)   |
-| `stand-too-large`       | round    | an ask whose vector is over the log's limit                                                         |
-| `answer-too-large`      | round    | an answer does not fit `maxFramesPerAnswer` even at the smallest budget                             |
-| `seal-failed`           | outbound | sealing or framing a message failed (detail: the reason code)                                       |
-| `outbox-full`           | outbound | the peer's queue is full                                                                            |
-| `outbox-expired`        | outbound | a queued message waited longer than `outboxMs`                                                      |
-| `drop-failed`           | outbound | the relay call failed (detail: kind); the message is gone, the round repeats                        |
-| `drop-refused`          | outbound | the relay refused this recipient (detail: kind, e.g. `recipient-full`)                              |
-| `recipient-not-trusted` | outbound | queued for a device that is no peer any more: dropped, never sent                                   |
-| `no-relay-id`           | roster   | a trusted device whose entry has no usable relay id: it cannot be reached                           |
-| `relay-id-clash`        | roster   | two trusted devices name one relay id: both are left out                                            |
-| `self-removed`          | step     | this device's own removal counts, or a notice proved it: the step does nothing else                 |
-| `collect-failed`        | step     | the collect failed (detail: kind)                                                                   |
-| `collect-interrupted`   | step     | a later collect call failed; what was collected is used                                             |
-| `bad-notice`            | inbound  | a removal notice that does not read exactly as the format above                                     |
-| `notice-refused`        | inbound  | a notice with a change that failed judgement (detail: the log's reason) or that is malformed        |
-| `notice-no-proof`       | inbound  | a valid notice that does not show this device removed (about another device, partial, untrusted)    |
-| `notice-rate-limited`   | inbound  | more notices in one step than `maxNoticesPerStep`                                                   |
-| `notice-too-large`      | outbound | the chain that proves a removal is over the notice limits: the device cannot be told                |
+| Code                    | Kind     | Meaning                                                                                              |
+| ----------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| `unknown-sender`        | inbound  | the relay id is no trusted peer's (not on the list, or no relay id in the entry)                     |
+| `removed-sender`        | inbound  | the relay id belongs to a device whose removal counts                                                |
+| `frame-refused`         | inbound  | the frame is malformed or over the framing limits                                                    |
+| `duplicate-frame`       | inbound  | a frame that was already taken (counted, not an error)                                               |
+| `not-a-file`            | inbound  | the assembled bytes are not exactly a file of this app                                               |
+| `wrong-recipient`       | inbound  | the file is addressed to another device                                                              |
+| `sender-mismatch`       | inbound  | the file names another sender than the relay id says (a forged or misrouted `from`)                  |
+| `sender-not-trusted`    | inbound  | the sender named in the file is no peer now                                                          |
+| `cannot-open`           | inbound  | the file does not open with the sender's agreement key (damaged, forged, wrong key)                  |
+| `bad-packet`            | inbound  | the file opened but its payload is not exactly a sync packet                                         |
+| `ignored-message`       | inbound  | a `done` message (never sent by this layer)                                                          |
+| `ask-rate-limited`      | inbound  | more asks from one peer than the window allows                                                       |
+| `duplicate-ask`         | inbound  | a repeat of an ask that was answered                                                                 |
+| `stale-round`           | inbound  | an answer for no round of ours (late, repeated, or another peer's)                                   |
+| `duplicate-piece`       | inbound  | a piece of the round that was already taken                                                          |
+| `unknown-set`           | inbound  | the packet names a data set that is not registered here                                              |
+| `set-not-allowed`       | inbound  | the set (or the mailbox) may not be exchanged with this peer (the app's `mayExchange` / `mayCarry`)  |
+| `post-disabled`         | inbound  | a mailbox packet while no envelope traffic is configured                                             |
+| `post-refused`          | round    | a mailbox exchange ended: a message out of order, unreadable or over a limit (detail: the reason)    |
+| `round-timeout`         | round    | a round got no complete answer in time; it is asked again                                            |
+| `round-overflow`        | round    | too many pieces in one round                                                                         |
+| `round-refused`         | round    | the log layer refused the round (detail: refusal and reason); nothing of it was taken                |
+| `diverged`              | round    | an ask's tips contradict our log (no culprit named, `detail` is the device whose history differs)    |
+| `stand-too-large`       | round    | an ask whose vector is over the log's limit                                                          |
+| `answer-too-large`      | round    | an answer does not fit `maxFramesPerAnswer` even at the smallest budget                              |
+| `seal-failed`           | outbound | sealing or framing a message failed (detail: the reason code)                                        |
+| `outbox-full`           | outbound | the peer's queue is full                                                                             |
+| `outbox-expired`        | outbound | a queued message waited longer than `outboxMs`                                                       |
+| `drop-failed`           | outbound | the relay call failed (detail: kind); the message is gone, the round repeats                         |
+| `drop-refused`          | outbound | the relay refused this recipient (detail: kind, e.g. `recipient-full`)                               |
+| `recipient-not-trusted` | outbound | queued for a device that is no peer any more: dropped, never sent                                    |
+| `no-relay-id`           | roster   | a trusted device whose entry has no usable relay id: it cannot be reached                            |
+| `relay-id-clash`        | roster   | two trusted devices name one relay id: both are left out                                             |
+| `self-removed`          | step     | this device's own removal counts, or a notice proved it: the step does nothing else                  |
+| `collect-failed`        | step     | the collect failed (detail: kind)                                                                    |
+| `collect-interrupted`   | step     | a later collect call failed; what was collected is used                                              |
+| `bad-notice`            | inbound  | a removal notice that does not read exactly as the format above                                      |
+| `notice-refused`        | inbound  | a notice with a change that failed judgement (detail: the log's reason) or that is malformed         |
+| `notice-no-proof`       | inbound  | a valid notice that does not show this device removed (about another device, partial, untrusted)     |
+| `notice-rate-limited`   | inbound  | more notices in one step than `maxNoticesPerStep` (per peer) or `maxNoticesPerStepTotal` (all peers) |
+| `notice-too-large`      | outbound | the chain that proves a removal is over the notice limits: the device cannot be told                 |
 
 ## What is NOT protected
 

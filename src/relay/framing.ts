@@ -278,39 +278,38 @@ export class FrameAssembler {
       return refused('sender-full');
     // A full buffer: fair sharing. The oldest incomplete transfer of the sender holding the most bytes
     // is pushed out, but only while that sender holds strictly more than the newcomer (counting what it
-    // would then hold); otherwise the newcomer is refused. Planned first, so a refusal changes nothing.
+    // would then hold); otherwise the newcomer is refused. A transfer that is more than half complete
+    // is never pushed out for a newcomer (it finishes or expires after `holdMs`), so a small sender
+    // cannot throw away an honest large payload shortly before it completes. Planned first, so a
+    // refusal changes nothing; one pass over the held transfers per pushed-out payload, no copies.
     const evict: [string, string, Transfer][] = [];
     let room = this.limits.maxBufferedBytes - (this.held - freed);
     if (room < f.data.length) {
       const mine = this.heldBy(from, victim?.[1]) + f.data.length;
-      const left = new Map<string, Transfer[]>();
-      for (const [who, ts] of this.senders)
-        left.set(
-          who,
-          [...ts.values()].filter((t) => who !== from || t !== victim?.[1]),
-        );
-      const ids = new Map<Transfer, string>();
-      for (const [who, ts] of this.senders) for (const [tid, t] of ts) ids.set(t, `${who}\n${tid}`);
+      const planned = new Set<Transfer>();
       while (room < f.data.length) {
-        let heavy: string | undefined;
+        let pick: [string, string, Transfer] | undefined;
         let most = 0;
-        for (const [who, ts] of left) {
+        for (const [who, ts] of this.senders) {
           if (who === from) continue;
-          const b = ts.reduce((n, t) => n + t.bytes, 0);
-          if (b > most) {
-            most = b;
-            heavy = who;
+          let weight = 0;
+          let oldest: [string, string, Transfer] | undefined;
+          for (const [tid, t] of ts) {
+            if (planned.has(t)) continue;
+            weight += t.bytes;
+            if (t.parts.size * 2 <= t.count && (!oldest || t.order < oldest[2].order)) {
+              oldest = [who, tid, t];
+            }
+          }
+          if (oldest && weight > most) {
+            most = weight;
+            pick = oldest;
           }
         }
-        if (heavy === undefined || most <= mine) return refused('buffer-full');
-        const list = left.get(heavy) as Transfer[];
-        let oldest = 0;
-        for (let k = 1; k < list.length; k += 1)
-          if ((list[k] as Transfer).order < (list[oldest] as Transfer).order) oldest = k;
-        const [gone] = list.splice(oldest, 1) as [Transfer];
-        const key = (ids.get(gone) as string).split('\n');
-        evict.push([key[0] as string, key[1] as string, gone]);
-        room += gone.bytes;
+        if (!pick || most <= mine) return refused('buffer-full');
+        planned.add(pick[2]);
+        evict.push(pick);
+        room += pick[2].bytes;
       }
     }
     for (const [who, tid, t] of evict) {

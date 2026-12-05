@@ -286,6 +286,40 @@ describe('readReplica', () => {
     });
   });
 
+  it('what storeReplica writes is read back: stale held entries and own held entries are not stored (audit W1)', async () => {
+    const hold: ApprovalHook = () => 'hold';
+    const other = okw(write(okw(write(emptyReplica('b'), COL, 'x', { v: 1 })), COL, 'y', { v: 2 }));
+    // a peer change held, and a later number of the peer applied by a plain merge elsewhere
+    const held = mergeApproved(emptyReplica('a'), other.log, { hook: hold }).replica;
+    const stale = merge(held, other.log).replica; // plain merge never reads the approval state
+    expect(stale.approval?.entries.length).toBe(2);
+    // a held peer change above the vector stays, an applied one is not written
+    const half = merge(held, [other.log[0] as (typeof other.log)[number]]).replica;
+    // an own change that came back and was held (a device restored from older state)
+    const mine = okw(write(okw(write(emptyReplica('a'), COL, 'm', { v: 1 })), COL, 'n', { v: 2 }));
+    const back = mergeApproved(
+      merge(emptyReplica('a'), [mine.log[0] as (typeof mine.log)[number]]).replica,
+      [mine.log[1] as (typeof mine.log)[number]],
+      { hook: hold },
+    ).replica;
+    expect(back.approval?.entries.length).toBe(1);
+    for (const [r, entries] of [
+      [held, 2],
+      [stale, 0],
+      [half, 1],
+      [back, 0],
+    ] as const) {
+      let text = '';
+      const res = await storeReplica((t) => {
+        text = t;
+      }, r);
+      expect(res.ok).toBe(true);
+      const read = readReplica(JSON.parse(text) as unknown, { device: 'a' });
+      if (!read.ok) throw new Error(read.reason);
+      expect(read.replica.approval?.entries.length ?? 0).toBe(entries);
+    }
+  });
+
   it('never throws and never returns an inconsistent replica for 3000 seeded damages', () => {
     const { a } = busy();
     const stored = json(a);

@@ -73,6 +73,17 @@ describe('without a hook nothing changes', () => {
   });
 });
 
+describe('the held counter (audit W4)', () => {
+  it('counts only entries parked by this call, never a change that is already held', () => {
+    const a = authored(3);
+    const first = mergeApproved(emptyReplica('b'), a.log, { hook: holdAll });
+    expect(first.approval.held).toBe(3);
+    const again = mergeApproved(first.replica, a.log, { hook: holdAll });
+    expect(again.approval).toEqual({ held: 0, rejected: 0, dropped: 0 });
+    expect(again.replica.approval?.entries).toHaveLength(3);
+  });
+});
+
 describe('hold', () => {
   it('a held change is outside log, vector and data; the stand does not claim it', () => {
     const a = authored(3);

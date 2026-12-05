@@ -52,6 +52,8 @@ export interface SyncLimits {
   readonly retellMs: number;
   /** Removal notices judged per step; more are dropped (`notice-rate-limited`). */
   readonly maxNoticesPerStep: number;
+  /** Removal notices judged per step over all peers together (each costs up to 2000 signature checks); more are dropped. */
+  readonly maxNoticesPerStepTotal: number;
   /** Devices remembered as told (RAM only; the oldest is forgotten first and may be told again). */
   readonly rememberedNotices: number;
   /** The pause after relay failures in a row: base, doubled each time, at most the cap. */
@@ -86,6 +88,7 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   maxNoticeTargets: 20,
   retellMs: 600_000,
   maxNoticesPerStep: 2,
+  maxNoticesPerStepTotal: 4,
   rememberedNotices: 200,
   failureBaseMs: 2_000,
   failureCapMs: 60_000,

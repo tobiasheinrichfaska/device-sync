@@ -34,6 +34,15 @@ export interface StoredReplica {
 
 /** The members that are stored (JSON-ready; `JSON.stringify` of it is the stored text). */
 export function replicaToStored(replica: Replica): StoredReplica {
+  // Only entries `readReplica` accepts are written: a held change the replica has meanwhile applied
+  // (a plain `merge` never reads the approval state) or one authored by this device is dropped; a peer
+  // sends it again and the hook is asked again.
+  const entries = (replica.approval?.entries ?? []).filter(
+    (e) =>
+      e.change.device !== replica.device &&
+      e.change.seq > (replica.vector[e.change.device] ?? 0) &&
+      e.change.seq > (replica.base?.[e.change.device] ?? 0),
+  );
   return {
     v: REPLICA_VERSION,
     device: replica.device,
@@ -41,9 +50,7 @@ export function replicaToStored(replica: Replica): StoredReplica {
     vector: replica.vector,
     log: replica.log,
     ...(replica.base && Object.keys(replica.base).length > 0 ? { base: replica.base } : {}),
-    ...(replica.approval && replica.approval.entries.length > 0
-      ? { approval: replica.approval }
-      : {}),
+    ...(entries.length > 0 ? { approval: { ...replica.approval, entries } } : {}),
   };
 }
 

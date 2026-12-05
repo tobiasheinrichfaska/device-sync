@@ -44,7 +44,6 @@ export type AddRefusal =
   | 'below-floor'
   | 'epoch-jump'
   | 'author-conflict'
-  | 'duplicate-key'
   | 'epoch-full'
   | 'too-many-keys'
   | 'audience-full';
@@ -53,7 +52,7 @@ export type AddResult =
   | {
       readonly ok: true;
       readonly state: GroupState;
-      /** `added`: a key new to the state. `audience`: only the audience of a held key grew. `same`: nothing new. */
+      /** `added`: a key new to the state. `audience`: a held key's audience grew or its author label became a lower one. `same`: nothing new. */
       readonly change: 'added' | 'audience' | 'same';
     }
   | { readonly ok: false; readonly reason: AddRefusal };
@@ -62,8 +61,8 @@ const mergeIds = (a: readonly string[], b: readonly string[]): string[] =>
   [...new Set([...a, ...b])].sort(compareUtf8);
 
 /**
- * Adds a key. The same key (epoch, author, key id) again only merges the audience (a union: it can
- * only grow, so devices that saw the same grants agree). A second, different key by the same author
+ * Adds a key. The same key (epoch, key id) again, under whatever author, only merges the audience (a union: it can
+ * only grow) and keeps the lowest author, so devices that saw the same grants in any order agree. A second, different key by the same author
  * for one epoch is refused. Pure: no signature or trust is looked at here.
  */
 export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupLimits>): AddResult {
@@ -81,9 +80,34 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
       state: { ...state, keys: state.keys.map((k) => (k === held ? { ...k, audience } : k)) },
     };
   }
-  // One key (epoch, kid) has one author: a forwarder cannot fill an epoch with copies under fake authors.
-  if (state.keys.some((k) => k.epoch === key.epoch && k.kid === key.kid)) {
-    return { ok: false, reason: 'duplicate-key' };
+  // One key (epoch, kid) is one entry, whoever claims to be its author (the author is a claim of the
+  // forwarder): the label becomes the lowest author in UTF-8 order and the audiences are united, so
+  // devices that saw the same grants in another order hold the same entry, and invented authors cannot
+  // fill an epoch (no second entry is made).
+  const same = state.keys.find((k) => k.epoch === key.epoch && k.kid === key.kid);
+  if (same) {
+    const author = compareUtf8(key.author, same.author) < 0 ? key.author : same.author;
+    if (
+      author !== same.author &&
+      state.keys.some((k) => k !== same && k.epoch === key.epoch && k.author === author)
+    ) {
+      return { ok: false, reason: 'author-conflict' };
+    }
+    const audience = mergeIds(same.audience, key.audience);
+    if (author === same.author && audience.length === same.audience.length) {
+      return { ok: true, state, change: 'same' };
+    }
+    if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
+    return {
+      ok: true,
+      change: 'audience',
+      state: {
+        ...state,
+        keys: state.keys
+          .map((k) => (k === same ? { ...k, author, audience } : k))
+          .sort(compareKeys),
+      },
+    };
   }
   if (highestEpoch(state) > 0 || state.keys.length > 0) {
     if (key.epoch > highestEpoch(state) + lim.maxEpochJump) {

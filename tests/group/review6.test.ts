@@ -19,15 +19,49 @@ const key = (epoch: number, author: string, kid: string, n = 1): GroupKey => ({
   audience: [author],
 });
 
-describe('GR2: one author per (epoch, key id)', () => {
-  it('a copy under another author is refused, so an epoch cannot be filled with fake authors', () => {
+describe('GR2: one entry per (epoch, key id), whoever claims to be its author', () => {
+  it('copies under other authors never fill an epoch: one entry, lowest author, united audience', () => {
     let s: GroupState = emptyGroupState('main');
     s = (addGroupKey(s, key(1, 'm', 'kid-x')) as { state: GroupState }).state;
     for (const fake of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) {
-      expect(addGroupKey(s, key(1, fake, 'kid-x'))).toEqual({ ok: false, reason: 'duplicate-key' });
+      const r = addGroupKey(s, key(1, fake, 'kid-x'));
+      if (!r.ok) throw new Error(r.reason);
+      s = r.state;
     }
     expect(s.keys).toHaveLength(1);
-    expect(s.keys[0]?.author).toBe('m');
+    expect(s.keys[0]?.author).toBe('a');
+    expect(s.keys[0]?.audience).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'm']);
+  });
+
+  it('the result does not depend on the arrival order of grants for one key (audit W2)', () => {
+    const copies = [
+      key(1, 'c', 'kid-x'),
+      { ...key(1, 'a', 'kid-x'), audience: ['a', 'z'] },
+      { ...key(1, 'b', 'kid-x'), audience: ['b', 'c'] },
+      key(1, 'd', 'kid-y', 2),
+    ];
+    const perms = (xs: GroupKey[]): GroupKey[][] =>
+      xs.length <= 1
+        ? [xs]
+        : xs.flatMap((x, i) =>
+            perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]),
+          );
+    const finals = new Set<string>();
+    for (const order of perms(copies)) {
+      let s: GroupState = emptyGroupState('main');
+      for (const k of order) {
+        const r = addGroupKey(s, k);
+        if (!r.ok) throw new Error(r.reason);
+        s = r.state;
+      }
+      finals.add(JSON.stringify(s));
+    }
+    expect(finals.size).toBe(1);
+    const state = JSON.parse([...finals][0] as string) as GroupState;
+    expect(state.keys.map((k) => [k.kid, k.author])).toEqual([
+      ['kid-x', 'a'],
+      ['kid-y', 'd'],
+    ]);
   });
 
   it('honest forwarding (same author) and concurrent rotations (different kids) still work', () => {
