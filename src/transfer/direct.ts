@@ -39,12 +39,13 @@ export interface DataChannelLike extends EventTargetLike {
   binaryType: string;
   readonly bufferedAmount: number;
   bufferedAmountLowThreshold: number;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array<ArrayBuffer>): void;
   close(): void;
 }
 
 export interface DescriptionLike {
-  readonly type?: string;
+  /** The same words as `RTCSdpType`, so a real `RTCPeerConnection` fits `PeerLike` without a cast. */
+  readonly type?: 'offer' | 'answer' | 'pranswer' | 'rollback';
   readonly sdp?: string;
 }
 
@@ -116,6 +117,7 @@ export class DirectConnection {
   private channel: DataChannelLike | undefined;
   private readonly assembler = new ChunkAssembler();
   private readonly inbox: Uint8Array[] = [];
+  private inboxBytes = 0;
   private readers: Reader[] = [];
   private openWaiters: Waiter[] = [];
   private deadlineHandle: unknown;
@@ -123,6 +125,8 @@ export class DirectConnection {
   private sendChain: Promise<unknown> = Promise.resolve();
   private closedWhy: DirectClosed | undefined;
   private stepping = false;
+  /** Ends a running `gather` at once (its timer and listener); set while one is waiting. */
+  private stopGather: (() => void) | undefined;
 
   constructor(
     private readonly o: DirectOptions,
@@ -194,6 +198,7 @@ export class DirectConnection {
         // closing twice or on a dead peer is fine
       }
     }
+    this.stopGather?.();
     const why: DirectReason = this.state.failure ?? 'closed';
     const w = this.openWaiters;
     this.openWaiters = [];
@@ -252,14 +257,22 @@ export class DirectConnection {
     if (reader) {
       this.o.timers.clear(reader.handle);
       reader.resolve(pass(r.value));
-    } else if (this.inbox.length >= L.inboxMax) this.close('overflow');
-    else this.inbox.push(r.value);
+    } else if (
+      this.inbox.length >= L.inboxMax ||
+      this.inboxBytes + r.value.length > L.inboxBytesMax
+    )
+      this.close('overflow');
+    else {
+      this.inbox.push(r.value);
+      this.inboxBytes += r.value.length;
+    }
   }
 
   private gather(): Promise<string> {
     return new Promise((resolve) => {
       let handle: unknown;
       const done = (): void => {
+        this.stopGather = undefined;
         this.o.timers.clear(handle);
         this.peer.removeEventListener('icegatheringstatechange', check);
         resolve(this.peer.localDescription?.sdp ?? '');
@@ -269,6 +282,7 @@ export class DirectConnection {
       };
       this.peer.addEventListener('icegatheringstatechange', check);
       handle = this.o.timers.set(done, this.o.gatherWaitMs ?? 5_000);
+      this.stopGather = done;
       check();
     });
   }
@@ -377,7 +391,10 @@ export class DirectConnection {
   /** The next message; waits up to `ms`. Messages that came earlier wait in the inbox. */
   receive(ms: number): Promise<Result<Uint8Array>> {
     const ready = this.inbox.shift();
-    if (ready) return Promise.resolve(pass(ready));
+    if (ready) {
+      this.inboxBytes -= ready.length;
+      return Promise.resolve(pass(ready));
+    }
     if (this.state.phase === 'failed' || this.state.phase === 'closed')
       return Promise.resolve(fail('closed'));
     return new Promise((resolve) => {

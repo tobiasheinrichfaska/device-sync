@@ -24,10 +24,16 @@ export interface LockManagerLike {
   ): Promise<unknown>;
 }
 
+/**
+ * The handler type is bivariant on purpose: the DOM's `BroadcastChannel.onmessage` takes a `MessageEvent`,
+ * and a real channel must fit `ChannelLike` without a cast (`tests/browser/types.test.ts`).
+ */
+type MessageHandler = { bivarianceHack(ev: { data: unknown }): void }['bivarianceHack'];
+
 /** A `BroadcastChannel`, as far as it is used here. */
 export interface ChannelLike {
   postMessage(data: unknown): void;
-  onmessage: ((ev: { data: unknown }) => void) | null;
+  onmessage: MessageHandler | null;
   close(): void;
 }
 
@@ -49,7 +55,12 @@ export interface SingleListenerOptions {
   readonly id?: string;
   /** Milliseconds, the same clock in every tab (`Date.now`); only the channel fallback uses it. */
   readonly clock?: () => number;
+  /** Also used by the lock path: the pause before a failed lock request is made again. */
   readonly timers?: TimerLike;
+  /** First pause (ms) before a rejected lock request is repeated; it doubles up to `maxRetryMs`. Default 1000. */
+  readonly retryMs?: number;
+  /** Longest pause (ms) between two lock requests after failures. Default 60000. */
+  readonly maxRetryMs?: number;
   readonly heartbeatMs?: number;
   readonly timeoutMs?: number;
   readonly delayMs?: number;
@@ -96,34 +107,68 @@ function withLocks(
   let leader = false;
   let released = false;
   let free: (() => void) | undefined;
+  let failures = 0;
+  let retryHandle: unknown;
+  let retryPending = false;
+  const timers: TimerLike = o.timers ?? {
+    set: (fn, ms) => setTimeout(fn, ms),
+    clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  };
+  const pause = (): number =>
+    Math.min(o.maxRetryMs ?? 60_000, (o.retryMs ?? 1000) * 2 ** Math.min(failures - 1, 20));
+  // A rejected request (not an abort by `release`) is reported and made again after a bounded, growing pause:
+  // a listener that gave up for good would leave the device without any listener.
+  const retryLater = (): void => {
+    failures += 1;
+    if (released || retryPending) return;
+    retryPending = true;
+    retryHandle = timers.set(() => {
+      retryPending = false;
+      if (!released && !request()) {
+        o.onError?.('locks-failed');
+        retryLater();
+      }
+    }, pause());
+  };
   const settled = (e?: unknown): void => {
     if (leader) {
       leader = false;
       safe(o.onLose);
     }
-    if (e !== undefined && !(released && errorName(e) === 'AbortError'))
+    if (e !== undefined && !(released && errorName(e) === 'AbortError')) {
       o.onError?.('locks-failed');
+      retryLater();
+    }
   };
   const grant = () =>
     new Promise<void>((resolve) => {
       if (released) return resolve();
       leader = true;
+      failures = 0;
       free = resolve;
       safe(o.onGain);
     });
-  try {
-    locks.request(`device-sync:${o.name}`, { signal: ac.signal }, grant).then(
-      () => settled(),
-      (e: unknown) => settled(e ?? new Error('locks')),
-    );
-  } catch {
-    return fail('locks-failed');
+  function request(): boolean {
+    try {
+      locks.request(`device-sync:${o.name}`, { signal: ac.signal }, grant).then(
+        () => settled(),
+        (e: unknown) => settled(e ?? new Error('locks')),
+      );
+    } catch {
+      return false;
+    }
+    return true;
   }
+  if (!request()) return fail('locks-failed');
   return pass({
     isLeader: () => leader,
     release() {
       if (released) return;
       released = true;
+      if (retryPending) {
+        retryPending = false;
+        timers.clear(retryHandle);
+      }
       ac.abort();
       free?.();
       if (leader) {

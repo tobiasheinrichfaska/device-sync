@@ -23,6 +23,8 @@ export interface IdbDeleteRequestLike extends IdbRequestLike {
 export interface IdbObjectStoreLike {
   get(key: string): IdbRequestLike;
   put(value: unknown, key: string): IdbRequestLike;
+  /** Fails with `ConstraintError` when the key exists. */
+  add(value: unknown, key: string): IdbRequestLike;
   delete(key: string): IdbRequestLike;
   clear(): IdbRequestLike;
 }

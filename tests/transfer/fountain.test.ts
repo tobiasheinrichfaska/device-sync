@@ -468,3 +468,37 @@ describe('text form', () => {
     }
   });
 });
+
+describe('switchOnOther and a completed payload', () => {
+  it('discard() drops a finished unread payload so a foreign frame is taken; it leaves an incomplete transfer alone', () => {
+    const s1 = sender(bytes(300, 7), 100, 1);
+    const s2 = sender(bytes(200, 9), 100, 2);
+    const rx = receiver(APP, true);
+    feed(rx, s1, [0, 1]);
+    expect(rx.discard()).toBe(false);
+    expect(rx.status().transferId).toBe(1);
+    feed(rx, s1, [2, 3, 4, 5, 6, 7]);
+    expect(rx.status().complete).toBe(true);
+    expect(rx.add(frame(s2, 0))).toEqual({ ok: true, value: 'other-transfer' });
+    expect(rx.discard()).toBe(true);
+    expect(rx.payload()).toEqual({ ok: false, reason: 'incomplete' });
+    expect(rx.add(frame(s2, 0))).toEqual({ ok: true, value: 'new' });
+    expect(rx.status().transferId).toBe(2);
+  });
+
+  it('a foreign frame after done does not discard an unread payload; after reading it may switch', () => {
+    const payload = bytes(300, 7);
+    const s1 = sender(payload, 100, 1);
+    const s2 = sender(bytes(200, 9), 100, 2);
+    const rx = receiver(APP, true);
+    feed(rx, s1, [0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(rx.status().complete).toBe(true);
+    expect(rx.add(frame(s2, 0))).toEqual({ ok: true, value: 'other-transfer' });
+    expect(rx.status().complete).toBe(true);
+    const got = rx.payload();
+    expect(got.ok && Buffer.from(got.value).equals(Buffer.from(payload))).toBe(true);
+    // read: now the next transfer may take over
+    expect(rx.add(frame(s2, 0))).toEqual({ ok: true, value: 'new' });
+    expect(rx.status().transferId).toBe(2);
+  });
+});

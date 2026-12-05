@@ -234,6 +234,22 @@ describe('timeouts and failures', () => {
     expect(caller.c.status().phase).toBe('awaiting-answer');
   });
 
+  it('close during the candidate wait settles makeOffer at once and leaves no listener or timer', async () => {
+    const time = new VirtualTime();
+    const caller = make('caller', time, { gatherState: 'gathering' });
+    let settled: unknown;
+    const offer = caller.c.makeOffer().then((r) => (settled = r));
+    await settle();
+    expect(settled).toBeUndefined();
+    caller.c.close();
+    await offer;
+    expect(settled).toMatchObject({ ok: false });
+    expect(time.now).toBe(0);
+    expect(
+      (caller.peer as unknown as { count(t: string): number }).count('icegatheringstatechange'),
+    ).toBe(0);
+  });
+
   it('finished gathering is noticed before the wait is over', async () => {
     const time = new VirtualTime();
     const caller = make('caller', time, { gatherState: 'gathering' });

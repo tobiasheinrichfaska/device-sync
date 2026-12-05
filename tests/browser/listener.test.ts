@@ -165,6 +165,79 @@ describe('over a lock manager', () => {
     });
   });
 
+  it('a rejected lock request is repeated after a growing, bounded pause and then leads', async () => {
+    const locks = new FakeLocks();
+    locks.rejectWith = { name: 'SecurityError' };
+    const t = new VirtualTime();
+    const r = recorder();
+    const l = listen({
+      name: 'app',
+      locks: locks.tab('a'),
+      timers: t,
+      retryMs: 100,
+      maxRetryMs: 400,
+      ...r,
+    });
+    await flush();
+    expect(r.errors).toEqual(['locks-failed']);
+    for (const [at, n] of [
+      [100, 2],
+      [300, 3],
+      [700, 4],
+      [1100, 5],
+    ] as const) {
+      t.advanceTo(at);
+      await flush();
+      expect(r.errors.length).toBe(n);
+    }
+    locks.rejectWith = undefined;
+    t.advanceTo(1500);
+    await flush();
+    expect(l.isLeader()).toBe(true);
+    expect(r.log).toEqual(['gain']);
+    l.release();
+  });
+
+  it('release stops the retrying', async () => {
+    const locks = new FakeLocks();
+    locks.rejectWith = { name: 'SecurityError' };
+    const t = new VirtualTime();
+    const r = recorder();
+    const l = listen({ name: 'app', locks: locks.tab('a'), timers: t, retryMs: 100, ...r });
+    await flush();
+    expect(locks.requested.length).toBe(1);
+    expect(r.errors).toEqual(['locks-failed']);
+    l.release();
+    // the manager still rejects: a retry that were not cancelled would show as a request and an error
+    t.advanceTo(10_000);
+    await flush();
+    expect(locks.requested.length).toBe(1);
+    expect(r.errors).toEqual(['locks-failed']);
+    // and a manager that would now accept is not asked either
+    locks.rejectWith = undefined;
+    t.advanceTo(20_000);
+    await flush();
+    expect(locks.requested.length).toBe(1);
+    expect(l.isLeader()).toBe(false);
+    expect(r.log).toEqual([]);
+  });
+
+  it('a release before the rejection arrives schedules no retry at all', async () => {
+    const locks = new FakeLocks();
+    locks.rejectWith = { name: 'SecurityError' };
+    const t = new VirtualTime();
+    const r = recorder();
+    const l = listen({ name: 'app', locks: locks.tab('a'), timers: t, retryMs: 100, ...r });
+    l.release();
+    await flush();
+    locks.rejectWith = undefined;
+    t.advanceTo(10_000);
+    await flush();
+    expect(locks.requested.length).toBe(1);
+    expect(l.isLeader()).toBe(false);
+    expect(r.log).toEqual([]);
+  });
+
   it('a callback that throws is reported and does not break the hand-over', async () => {
     const locks = new FakeLocks();
     const errors: string[] = [];

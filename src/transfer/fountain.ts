@@ -244,6 +244,8 @@ export class FountainReceiver {
   private pivots: (Row | undefined)[] = [];
   private seen = new Set<number>();
   private result: Uint8Array | undefined;
+  /** The completed payload was handed out by `payload()`: only then may `switchOnOther` replace it. */
+  private taken = false;
 
   constructor(
     appId: string,
@@ -271,7 +273,20 @@ export class FountainReceiver {
 
   /** The payload once complete and its check value held. */
   payload(): TransferResult<Uint8Array, 'incomplete'> {
-    return this.result ? pass(this.result.slice()) : fail('incomplete');
+    if (!this.result) return fail('incomplete');
+    this.taken = true;
+    return pass(this.result.slice());
+  }
+
+  /**
+   * Drops a finished payload that was never read with `payload()` (and the transfer it belonged to), so a
+   * foreign frame is taken again. Answers whether there was one. An incomplete transfer is left alone: use
+   * `reset()` for that. Without this, a completed unread payload blocks every foreign frame.
+   */
+  discard(): boolean {
+    if (!this.result) return false;
+    this.reset();
+    return true;
   }
 
   /** Forgets everything (the app starts a new scan). */
@@ -287,6 +302,7 @@ export class FountainReceiver {
     this.pivots = new Array<Row | undefined>(this.blocks);
     this.seen = new Set();
     this.result = undefined;
+    this.taken = false;
   }
 
   /** Takes one frame (bytes, or the base64url text of it). */
@@ -308,6 +324,8 @@ export class FountainReceiver {
       f.data.length === this.blockBytes;
     if (!same) {
       if (this.transferId !== undefined && !this.switchOnOther) return pass('other-transfer');
+      // A foreign frame never discards a completed payload that nobody has read yet.
+      if (this.result && !this.taken) return pass('other-transfer');
       this.transferId = f.transferId;
       this.blocks = f.blocks;
       this.length = f.length;

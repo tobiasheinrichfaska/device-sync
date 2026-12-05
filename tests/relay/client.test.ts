@@ -206,6 +206,99 @@ describe('enrolment', () => {
   });
 });
 
+describe('hard cases of the client', () => {
+  it('a collect repeated after a lost answer says so (`retried`), and collectAll passes it on', async () => {
+    const { server, a, b: first, idB } = await pair();
+    await a.client.drop([{ device: idB, content: bytes(1) }]);
+    let lose = true;
+    const b = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      const r = await inner(url, init);
+      if (lose && url.includes('abholen')) {
+        lose = false;
+        throw new Error('answer lost');
+      }
+      return r;
+    });
+    const got = await b.client.collect();
+    // the first answer was lost after the relay deleted the message: the repeat is empty, and says it was a repeat
+    expect(got).toEqual({
+      ok: true,
+      value: { messages: [], present: [], more: false, retried: true },
+    });
+    // a call that needed no repeat has no such member
+    expect(await b.client.collect()).toEqual({
+      ok: true,
+      value: { messages: [], present: [], more: false },
+    });
+    lose = true;
+    const all = await b.client.collectAll();
+    expect(all).toMatchObject({ ok: true, value: { messages: [], more: false, retried: true } });
+  });
+
+  it('`retried` is not set after a clean refusal or a re-enrolment, only after an unclear outcome', async () => {
+    const { server, a, b: first, idB } = await pair();
+    await a.client.drop([{ device: idB, content: bytes(1) }]);
+    // a busy relay answered cleanly (nothing was done): the repeat is no loss risk
+    let busy = true;
+    const b = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      if (busy && url.includes('abholen')) {
+        busy = false;
+        return errorFetch(503, 'beschaeftigt')(url, init);
+      }
+      return inner(url, init);
+    });
+    const got = await b.client.collect();
+    if (!got.ok) throw new Error('collect');
+    expect(got.value.messages).toHaveLength(1);
+    expect(got.value.retried).toBeUndefined();
+    // a timeout/network failure is unclear
+    await a.client.drop([{ device: idB, content: bytes(2) }]);
+    let lose = true;
+    const c = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      const r = await inner(url, init);
+      if (lose && url.includes('abholen')) {
+        lose = false;
+        throw new Error('answer lost');
+      }
+      return r;
+    });
+    const lost = await c.client.collect();
+    expect(lost).toMatchObject({ ok: true, value: { retried: true } });
+  });
+
+  it('an e2 invitation without a signer is refused with its own code before anything is sent', async () => {
+    const h = harness();
+    const e2 = `e2.${ALPHA.app}.1.${'geraet-' + 'a'.repeat(32)}.buero.1802476800.${'A'.repeat(22)}.${'A'.repeat(43)}`;
+    const r = fail(await h.client.enrol({ invitation: e2 }));
+    expect(r.kind).toBe('no-signer');
+    expect(r.class).toBe('fatal');
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it('a store that cannot be read, or holds an unreadable text, never lets the device enrol again', async () => {
+    const throwing = harness({
+      store: {
+        get: () => {
+          throw new Error('locked');
+        },
+        set: () => undefined,
+        remove: () => undefined,
+      },
+    });
+    expect(fail(await throwing.client.enrol({ proof: await proofFor(throwing) })).kind).toBe(
+      'storage',
+    );
+    expect(throwing.calls).toHaveLength(0);
+    const odd = harness();
+    odd.store.value = '{"v":99,"kind":"blocked-in-a-newer-format"}';
+    expect(fail(await odd.client.enrol({ proof: await proofFor(odd) })).kind).toBe('storage');
+    expect(odd.calls).toHaveLength(0);
+    // forgetting clears it, and the device may enrol
+    expect((await odd.client.forget()).ok).toBe(true);
+    expect((await odd.client.enrol({ proof: await proofFor(odd) })).ok).toBe(true);
+  });
+});
+
 describe('requests are what the protocol says', () => {
   it('method, address, headers, no cookies, no redirects, no cache, token only where needed', async () => {
     const h = harness();
@@ -965,7 +1058,11 @@ describe('polling', () => {
     );
     await flaky.client.poll(() => undefined, { signal: controller.signal });
     expect(waits.slice(0, 3)).toEqual([2_000, 4_000, 8_000]);
-    const fatal = harness({ store: base.store, maxAttempts: 1 }, base.server, () =>
+    // `gesperrt` makes the client store the blocked mark in its store: the device that learns it
+    // is blocked gets a store of its own here, so the expired-access check below still has its access.
+    const blockedStore = memoryStore();
+    blockedStore.value = base.store.value;
+    const fatal = harness({ store: blockedStore, maxAttempts: 1 }, base.server, () =>
       errorFetch(403, 'gesperrt'),
     );
     const stop = await fatal.client.poll(() => undefined, { signal: new AbortController().signal });

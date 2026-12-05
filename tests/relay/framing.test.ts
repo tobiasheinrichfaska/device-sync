@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   FRAMING_LIMITS,
+  resolveFramingLimits,
   FrameAssembler,
+  type AssembleResult,
   RELAY_LIMITS,
   frameMark,
   readFrame,
@@ -282,6 +284,114 @@ describe('framing: reassembly', () => {
     ).toEqual({ kind: 'refused', reason: 'buffer-full' });
     expect(a.bufferedBytes).toBe(30);
     expect(a.transferCount).toBe(3);
+  });
+
+  it('caller limits are laid over the defaults: a missing or invalid per-sender cap does not disable it', () => {
+    const sender = `geraet-${'1'.padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    for (const bad of [undefined, Number.NaN, -1, 0, Infinity, '9' as unknown as number]) {
+      const given = { maxBufferedBytesPerSender: bad } as Partial<FramingLimits>;
+      expect(resolveFramingLimits(given)).toEqual(FRAMING_LIMITS);
+      // one sender sends two almost-full payloads: the second must hit the default per-sender share
+      const a = new FrameAssembler('alpha', given);
+      let refused = 0;
+      for (let n = 1; n <= 2; n += 1) {
+        const fs = frames(new Uint8Array(190 * FRAMING_LIMITS.partBytes), id(n));
+        for (const f of fs.slice(0, 150)) {
+          const r = a.accept(sender, f, 0);
+          if (r.kind === 'refused') refused += 1;
+        }
+      }
+      expect(refused).toBeGreaterThan(0);
+      expect(a.bufferedBytes).toBeLessThanOrEqual(FRAMING_LIMITS.maxBufferedBytesPerSender);
+    }
+    expect(resolveFramingLimits({ holdMs: 5 }).holdMs).toBe(5);
+    expect(resolveFramingLimits({ holdMs: 5 }).maxParts).toBe(FRAMING_LIMITS.maxParts);
+  });
+
+  it('one sender cannot fill the whole buffer: its share is refused as sender-full, others still fit', () => {
+    const lim: FramingLimits = {
+      ...small,
+      maxBufferedBytes: 100,
+      maxBufferedBytesPerSender: 40,
+    };
+    const a = new FrameAssembler('alpha', lim);
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    for (let n = 1; n <= 4; n += 1) {
+      expect(a.accept(sender(1), frames(payload(25), id(n), lim)[0] as Uint8Array, 0).kind).toBe(
+        'pending',
+      );
+    }
+    expect(a.bufferedBytes).toBe(40);
+    // a fifth transfer of the same sender would push the oldest out but still exceed nothing: allowed
+    expect(a.accept(sender(1), frames(payload(25), id(5), lim)[0] as Uint8Array, 0).kind).toBe(
+      'pending',
+    );
+    // a second part of a held transfer would go over the share
+    const more = frames(payload(25), id(5), lim)[1] as Uint8Array;
+    expect(a.accept(sender(1), more, 0)).toEqual({ kind: 'refused', reason: 'sender-full' });
+    expect(a.bufferedBytes).toBe(40);
+    // other senders are not starved
+    expect(a.accept(sender(2), frames(payload(25), id(9), lim)[0] as Uint8Array, 0).kind).toBe(
+      'pending',
+    );
+    expect(a.bufferedBytes).toBe(50);
+  });
+
+  it('two senders fill the buffer: a third still gets in by pushing out the heaviest sender', () => {
+    const lim: FramingLimits = { ...small, maxBufferedBytes: 40, maxBufferedBytesPerSender: 40 };
+    const a = new FrameAssembler('alpha', lim);
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    const first = (n: number, who: number): AssembleResult =>
+      a.accept(sender(who), frames(payload(25), id(n), lim)[0] as Uint8Array, 0);
+    for (const n of [1, 2]) expect(first(n, 1).kind).toBe('pending');
+    for (const n of [3, 4]) expect(first(n, 2).kind).toBe('pending');
+    expect(a.bufferedBytes).toBe(40);
+    expect(first(5, 3).kind).toBe('pending');
+    expect(a.bufferedBytes).toBe(40);
+    // sender 1 now holds 10, sender 3 holds 10, sender 2 holds 20: a second transfer of sender 1 would
+    // make it as heavy as the heaviest, so it pushes nobody out and is refused, state unchanged
+    expect(first(6, 1)).toEqual({ kind: 'refused', reason: 'buffer-full' });
+    expect(a.bufferedBytes).toBe(40);
+  });
+
+  it('a payload more than half complete is not pushed out by a small newcomer (audit W3)', () => {
+    const lim: FramingLimits = { ...small, maxBufferedBytes: 100, maxBufferedBytesPerSender: 100 };
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    // sender 1 holds `heldParts` of 8 parts, sender 2 holds `otherParts` of one payload of 10 parts, then
+    // sender 3 sends the first part of a small payload into the full buffer; at the end sender 1 sends
+    // the rest of its payload: does it complete?
+    const run = (heldParts: number, otherParts: number): boolean => {
+      const a = new FrameAssembler('alpha', lim);
+      const big = frames(payload(80), id(1), lim);
+      for (let k = 0; k < heldParts; k += 1) a.accept(sender(1), big[k] as Uint8Array, 0);
+      const other = frames(payload(100), id(2), lim);
+      for (let k = 0; k < otherParts; k += 1) a.accept(sender(2), other[k] as Uint8Array, 0);
+      expect(a.bufferedBytes).toBe(100);
+      const r = a.accept(sender(3), frames(payload(20), id(9), lim)[0] as Uint8Array, 0);
+      expect(r.kind).toBe('pending');
+      let done = false;
+      for (let k = heldParts; k < 8; k += 1) {
+        if (a.accept(sender(1), big[k] as Uint8Array, 0).kind === 'complete') done = true;
+      }
+      return done;
+    };
+    // 5 of 8 parts held (heaviest sender, more than half complete): kept, sender 2 makes room instead
+    expect(run(5, 5)).toBe(true);
+    // 4 of 8 parts held (not more than half): the heaviest sender is pushed out as before
+    expect(run(4, 6)).toBe(false);
+  });
+
+  it('a lone sender still completes a payload at the default maximum', () => {
+    const a = new FrameAssembler('alpha');
+    const sender = `geraet-${'1'.padStart(32, '0')}`;
+    const fs = frames(new Uint8Array(FRAMING_LIMITS.maxPayloadBytes), ID);
+    let last: AssembleResult = { kind: 'pending' };
+    for (const f of fs) last = a.accept(sender, f, 0);
+    expect(last.kind).toBe('complete');
   });
 
   it('memory and work stay bounded under a flood of random frames from many senders', () => {

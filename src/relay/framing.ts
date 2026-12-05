@@ -26,6 +26,12 @@ export interface FramingLimits {
   readonly maxSenders: number;
   /** Payload bytes held for all incomplete transfers together. */
   readonly maxBufferedBytes: number;
+  /**
+   * Payload bytes one sender may hold in incomplete transfers: its share of `maxBufferedBytes`, so one
+   * device cannot fill the whole buffer and starve the others. Keep it at least `maxPayloadBytes`, or a
+   * largest payload cannot complete.
+   */
+  readonly maxBufferedBytesPerSender: number;
   /** An incomplete transfer is dropped this long after its first part came. */
   readonly holdMs: number;
 }
@@ -37,8 +43,24 @@ export const FRAMING_LIMITS: FramingLimits = {
   maxTransfersPerSender: 4,
   maxSenders: 64,
   maxBufferedBytes: 16_777_216,
+  maxBufferedBytesPerSender: 8_388_608,
   holdMs: 120_000,
 };
+
+/**
+ * The limits a caller gave laid over `FRAMING_LIMITS`: a member that is missing, not a finite number or
+ * not above zero keeps its default, so a cap can never be switched off by leaving it out (a `NaN` or
+ * `undefined` makes every comparison false).
+ */
+export function resolveFramingLimits(given?: Partial<FramingLimits>): FramingLimits {
+  const out = { ...FRAMING_LIMITS };
+  if (typeof given !== 'object' || given === null) return out;
+  for (const k of Object.keys(FRAMING_LIMITS) as Array<keyof FramingLimits>) {
+    const v = (given as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+  }
+  return out;
+}
 
 const APP_ID = /^[a-z][a-z0-9]{1,15}$/;
 const TRANSFER_ID = /^[0-9a-f]{16}$/;
@@ -79,8 +101,9 @@ export function splitPayload(
   appId: string,
   payload: Uint8Array,
   id: string,
-  limits: FramingLimits = FRAMING_LIMITS,
+  limitsGiven: Partial<FramingLimits> = FRAMING_LIMITS,
 ): SplitResult {
+  const limits = resolveFramingLimits(limitsGiven);
   const mark = frameMark(appId);
   if (mark === undefined) return { ok: false, reason: 'bad-app' };
   if (typeof id !== 'string' || !TRANSFER_ID.test(id)) return { ok: false, reason: 'bad-id' };
@@ -104,8 +127,9 @@ export function splitPayload(
 export function readFrame(
   appId: string,
   bytes: unknown,
-  limits: FramingLimits = FRAMING_LIMITS,
+  limitsGiven: Partial<FramingLimits> = FRAMING_LIMITS,
 ): Frame | undefined {
+  const limits = resolveFramingLimits(limitsGiven);
   const mark = frameMark(appId);
   if (mark === undefined || !(bytes instanceof Uint8Array)) return undefined;
   if (bytes.length === 0 || bytes.length > RELAY_LIMITS.maxContentBytes) return undefined;
@@ -135,7 +159,8 @@ export type AssembleRefusal =
   | 'conflicting-duplicate'
   | 'too-large'
   | 'too-many-senders'
-  | 'buffer-full';
+  | 'buffer-full'
+  | 'sender-full';
 
 export type AssembleResult =
   | {
@@ -171,10 +196,14 @@ export class FrameAssembler {
   private held = 0;
   private counter = 0;
 
+  private readonly limits: FramingLimits;
+
   constructor(
     private readonly appId: string,
-    private readonly limits: FramingLimits = FRAMING_LIMITS,
-  ) {}
+    limits: Partial<FramingLimits> = FRAMING_LIMITS,
+  ) {
+    this.limits = resolveFramingLimits(limits);
+  }
 
   /** Payload bytes held for incomplete transfers. */
   get bufferedBytes(): number {
@@ -185,6 +214,12 @@ export class FrameAssembler {
   get transferCount(): number {
     let n = 0;
     for (const transfers of this.senders.values()) n += transfers.size;
+    return n;
+  }
+
+  private heldBy(from: string, except?: Transfer): number {
+    let n = 0;
+    for (const t of this.senders.get(from)?.values() ?? []) if (t !== except) n += t.bytes;
     return n;
   }
 
@@ -221,6 +256,8 @@ export class FrameAssembler {
         return sameBytes(have, f.data) ? { kind: 'duplicate' } : refused('conflicting-duplicate');
       if (known.bytes + f.data.length > this.limits.maxPayloadBytes) return refused('too-large');
       if (this.held + f.data.length > this.limits.maxBufferedBytes) return refused('buffer-full');
+      if (this.heldBy(from) + f.data.length > this.limits.maxBufferedBytesPerSender)
+        return refused('sender-full');
       known.parts.set(f.index, f.data);
       known.bytes += f.data.length;
       this.held += f.data.length;
@@ -237,8 +274,50 @@ export class FrameAssembler {
         if (!victim || entry[1].order < victim[1].order) victim = entry;
     }
     const freed = victim ? victim[1].bytes : 0;
-    if (this.held - freed + f.data.length > this.limits.maxBufferedBytes)
-      return refused('buffer-full');
+    if (this.heldBy(from, victim?.[1]) + f.data.length > this.limits.maxBufferedBytesPerSender)
+      return refused('sender-full');
+    // A full buffer: fair sharing. The oldest incomplete transfer of the sender holding the most bytes
+    // is pushed out, but only while that sender holds strictly more than the newcomer (counting what it
+    // would then hold); otherwise the newcomer is refused. A transfer that is more than half complete
+    // is never pushed out for a newcomer (it finishes or expires after `holdMs`), so a small sender
+    // cannot throw away an honest large payload shortly before it completes. Planned first, so a
+    // refusal changes nothing; one pass over the held transfers per pushed-out payload, no copies.
+    const evict: [string, string, Transfer][] = [];
+    let room = this.limits.maxBufferedBytes - (this.held - freed);
+    if (room < f.data.length) {
+      const mine = this.heldBy(from, victim?.[1]) + f.data.length;
+      const planned = new Set<Transfer>();
+      while (room < f.data.length) {
+        let pick: [string, string, Transfer] | undefined;
+        let most = 0;
+        for (const [who, ts] of this.senders) {
+          if (who === from) continue;
+          let weight = 0;
+          let oldest: [string, string, Transfer] | undefined;
+          for (const [tid, t] of ts) {
+            if (planned.has(t)) continue;
+            weight += t.bytes;
+            if (t.parts.size * 2 <= t.count && (!oldest || t.order < oldest[2].order)) {
+              oldest = [who, tid, t];
+            }
+          }
+          if (oldest && weight > most) {
+            most = weight;
+            pick = oldest;
+          }
+        }
+        if (!pick || most <= mine) return refused('buffer-full');
+        planned.add(pick[2]);
+        evict.push(pick);
+        room += pick[2].bytes;
+      }
+    }
+    for (const [who, tid, t] of evict) {
+      const ts = this.senders.get(who);
+      ts?.delete(tid);
+      if (ts && ts.size === 0) this.senders.delete(who);
+      this.held -= t.bytes;
+    }
     if (victim && transfers) {
       transfers.delete(victim[0]);
       this.held -= victim[1].bytes;
