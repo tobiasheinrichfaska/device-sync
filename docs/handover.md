@@ -52,7 +52,8 @@ directories above. The opt-in suites are not in CI.
 8. Log parity: snapshot and catch-up, `fieldRules`, rights stage with a trust view (`log/rights.ts`).
 9. Relay revision 2 (admission): certificates with proof of possession, enrolment forms, device list,
    blocking, version negotiation, invitation relay part and reply, block plan. Run against the real relay
-   server: 61 of 70 version-1 cases (9 need the test interface), 55 of 55 revision-2 cases.
+   server: 76 of 77 version-1 cases (12 need the test interface; the one that differs is the wire word of
+   `relay-voll`, open point 9), 58 of 58 revision-2 cases.
 
 ## 4. Decisions already taken (do not re-ask)
 

@@ -51,6 +51,12 @@ export type Defect =
   | 'reuse-wrong-kind'
   | 'drop-no-order'
   | 'preflight-for-all'
+  | 'type-any-application'
+  | 'no-charset'
+  | 'set-cookie'
+  | 'global-request-limit'
+  | 'no-total-limit'
+  | 'collect-limit-plus-one'
   // revision 2
   | 'possession-unchecked'
   | 'possession-replay'
@@ -302,8 +308,10 @@ export function createReferenceServer(config: RefConfig) {
     extra: Record<string, string> = {},
   ): Record<string, string> {
     const h: Record<string, string> = {
-      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Type':
+        defect === 'no-charset' ? 'application/json' : 'application/json; charset=utf-8',
       'Cache-Control': defect === 'cache-allowed' ? 'max-age=60' : 'no-store',
+      ...(defect === 'set-cookie' ? { 'Set-Cookie': 'sid=1; HttpOnly' } : {}),
       ...(defect === 'no-nosniff' ? {} : { 'X-Content-Type-Options': 'nosniff' }),
       ...(defect === 'no-vary' ? {} : { Vary: 'Origin' }),
       ...extra,
@@ -471,7 +479,8 @@ export function createReferenceServer(config: RefConfig) {
       return err(defect === 'reuse-wrong-kind' ? 'einladung-ungueltig' : 'verbraucht', origin);
     const devices = known.get(scopeOf(appName, '1'));
     if ((devices?.size ?? 0) === 0 && app.groups <= 0) return err('aufnahme-geschlossen', origin);
-    if (devicesTotal() >= limits.devicesTotal) return err('relay-voll', origin);
+    if (defect !== 'no-total-limit' && devicesTotal() >= limits.devicesTotal)
+      return err('relay-voll', origin);
     if ((devices?.size ?? 0) >= limits.devicesPerApp) return err('geraete-voll', origin);
     const per = byInvitation ? limits.enrolInvitePerHour : limits.enrolProofPerHour;
     if (!allow(`${byInvitation ? 'ei' : 'en'}|${appName}`, 3_600_000, per)) {
@@ -741,7 +750,8 @@ export function createReferenceServer(config: RefConfig) {
     if ((members?.size ?? 0) === 0 && groupsOccupied(appName) >= app.groups) {
       return err('aufnahme-geschlossen', origin);
     }
-    if (devicesTotal() >= limits.devicesTotal) return err('relay-voll', origin);
+    if (defect !== 'no-total-limit' && devicesTotal() >= limits.devicesTotal)
+      return err('relay-voll', origin);
     if ((members?.size ?? 0) >= limits.devicesPerApp) return err('geraete-voll', origin);
     const per = counter === 'ei' ? limits.enrolInvitePerHour : limits.enrolProofPerHour;
     if (!allow(`${counter}|${appName}`, 3_600_000, per)) {
@@ -844,7 +854,12 @@ export function createReferenceServer(config: RefConfig) {
     if (req.method !== 'POST') return err('methode', knownOrigin);
     if (!knownOrigin) return err('herkunft', undefined, originHeader);
     const type = (h['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
-    if (type !== 'application/json') return err('typ', knownOrigin);
+    if (
+      defect === 'type-any-application'
+        ? !type?.startsWith('application/')
+        : type !== 'application/json'
+    )
+      return err('typ', knownOrigin);
     const maxBody =
       endpoint === 'ablegen'
         ? limits.maxBodyDrop
@@ -922,7 +937,13 @@ export function createReferenceServer(config: RefConfig) {
       if (me.cert === undefined && revision === 2 && app.strict?.includes('1')) {
         return err('neue-fassung-noetig', knownOrigin);
       }
-      if (!allow(`req|${me.app}|${me.device}`, 60_000, limits.requestsPerMinute)) {
+      if (
+        !allow(
+          defect === 'global-request-limit' ? 'req' : `req|${me.app}|${me.device}`,
+          60_000,
+          limits.requestsPerMinute,
+        )
+      ) {
         return err('zu-viele-anfragen', knownOrigin);
       }
     }
@@ -1189,7 +1210,12 @@ export function createReferenceServer(config: RefConfig) {
         } else {
           while (box.length > 0) {
             const e = box[0] as Waiting;
-            if (out.length > 0 && bytes + e.content.length > limits.collectBytes) break;
+            if (
+              out.length > 0 &&
+              bytes + e.content.length >
+                limits.collectBytes + (defect === 'collect-limit-plus-one' ? 1 : 0)
+            )
+              break;
             bytes += e.content.length;
             box.shift();
             remove(key, e);

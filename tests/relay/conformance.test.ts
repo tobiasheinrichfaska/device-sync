@@ -3,7 +3,8 @@
 // server (it must fail).
 import { describe, expect, it } from 'vitest';
 import { runConformance } from '../../src/relay/conformance.ts';
-import { BASE, CASES, serverFor } from './helpers.ts';
+import { BASE, CASES, CASES_R2, serverFor } from './helpers.ts';
+import { RELAY_LIMITS, type RelayLimits } from '../../src/relay/limits.ts';
 import type { Defect } from './reference-server.ts';
 
 const failures = (r: Awaited<ReturnType<typeof runConformance>>): string[] =>
@@ -54,6 +55,14 @@ describe('conformance runner against the reference server', () => {
     }
   });
 
+  it('the kinds that no case can provoke are in no case (the document says so)', () => {
+    const text = JSON.stringify([...CASES.cases, ...CASES_R2.cases]);
+    for (const k of ['zu-langsam', 'beschaeftigt', 'intern', 'geraet-unbekannt']) {
+      expect(text, k).not.toContain(`"art":"${k}"`);
+    }
+    expect(text).not.toContain('"art":"entwickler-nicht-eingerichtet"');
+  });
+
   it('the cases cover every endpoint and every error kind a client can provoke over HTTP', () => {
     const text = JSON.stringify(CASES.cases);
     for (const path of [
@@ -99,6 +108,7 @@ describe('conformance runner against the reference server', () => {
       'push-dienst',
       'geraete-voll',
       'aufnahme-geschlossen',
+      'relay-voll',
       'voll',
       'app-voll',
       'absender-voll',
@@ -124,6 +134,12 @@ describe('conformance runner against broken servers', () => {
     'reuse-wrong-kind',
     'drop-no-order',
     'preflight-for-all',
+    'type-any-application',
+    'no-charset',
+    'set-cookie',
+    'global-request-limit',
+    'no-total-limit',
+    'collect-limit-plus-one',
   ];
   for (const defect of defects) {
     it(`fails on the defect "${defect}"`, async () => {
@@ -133,6 +149,32 @@ describe('conformance runner against broken servers', () => {
         control: server.control,
       });
       expect(report.failed, defect).toBeGreaterThan(0);
+    });
+  }
+
+  // A number that is one off, in either direction, of what the document says.
+  const wrongLimits: readonly Partial<RelayLimits>[] = [
+    { maxBodyBytes: RELAY_LIMITS.maxBodyBytes + 1 },
+    { maxBodyBytes: RELAY_LIMITS.maxBodyBytes - 1 },
+    { maxBodyRing: RELAY_LIMITS.maxBodyRing + 1 },
+    { maxBodyRing: RELAY_LIMITS.maxBodyRing - 1 },
+    { maxBodyDrop: RELAY_LIMITS.maxBodyDrop + 1 },
+    { maxBodyDrop: RELAY_LIMITS.maxBodyDrop - 1 },
+    { waitMs: 31_000 },
+    { waitMs: 29_000 },
+    { presenceMs: 31_000 },
+    { presenceMs: 29_000 },
+    { requestsPerMinute: RELAY_LIMITS.requestsPerMinute + 1 },
+    { requestsPerMinute: RELAY_LIMITS.requestsPerMinute - 1 },
+  ];
+  for (const limits of wrongLimits) {
+    it(`fails on a server with ${JSON.stringify(limits)}`, async () => {
+      const server = serverFor({ limits });
+      const report = await runConformance(BASE, server.fetch, {
+        cases: CASES,
+        control: server.control,
+      });
+      expect(report.failed, JSON.stringify(limits)).toBeGreaterThan(0);
     });
   }
 
@@ -155,5 +197,16 @@ describe('the version-1 cases against a server of revision 2', () => {
     });
     expect(failures(report)).toEqual([]);
     expect(report.passed).toBe(CASES.cases.length);
+  });
+
+  it('a relay of revision 2 that does not check devicesTotal fails the version-1 case too', async () => {
+    const server = serverFor({ revision: 2, defect: 'no-total-limit' });
+    const report = await runConformance(BASE, server.fetch, {
+      cases: CASES,
+      control: server.control,
+    });
+    expect(report.results.filter((x) => x.status === 'fail').map((x) => x.name)).toEqual([
+      'a relay that already knows its maximum number of devices takes no new one',
+    ]);
   });
 });

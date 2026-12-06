@@ -36,12 +36,16 @@ describe('an unreadable lock state counts as locked and never throws', () => {
       expect(lockSetDays(bad, 5, 3)).toEqual({ ok: false, reason: 'not-a-state' });
     }
   });
-  it('the wipe instruction of an unreadable state is handed out at a contact only', () => {
+  it('the wipe instruction of an unreadable state is never handed out, not even at a contact', () => {
     const onLocked = vi.fn(() => 'erase');
-    expect(lockCheck(undefined, 0, { onLocked }).wipe).toBeUndefined();
+    for (const bad of [undefined, readLockState('garbage')]) {
+      for (const atContact of [false, true]) {
+        const r = lockCheck(bad, 0, { onLocked }, atContact);
+        expect(r.status).toMatchObject({ status: 'locked', reason: 'unreadable' });
+        expect(r.wipe).toBeUndefined();
+      }
+    }
     expect(onLocked).not.toHaveBeenCalled();
-    expect(lockCheck(undefined, 0, { onLocked }, true).wipe).toBe('erase');
-    expect(onLocked).toHaveBeenCalledWith({ reason: 'unreadable', by: null });
   });
   it('a usable state is unchanged', () => {
     const s = start(PEER);

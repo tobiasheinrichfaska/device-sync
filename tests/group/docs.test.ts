@@ -126,19 +126,21 @@ describe('docs/group.md', () => {
   it('the limits table holds the defaults', () => {
     expect(GROUP_LIMITS).toEqual({
       maxKeys: 64,
-      maxPerEpoch: 8,
+      maxPerEpoch: 16,
       maxPerSigner: 2,
+      maxPerSignerForwarded: 8,
       maxAudience: 128,
       maxEpochJump: 1000,
       maxFirstEpoch: 1_048_576,
       maxPlaintextBytes: 1_048_576,
     });
-    expect(DOC).toContain('| `maxKeys`           | 64 ');
-    expect(DOC).toContain('| `maxPerEpoch`       | 8 ');
-    expect(DOC).toContain('| `maxPerSigner`      | 2 ');
-    expect(DOC).toContain('| `maxAudience`       | 128 ');
-    expect(DOC).toContain('| `maxEpochJump`      | 1000 ');
-    expect(DOC).toContain('| `maxFirstEpoch`     | 1 048 576 ');
+    expect(DOC).toMatch(/\| `maxKeys`\s+\| 64 /);
+    expect(DOC).toMatch(/\| `maxPerEpoch`\s+\| 16 /);
+    expect(DOC).toMatch(/\| `maxPerSigner`\s+\| 2 /);
+    expect(DOC).toMatch(/\| `maxPerSignerForwarded`\s+\| 8 /);
+    expect(DOC).toMatch(/\| `maxAudience`\s+\| 128 /);
+    expect(DOC).toMatch(/\| `maxEpochJump`\s+\| 1000 /);
+    expect(DOC).toMatch(/\| `maxFirstEpoch`\s+\| 1 048 576 /);
     expect(DOC).toContain(`| ${spaced(GROUP_LIMITS.maxPlaintextBytes)} `);
     expect(DOC).toContain('4 294 967 295');
     expect(maxGrantChars(GROUP_LIMITS) * 3).toBeLessThan(200_000);

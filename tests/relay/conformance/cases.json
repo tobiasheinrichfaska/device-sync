@@ -7017,6 +7017,1124 @@
           }
         }
       ]
+    },
+    {
+      "name": "a body of exactly the limit of its endpoint is read, one byte more is refused",
+      "spec": "Transport / limits",
+      "steps": [
+        {
+          "name": "ping 16384 bytes is read (and refused as not empty)",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://delta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:delta:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"x\":\"",
+                "fill": "a",
+                "count": 16376,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://delta.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "unlesbar"
+            }
+          }
+        },
+        {
+          "name": "ping 16385 bytes",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://delta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:delta:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"x\":\"",
+                "fill": "a",
+                "count": 16377,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 413,
+            "headers": {
+              "access-control-allow-origin": "https://delta.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "zu-gross"
+            }
+          }
+        },
+        {
+          "name": "ring 8192 bytes is read (and refused as not a ring request)",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://delta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:delta:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"x\":\"",
+                "fill": "a",
+                "count": 8184,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://delta.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
+          "name": "ring 8193 bytes",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://delta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:delta:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"x\":\"",
+                "fill": "a",
+                "count": 8185,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 413,
+            "headers": {
+              "access-control-allow-origin": "https://delta.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "zu-gross"
+            }
+          }
+        },
+        {
+          "name": "drop 6291456 bytes is read (and refused as not a drop)",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://delta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:delta:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"x\":\"",
+                "fill": "a",
+                "count": 6291448,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "mayCloseConnection": true,
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://delta.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "unlesbar"
+            }
+          }
+        },
+        {
+          "name": "drop 6291457 bytes",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://delta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:delta:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"x\":\"",
+                "fill": "a",
+                "count": 6291449,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "mayCloseConnection": true,
+            "status": 413,
+            "headers": {
+              "access-control-allow-origin": "https://delta.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "zu-gross"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "only application/json is JSON: other application types are refused",
+      "spec": "Transport / content type",
+      "steps": [
+        {
+          "name": "application/xml",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/xml",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "text": "{}"
+            }
+          },
+          "expect": {
+            "status": 415,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "typ"
+            }
+          }
+        },
+        {
+          "name": "application/jsonp",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/jsonp",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "text": "{}"
+            }
+          },
+          "expect": {
+            "status": 415,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "typ"
+            }
+          }
+        },
+        {
+          "name": "application/json5",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json5",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "text": "{}"
+            }
+          },
+          "expect": {
+            "status": 415,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "typ"
+            }
+          }
+        },
+        {
+          "name": "application/x-www-form-urlencoded",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/x-www-form-urlencoded",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "text": "{}"
+            }
+          },
+          "expect": {
+            "status": 415,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "typ"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the request limit counts per device: another device is not held back",
+      "spec": "Limits / rate",
+      "steps": [
+        {
+          "name": "300 pings of one device",
+          "repeat": 300,
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://gamma.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:gamma:P:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://gamma.example"
+            },
+            "body": {
+              "geraet": "{{device:P}}",
+              "app": "gamma",
+              "bis": {
+                "$type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "another device of the same app",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://gamma.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:gamma:Q:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://gamma.example"
+            },
+            "body": {
+              "geraet": "{{device:Q}}",
+              "app": "gamma",
+              "bis": {
+                "$type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              }
+            }
+          }
+        },
+        {
+          "name": "the first device is over its limit",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://gamma.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:gamma:P:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 429,
+            "headers": {
+              "access-control-allow-origin": "https://gamma.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "zu-viele-anfragen"
+            }
+          }
+        },
+        {
+          "name": "a device of another app",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://beta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:beta:Q2:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://beta.example"
+            },
+            "body": {
+              "geraet": "{{device:Q2}}",
+              "app": "beta",
+              "bis": {
+                "$type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a message is still there just before 30 seconds and gone just after",
+      "spec": "Message waiting",
+      "needs": ["clock", "reset"],
+      "steps": [
+        {
+          "name": "drop",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "aGVsbG8"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "there after 29.8 s",
+          "control": {
+            "advanceTime": 29800
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/abholen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:B:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "nachrichten": [
+                {
+                  "von": "{{device:A}}",
+                  "inhalt": "aGVsbG8",
+                  "alterMs": {
+                    "$type": "integer",
+                    "min": 29800,
+                    "max": 30000
+                  }
+                }
+              ],
+              "anwesend": [],
+              "mehr": false
+            }
+          }
+        },
+        {
+          "name": "a second message",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "aGVsbG8"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "gone after 30.2 s",
+          "control": {
+            "advanceTime": 30200
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/abholen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:B:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "nachrichten": [],
+              "anwesend": [],
+              "mehr": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a device is present just before 30 seconds after its collect and absent just after",
+      "spec": "Presence",
+      "needs": ["clock", "reset"],
+      "steps": [
+        {
+          "name": "B collects",
+          "request": {
+            "method": "POST",
+            "path": "/v1/abholen",
+            "headers": {
+              "Origin": "https://beta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:beta:B:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://beta.example"
+            },
+            "body": {
+              "nachrichten": [],
+              "anwesend": [],
+              "mehr": false
+            }
+          }
+        },
+        {
+          "name": "present at 29.8 s",
+          "control": {
+            "advanceTime": 29800
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://beta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:beta:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "aGVsbG8"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://beta.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "absent at 30.2 s",
+          "control": {
+            "advanceTime": 400
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://beta.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:beta:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "aGVsbG8"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://beta.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a collect hands out messages that fill its byte limit exactly, and holds back one byte more",
+      "spec": "Endpoints / abholen",
+      "needs": ["limits", "reset"],
+      "steps": [
+        {
+          "name": "limit 3000",
+          "control": {
+            "setLimits": {
+              "collectBytes": 3000
+            }
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": {
+                    "$type": "boolean"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "second message of 1500 bytes",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": {
+                    "$type": "boolean"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "both fit exactly",
+          "request": {
+            "method": "POST",
+            "path": "/v1/abholen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:B:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "nachrichten": [
+                {
+                  "von": "{{device:A}}",
+                  "inhalt": {
+                    "$type": "string",
+                    "pattern": "^A{2000}$"
+                  },
+                  "alterMs": {
+                    "$type": "integer",
+                    "min": 0,
+                    "max": 30000
+                  }
+                },
+                {
+                  "von": "{{device:A}}",
+                  "inhalt": {
+                    "$type": "string",
+                    "pattern": "^A{2000}$"
+                  },
+                  "alterMs": {
+                    "$type": "integer",
+                    "min": 0,
+                    "max": 30000
+                  }
+                }
+              ],
+              "anwesend": [],
+              "mehr": false
+            }
+          }
+        },
+        {
+          "name": "limit 2999",
+          "control": {
+            "setLimits": {
+              "collectBytes": 2999
+            }
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": {
+                    "$type": "boolean"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "second message",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ablegen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "an": [
+                  {
+                    "geraet": "{{device:B}}",
+                    "inhalt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "ergebnisse": [
+                {
+                  "geraet": "{{device:B}}",
+                  "ok": true,
+                  "anwesend": {
+                    "$type": "boolean"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "only the first",
+          "request": {
+            "method": "POST",
+            "path": "/v1/abholen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:B:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "nachrichten": [
+                {
+                  "von": "{{device:A}}",
+                  "inhalt": {
+                    "$type": "string",
+                    "pattern": "^A{2000}$"
+                  },
+                  "alterMs": {
+                    "$type": "integer",
+                    "min": 0,
+                    "max": 30000
+                  }
+                }
+              ],
+              "anwesend": [],
+              "mehr": true
+            }
+          }
+        },
+        {
+          "name": "the second",
+          "request": {
+            "method": "POST",
+            "path": "/v1/abholen",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:B:+86400:main}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "nachrichten": [
+                {
+                  "von": "{{device:A}}",
+                  "inhalt": {
+                    "$type": "string",
+                    "pattern": "^A{2000}$"
+                  },
+                  "alterMs": {
+                    "$type": "integer",
+                    "min": 0,
+                    "max": 30000
+                  }
+                }
+              ],
+              "anwesend": [],
+              "mehr": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a relay that already knows its maximum number of devices takes no new one",
+      "spec": "Limits / devicesTotal",
+      "needs": ["limits", "reset"],
+      "steps": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "nachweis": "{{proof:alpha:120:main:p1}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "zugang": {
+                "$type": "string"
+              },
+              "bis": {
+                "$type": "string"
+              }
+            }
+          },
+          "control": {
+            "setLimits": {
+              "devicesTotal": 2
+            }
+          },
+          "name": "the relay may know 2 devices"
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://beta.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "nachweis": "{{proof:beta:120:main:p2}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "access-control-allow-origin": "https://beta.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "zugang": {
+                "$type": "string"
+              },
+              "bis": {
+                "$type": "string"
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://gamma.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "nachweis": "{{proof:gamma:120:main:p3}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 503,
+            "headers": {
+              "access-control-allow-origin": "https://gamma.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "relay-voll"
+            }
+          },
+          "name": "the third is refused"
+        }
+      ]
     }
   ]
 }

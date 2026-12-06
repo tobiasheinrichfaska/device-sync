@@ -5814,6 +5814,372 @@
           }
         }
       ]
+    },
+    {
+      "name": "the signed time may differ by 120 seconds and not by 121",
+      "spec": "Revision 2 / possession",
+      "needs": ["reset"],
+      "steps": [
+        {
+          "name": "120 s ahead",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{certificate:alpha:1:dA:buero:k1:86400:main:c}}"
+            },
+            "body": {
+              "json": {}
+            },
+            "possession": {
+              "key": "k1",
+              "certificate": "{{certificate:alpha:1:dA:buero:k1:86400:main:c}}",
+              "offset": 120
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "app": "alpha",
+              "bis": {
+                "$type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "mandant": "1",
+              "rolle": "buero",
+              "v": {
+                "$type": "integer",
+                "min": 2,
+                "max": 99
+              },
+              "faehigkeiten": {
+                "$type": "array"
+              },
+              "verfahren": {
+                "angeboten": ["zugang", "zertifikat"],
+                "bevorzugt": "zertifikat",
+                "einschreiben": ["nachweis", "einladung", "einladung2", "gruender", "passwort"]
+              }
+            }
+          }
+        },
+        {
+          "name": "121 s behind",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{certificate:alpha:1:dA:buero:k1:86400:main:c}}"
+            },
+            "body": {
+              "json": {}
+            },
+            "possession": {
+              "key": "k1",
+              "certificate": "{{certificate:alpha:1:dA:buero:k1:86400:main:c}}",
+              "offset": -121
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "besitz-zeit"
+            }
+          }
+        },
+        {
+          "name": "122 s ahead",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{certificate:alpha:1:dA:buero:k1:86400:main:c}}"
+            },
+            "body": {
+              "json": {}
+            },
+            "possession": {
+              "key": "k1",
+              "certificate": "{{certificate:alpha:1:dA:buero:k1:86400:main:c}}",
+              "offset": 122
+            }
+          },
+          "expect": {
+            "status": 401,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "besitz-zeit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "developer password tries are counted per app and hour: the 21st is refused, also with the right password",
+      "spec": "Revision 2 / enrol",
+      "needs": ["reset"],
+      "steps": [
+        {
+          "name": "20 wrong passwords",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://multi.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "passwort": "wrong horse",
+                "app": "multi",
+                "mandant": "3",
+                "geraetSchluessel": "{{devicekey:k3}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "access-control-allow-origin": "https://multi.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "entwickler-ungueltig"
+            }
+          },
+          "repeat": 20
+        },
+        {
+          "name": "the 21st",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://multi.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "passwort": "wrong horse",
+                "app": "multi",
+                "mandant": "3",
+                "geraetSchluessel": "{{devicekey:k3}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 429,
+            "headers": {
+              "access-control-allow-origin": "https://multi.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "zu-viele-einschreibungen"
+            }
+          }
+        },
+        {
+          "name": "the right one is refused too",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://multi.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "passwort": "repeat horse",
+                "app": "multi",
+                "mandant": "3",
+                "geraetSchluessel": "{{devicekey:k3}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 429,
+            "headers": {
+              "access-control-allow-origin": "https://multi.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "zu-viele-einschreibungen"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a block is held for the full 90 days (still there after 89 days and 23 hours)",
+      "spec": "Revision 2 / blocking",
+      "needs": ["reset", "clock"],
+      "steps": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "nachweis": "{{proof:alpha:120:main:p1}}"
+              }
+            }
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "zugang": {
+                "$type": "string"
+              },
+              "bis": {
+                "$type": "string"
+              }
+            }
+          },
+          "capture": {
+            "t": "/zugang",
+            "id": "/geraet"
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/v1/sperren",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{certificate:alpha:1:dO:buero:k1:86400:main:o}}"
+            },
+            "body": {
+              "json": {
+                "geraet": "{{var:id}}"
+              }
+            },
+            "possession": {
+              "key": "k1",
+              "certificate": "{{certificate:alpha:1:dO:buero:k1:86400:main:o}}"
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "gesperrt": true
+            }
+          },
+          "name": "the office blocks it"
+        },
+        {
+          "name": "blocked at once",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{var:t}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "gesperrt"
+            }
+          }
+        },
+        {
+          "name": "still blocked after 89 days and 23 hours",
+          "request": {
+            "method": "POST",
+            "path": "/v1/ping",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{var:t}}"
+            },
+            "body": {
+              "json": {}
+            }
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "gesperrt"
+            }
+          },
+          "control": {
+            "advanceTime": 7772400000
+          }
+        }
+      ]
     }
   ]
 }

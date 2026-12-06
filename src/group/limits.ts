@@ -9,8 +9,10 @@ export interface GroupLimits {
   readonly maxKeys: number;
   /** Concurrent candidate keys of one epoch (several authors) a state keeps. */
   readonly maxPerEpoch: number;
-  /** Keys of one epoch a state holds that one SIGNING device delivered (the signer of the grant, not the claimed author). */
+  /** Keys of one epoch one SIGNING device delivered that name that same device as their author (its own rotations; the signer is the verified sender of the grant, the author a claim). */
   readonly maxPerSigner: number;
+  /** Keys of one epoch one SIGNING device delivered under any other claimed author (forwarded keys), on top of `maxPerSigner`. */
+  readonly maxPerSignerForwarded: number;
   /** Device ids in the audience of one key (who was given it); a rotation to more devices is refused. */
   readonly maxAudience: number;
   /** A grant more than this many epochs above the highest one held is refused (once a state holds any; an empty state: see `maxFirstEpoch`). */
@@ -23,8 +25,9 @@ export interface GroupLimits {
 
 export const GROUP_LIMITS: GroupLimits = Object.freeze({
   maxKeys: 64,
-  maxPerEpoch: 8,
+  maxPerEpoch: 16,
   maxPerSigner: 2,
+  maxPerSignerForwarded: 8,
   maxAudience: 128,
   maxEpochJump: 1000,
   maxFirstEpoch: 1_048_576,
@@ -39,6 +42,7 @@ export function resolveGroupLimits(override?: Partial<GroupLimits>): GroupLimits
     maxKeys: atLeastOne(o.maxKeys),
     maxPerEpoch: atLeastOne(o.maxPerEpoch),
     maxPerSigner: atLeastOne(o.maxPerSigner),
+    maxPerSignerForwarded: atLeastOne(o.maxPerSignerForwarded),
     maxAudience: atLeastOne(o.maxAudience),
     maxEpochJump: atLeastOne(o.maxEpochJump),
     maxFirstEpoch: atLeastOne(o.maxFirstEpoch),

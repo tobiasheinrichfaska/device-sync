@@ -115,6 +115,12 @@ export const LOCAL_KINDS = {
   'blocked-mark': { class: 'fatal', retryAfterMs: null },
   /** The credential store refused to read or write. */
   storage: { class: 'fatal', retryAfterMs: null },
+  /**
+   * The enrolment succeeded at the relay but the credential store refused the write: the credentials are
+   * kept in memory for the life of the client (the proof or invitation is used up) and the app saves them
+   * with `saveCredentials()` once the store works. Not a failure of the relay and not a reason to enrol again.
+   */
+  'store-failed': { class: 'fatal', retryAfterMs: null },
   /** An invitation of revision 2 needs the device key: the client has no `signer`, nothing was sent. */
   'no-signer': { class: 'fatal', retryAfterMs: null },
   'bad-argument': { class: 'fatal', retryAfterMs: null },

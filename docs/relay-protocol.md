@@ -629,6 +629,26 @@ call answers the local kind `superseded` (class `retry`, not `reenrol`: the devi
 or end). A store write of this client still in flight counts as a change; a write by another tab or process between
 the read and the write is not noticed (the store has no compare-and-set).
 
+**Concurrent calls and the store.** Calls whose access the relay refuses as expired share one re-enrolment (`reenrol`
+hook): a call whose refusal arrives after the re-enrolment finished sees that the stored credential is no longer the one
+it used and just tries again with the stored one, so no second proof is used up and the device id changes once. Every
+store write or removal of the client counts: a read of the store that began before one (a slow `get` answered with the old
+text) never decides a write, so `renew`, `upgrade` and the blocked mark cannot bring credentials back after `forget()`,
+and an enrolment that was on its way when `forget()` ran is not stored (`superseded`). The time limit of a call
+(`timeoutMs`) and the caller's abort end the call whether or not the `fetch` or the body listens to its signal; an answer
+that arrives after that is thrown away. An answer counts only when its content type is `application/json` (parameters
+ignored): a success body of another type is `malformed`, and an error body of another type is read like a gateway's
+(no protocol body).
+
+**Credentials the store would not take.** When an enrolment succeeded at the relay but the credential store refused the
+write, the proof or invitation is used up. `enrol` then answers the local kind `store-failed` (class `fatal`) and the
+client keeps the credentials in memory for its life: calls work with them (`state()` is `ready`,
+`hasUnsavedCredentials()` is true) and the app stores them with `saveCredentials()` once the store works. It writes only
+while the store holds nothing (credentials of another tab, a blocked mark or an unknown text are never overwritten:
+`superseded`, and the memory copy is dropped). A renewal of such credentials is kept in memory too; a blocked answer
+turns them into the blocked mark; `forget()` drops them; after a restart of the app they are gone, so an app saves
+at once or enrols again with a new proof.
+
 **Blocked.** A `gesperrt` answer to a request that carried this device's own current credential makes the
 client store a blocked mark in the credential store (it replaces the credentials) and call `onBlocked` once;
 the same when the relay confirms that this device blocked itself. It never happens for a network failure, a
@@ -961,7 +981,8 @@ device limits. When `reset` exists the runner calls it before every case.
 - `repeat: N` runs a step N times.
 - **Expectation:** `{ "status", "headers"?, "body"?, "empty"?, "mayCloseConnection"? }`. `headers` maps lower-case names to the
   required value, or `null` for "must be absent". On every answer the runner also checks the three fixed
-  headers and, except for 204, the JSON content type. A `body` is exact JSON: an object must have exactly
+  headers, that no answer sets a cookie (`Set-Cookie` must be absent from every answer, whatever the case lists)
+  and, except for 204, the exact JSON content type `application/json; charset=utf-8`. A `body` is exact JSON: an object must have exactly
   the members given (add `"$open": true` to allow others), arrays must have the given length, and a
   value may be a pattern `{ "$type": "string", "pattern": regex, "maxLength"? }`, `{ "$type": "integer",
 "min"?, "max"? }`, `{ "$type": "boolean" }`, `{ "$type": "array", "length"?, "maxLength"? }` or
@@ -986,13 +1007,28 @@ or another one, and adds the header; a `name` makes the value once and reuses it
 `version: N` (the version header). An expectation may add `headersInclude` (every token is in a list-valued
 header). The runner needs nothing from the server for any of it.
 
+**Boundaries and what the cases cannot pin.** A boundary is tested on both sides where a runner can: a body of
+exactly the limit and one byte more, exactly the byte limit of a collect (messages that fill it) and one byte less,
+the 301st request of one device (and another device that is not held back), the 121st second of the possession
+time (121 seconds behind; 120 ahead is taken), the 21st password try, the third device of a relay that may know
+two. A time limit of the relay is tested 200 ms inside and 200 ms outside, never at the exact millisecond (a
+message waits 30 s: still there at 29.8 s, gone at 30.2 s; presence likewise), because the runner's requests take
+time of their own and a real server's clock keeps running between two steps. A block is tested to still hold
+after 89 days and 23 hours; when it ends after 90 days is open point 17 and no case pins it. Some error kinds
+no case can provoke over HTTP: `zu-langsam` (a body that is too slow), `beschaeftigt` (load), `intern` (a fault
+in the server), `geraet-unbekannt` (never sent, open point 18) and `entwickler-nicht-eingerichtet` (the fixture
+configures a developer key and passwords, so a server under test has them); `tests/relay/conformance.test.ts`
+keeps this list true.
+
 `runConformance(baseUrl, fetch, { cases, control?, now?, only?, timeoutMs? })` returns per case `pass`,
 `fail` (with reasons) or `skip`. It is exported from `device-sync/conformance`. In this repository CI runs
 it against the in-memory reference server in `tests/relay/reference-server.ts`, which implements exactly
 this document and nothing hidden. That server is **not shipped in the package**: it lives in the
 repository checkout only (the package ships the runner and the case files), so an implementer clones the
-repository to run it. CI also shows that the runner fails against twelve deliberately broken
-variants of it. Opt-in, outside CI, `npm run test:relay-real` runs the same
+repository to run it. CI also shows that the runner fails against thirty deliberately broken
+variants of it (eighteen faults, such as a missing header, a loose content type or a global instead of a
+per-device request limit, and twelve servers with a number that is one off: body limits, waiting time,
+presence time, request limit). Opt-in, outside CI, `npm run test:relay-real` runs the same
 cases and the client against the real Node relay server (see "Verification against the existing relay").
 
 ## Verification against the existing relay
@@ -1003,12 +1039,12 @@ run (`npm run test:relay-real`, opt-in, outside `npm test` and CI; `RELAY_REAL_P
 the server's source; `tests/relay-real/`):
 
 - **The server as deployed** (`node src/server.ts` with its own environment variables, real clocks, real
-  limits, no test interface): all 61 cases that need no test interface pass; the 9 that need one are skipped.
+  limits, no test interface): all 65 cases that need no test interface pass; the 12 that need one are skipped.
 - **The same server code with a test interface.** The real server has none, so a small harness
   (`tests/relay-real/harness.ts`) builds it from its own modules with the clock, the limits and the push
   service that its constructor already takes as parameters (a clock that moves, lowered limits, a stand-in
-  for the push service) and a control port. HTTP layer, checks, tokens and counters are the real code. All
-  70 cases pass.
+  for the push service) and a control port. HTTP layer, checks, tokens and counters are the real code. 76 of
+  the 77 cases pass; the one that differs is the wire word for "the relay is full" (open point 9).
 - **Unusual requests** (94 probes: JSON shapes, header spellings, paths, methods, preflights, every endpoint
   with malformed members) went to the real server and to the reference server; the answers (status,
   kind, CORS and fixed headers) are identical. The only differences are the extra `/gesund` members and the
@@ -1031,11 +1067,12 @@ open points 5, 6 and 12 below said "probable" or guessed; they now say what the 
 12 had guessed wrong). One difference is the
 real server's, not the document's: the wire word for "the relay is full" (open point 9).
 
-**Revision 2 against the real server (2026-11-22).** The 55 cases of `cases-r2.json` pass against the real
+**Revision 2 against the real server (2026-11-22).** The first 55 cases of `cases-r2.json` pass against the real
 server through the same harness (HTTP layer, checks, tokens, certificates, possession, counters and block list
 are the real code; apps, developer key and passwords from the fixture; header names read from the server's
-own source): 55 of 55, none skipped. The reference server passes the same cases and the runner fails eight
-broken variants of it. The package's client was run against the real server for revision 2 as well (see
+own source): 55 of 55, none skipped; the three cases added later (possession time boundary, password tries,
+a block held for 89 days and 23 hours) pass as well, 58 of 58. The reference server passes the same cases and
+the runner fails thirteen broken variants of it (eight faults and five numbers that are one off). The package's client was run against the real server for revision 2 as well (see
 `tests/relay-real/admission.real.test.ts`). The cases were written from the interface document and the source,
 and the real server agreed with them without a change of the document; the points where the source and the
 interface document were silent are open points 15 to 25.
@@ -1135,7 +1172,7 @@ then a client and a conformance run MUST NOT rely on any particular answer.
 
 For the owner of the existing relay servers. Like those of version 1 they are NOT decided here; until they are, a
 client and a conformance run MUST NOT rely on a particular answer. What this document does say about revision 2 is
-what the existing server does (read from its source and its written interface, and checked by 55 conformance
+what the existing server does (read from its source and its written interface, and checked by 58 conformance
 cases against the running server, see "Verification against the existing relay").
 
 15. **Names of the two headers.** The existing servers name the possession header and the version header after

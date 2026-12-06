@@ -305,6 +305,14 @@ async function readBody(response: Response, maxChars: number): Promise<string | 
   }
 }
 
+/** Whether an answer says it is JSON (`application/json`, parameters ignored: the protocol names `; charset=utf-8`). */
+function isJsonType(response: Response): boolean {
+  const type = response.headers?.get?.('content-type');
+  return (
+    typeof type === 'string' && type.split(';')[0]?.trim().toLowerCase() === 'application/json'
+  );
+}
+
 export class RelayClient {
   private readonly base: string;
   private readonly timeoutMs: number;
@@ -320,6 +328,21 @@ export class RelayClient {
   private enrolling: Promise<RelayResult<EnrolValue>> | undefined;
   private renewing: Promise<RelayResult<{ until: string; info?: RelayInfo }>> | undefined;
   private reenrolFlight: Promise<boolean> | undefined;
+  /**
+   * Counts every start and end of a store write or removal of this client. A read of the store that
+   * began before a change (a slow `get` that was answered with the old text) is never trusted to
+   * decide a write: `storeIfStill` and `noteBlocked` compare the count before and after the read.
+   */
+  private generation = 0;
+  /** Counts `forget()` calls: an enrolment that was on its way when the person forgot is not stored. */
+  private forgets = 0;
+  /**
+   * Credentials the relay issued but the store would not take (`store-failed`): kept for the life of
+   * this client so the device is not lost (a proof or invitation works once), until `saveCredentials()`
+   * stores them, an enrolment or `forget()` replaces them, or a store that holds credentials shows
+   * that another tab saved its own.
+   */
+  private unsaved: StoredCredentials | undefined;
   /** Store writes and removals of this client that have started and not ended (see `storeIfStill`). */
   private writing = 0;
   private readonly headerNames: RelayHeaderNames;
@@ -371,10 +394,12 @@ export class RelayClient {
   /** Runs one write of the credential store and counts it while it is in flight. */
   private async writeStore(act: () => Promise<void> | void): Promise<void> {
     this.writing += 1;
+    this.generation += 1;
     try {
       await act();
     } finally {
       this.writing -= 1;
+      this.generation += 1;
     }
   }
 
@@ -389,8 +414,47 @@ export class RelayClient {
 
   private async credentials(): Promise<StoredCredentials | undefined | 'storage' | 'blocked'> {
     const s = await this.loadState();
-    if (s === undefined || s === 'storage') return s;
+    // The store has nothing (or cannot be read) but the relay issued credentials that it would not take.
+    if (s === undefined || s === 'storage') return this.unsaved ?? s;
     return s.kind === 'blocked' ? 'blocked' : s.credentials;
+  }
+
+  /** Whether the relay issued credentials that the store refused and that are only in memory (`store-failed`). */
+  hasUnsavedCredentials(): boolean {
+    return this.unsaved !== undefined;
+  }
+
+  /**
+   * Tries again to store credentials that the store refused after an enrolment (`store-failed`). The
+   * credentials stay in memory until this succeeds; it stores them only while the store holds nothing
+   * else (a blocked mark or other credentials of another tab are never overwritten: `superseded`).
+   */
+  async saveCredentials(): Promise<RelayResult<null>> {
+    const pending = this.unsaved;
+    if (!pending) return { ok: true, value: null };
+    const g = this.generation;
+    let stored: string | undefined;
+    try {
+      stored = await this.o.store.get();
+    } catch {
+      return local('storage');
+    }
+    if (this.unsaved !== pending) {
+      return this.unsaved ? local('superseded') : { ok: true, value: null };
+    }
+    // Whatever the store holds now (credentials of another tab, a blocked mark, a text of a newer
+    // format) is not ours to overwrite.
+    if (stored !== undefined || this.writing > 0 || this.generation !== g) {
+      this.unsaved = undefined;
+      return local('superseded');
+    }
+    try {
+      await this.writeStore(() => this.o.store.set(writeStoredCredentials(pending)));
+    } catch {
+      return local('store-failed');
+    }
+    if (this.unsaved === pending) this.unsaved = undefined;
+    return { ok: true, value: null };
   }
 
   /** `none`: nothing stored (or unreadable); `stale`: stored but the relay refused it; `blocked`: the blocked mark; `ready` otherwise. */
@@ -413,16 +477,24 @@ export class RelayClient {
    * another credential by now (an earlier enrolment refused late), nothing, or the mark already.
    */
   private async noteBlocked(creds: StoredCredentials): Promise<void> {
+    const g = this.generation;
     const state = await this.loadState();
+    if (this.generation !== g || this.writing > 0) return;
+    const mine = this.unsaved?.access === creds.access;
     if (state !== 'storage') {
-      if (state === undefined || state.kind === 'blocked') return;
-      if (state.credentials.access !== creds.access) return;
+      if (state === undefined && mine) {
+        // Credentials only in memory (`store-failed`): the mark replaces them.
+      } else {
+        if (state === undefined || state.kind === 'blocked') return;
+        if (state.credentials.access !== creds.access) return;
+      }
     }
     if (this.told.has(creds.device)) return;
     this.told.add(creds.device);
     const day = dayOf(this.o.clock());
     try {
       await this.writeStore(() => this.o.store.set(writeBlockedMark(creds.device, day)));
+      if (mine) this.unsaved = undefined;
     } catch {
       // The mark could not be stored: the hook still runs once; the next start asks the relay again.
     }
@@ -438,6 +510,8 @@ export class RelayClient {
 
   /** Forgets the credentials (the store's `remove`). */
   async forget(): Promise<RelayResult<null>> {
+    this.forgets += 1;
+    this.unsaved = undefined;
     try {
       await this.writeStore(() => this.o.store.remove());
     } catch {
@@ -464,7 +538,11 @@ export class RelayClient {
   }
 
   /** One attempt: the request, the status, the body. */
-  private async attempt<T>(spec: Spec<T>, attempts: number): Promise<RelayResult<T>> {
+  private async attempt<T>(
+    spec: Spec<T>,
+    attempts: number,
+    used: { access?: string },
+  ): Promise<RelayResult<T>> {
     let creds: StoredCredentials | undefined;
     if (spec.auth) {
       const c = await this.credentials();
@@ -472,6 +550,7 @@ export class RelayClient {
       if (c === 'blocked') return local('blocked-mark', attempts);
       if (c === undefined || this.stale === c.access) return local('no-credentials', attempts);
       creds = c;
+      used.access = c.access;
     }
     const headers: Record<string, string> = {};
     if (spec.method === 'POST') headers['Content-Type'] = 'application/json';
@@ -501,57 +580,81 @@ export class RelayClient {
     if (this.o.origin) headers['Origin'] = this.o.origin;
     const controller = new AbortController();
     let timedOut = false;
-    const timer = globalThis.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, this.timeoutMs);
-    const onCallerAbort = (): void => controller.abort();
-    if (spec.signal?.aborted) controller.abort();
-    else spec.signal?.addEventListener('abort', onCallerAbort, { once: true });
+    let settled = false;
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    let onCallerAbort: (() => void) | undefined;
+    // The time limit and the caller's abort do not depend on the fetch (or the body) listening to the
+    // signal: the call is raced against them, and a result that comes after them is thrown away.
     try {
-      let response: Response;
-      try {
-        response = await this.o.fetch(`${this.base}/${spec.endpoint}`, {
-          method: spec.method,
-          headers,
-          ...(spec.body === undefined ? {} : { body: spec.body }),
-          credentials: 'omit',
-          cache: 'no-store',
-          redirect: 'error',
-          referrerPolicy: 'no-referrer',
-          mode: 'cors',
-          signal: controller.signal,
-        });
-      } catch {
-        if (spec.signal?.aborted) return local('aborted', attempts);
-        return local(timedOut ? 'timeout' : 'network', attempts);
-      }
-      // `redirect: 'error'` is the rule; a fetch that followed a redirect anyway gives an answer of another
-      // address, which is not the relay's.
-      if (response.redirected === true || !this.sameOrigin(response.url)) {
-        await response.body?.cancel().catch(() => undefined);
-        return local('malformed', attempts, response.status);
-      }
-      const text = await readBody(response, spec.maxChars);
-      if (spec.signal?.aborted) return local('aborted', attempts);
-      if (text === undefined) {
-        if (timedOut) return local('timeout', attempts, response.status);
-        return local('malformed', attempts, response.status);
-      }
-      if (response.status === spec.status) {
-        const value = spec.read(text, creds);
-        return value === undefined
-          ? local('malformed', attempts, response.status)
-          : { ok: true, value };
-      }
-      const failed = this.failureOf(response.status, text, creds, attempts);
-      // Only the relay's own 403 with this very word counts, and only for the credential this request carried.
-      if (creds && failed.token === 'gesperrt' && failed.status === 403)
-        await this.noteBlocked(creds);
-      return failed;
+      return await new Promise<RelayResult<T>>((resolve) => {
+        const end = (r: RelayResult<T>): void => {
+          if (settled) return;
+          settled = true;
+          resolve(r);
+        };
+        timer = globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          end(local('timeout', attempts));
+        }, this.timeoutMs);
+        onCallerAbort = (): void => {
+          controller.abort();
+          end(local('aborted', attempts));
+        };
+        if (spec.signal?.aborted) onCallerAbort();
+        else spec.signal?.addEventListener('abort', onCallerAbort, { once: true });
+        void (async (): Promise<RelayResult<T>> => {
+          let response: Response;
+          try {
+            response = await this.o.fetch(`${this.base}/${spec.endpoint}`, {
+              method: spec.method,
+              headers,
+              ...(spec.body === undefined ? {} : { body: spec.body }),
+              credentials: 'omit',
+              cache: 'no-store',
+              redirect: 'error',
+              referrerPolicy: 'no-referrer',
+              mode: 'cors',
+              signal: controller.signal,
+            });
+          } catch {
+            if (spec.signal?.aborted) return local('aborted', attempts);
+            return local(timedOut ? 'timeout' : 'network', attempts);
+          }
+          if (settled) return local('aborted', attempts);
+          // `redirect: 'error'` is the rule; a fetch that followed a redirect anyway gives an answer of another
+          // address, which is not the relay's.
+          if (response.redirected === true || !this.sameOrigin(response.url)) {
+            await response.body?.cancel().catch(() => undefined);
+            return local('malformed', attempts, response.status);
+          }
+          const text = await readBody(response, spec.maxChars);
+          if (settled) return local('aborted', attempts);
+          if (spec.signal?.aborted) return local('aborted', attempts);
+          if (text === undefined) {
+            if (timedOut) return local('timeout', attempts, response.status);
+            return local('malformed', attempts, response.status);
+          }
+          // Every answer of the relay is JSON (docs/relay-protocol.md, "Transport rules"): an answer of
+          // another type is not the relay's (a gateway's page), whatever its text says.
+          const json = isJsonType(response);
+          if (response.status === spec.status) {
+            if (!json) return local('malformed', attempts, response.status);
+            const value = spec.read(text, creds);
+            return value === undefined
+              ? local('malformed', attempts, response.status)
+              : { ok: true, value };
+          }
+          const failed = this.failureOf(response.status, json ? text : '', creds, attempts);
+          // Only the relay's own 403 with this very word counts, and only for the credential this request carried.
+          if (creds && failed.token === 'gesperrt' && failed.status === 403)
+            await this.noteBlocked(creds);
+          return failed;
+        })().then(end, () => end(local('network', attempts)));
+      });
     } finally {
       globalThis.clearTimeout(timer);
-      spec.signal?.removeEventListener('abort', onCallerAbort);
+      if (onCallerAbort) spec.signal?.removeEventListener('abort', onCallerAbort);
     }
   }
 
@@ -594,18 +697,30 @@ export class RelayClient {
   private async call<T>(spec: Spec<T>): Promise<RelayResult<T>> {
     let attempts = 0;
     let reenrolled = false;
+    let refreshed = false;
     // True once an attempt ended unclearly (timeout, network, unavailable): the relay may have acted and
     // the answer got lost. A clean refusal (busy, rate limit, stale access and a re-enrolment) is not that.
     let unclear = false;
     for (;;) {
       attempts += 1;
-      const r = await this.attempt(spec, attempts);
+      const used: { access?: string } = {};
+      const r = await this.attempt(spec, attempts, used);
       if (r.ok) {
         return unclear && spec.onRetried ? { ok: true, value: spec.onRetried(r.value) } : r;
       }
+      if (r.class === 'reenrol' && spec.auth && used.access !== undefined && !refreshed) {
+        // Another call re-enrolled, renewed or enrolled while this one was on its way: the access it
+        // carried is no longer the stored one, so the refusal says nothing about the stored one. Try that.
+        const now = await this.credentials();
+        if (typeof now === 'object' && now.access !== used.access) {
+          refreshed = true;
+          attempts -= 1;
+          continue;
+        }
+      }
       if (r.class === 'reenrol' && spec.auth && !reenrolled && this.o.reenrol) {
         reenrolled = true;
-        const again = await this.runReenrol(spec.signal);
+        const again = await this.runReenrol(spec.signal, used.access);
         if (again) {
           attempts -= 1;
           continue;
@@ -623,9 +738,18 @@ export class RelayClient {
   }
 
   /** One re-enrolment at a time: calls that fail together share it (one proof is used, not several). */
-  private runReenrol(signal: AbortSignal | undefined): Promise<boolean> {
+  private runReenrol(
+    signal: AbortSignal | undefined,
+    failed: string | undefined,
+  ): Promise<boolean> {
     if (this.reenrolFlight) return this.reenrolFlight;
     const p = (async (): Promise<boolean> => {
+      // A re-enrolment that finished while this call was deciding has already replaced the access this
+      // call used: no second proof is burned, the call just tries what is stored.
+      if (failed !== undefined) {
+        const now = await this.credentials();
+        if (typeof now === 'object' && now.access !== failed) return true;
+      }
       let enrolment: Enrolment | undefined;
       try {
         enrolment = await this.o.reenrol?.();
@@ -735,6 +859,7 @@ export class RelayClient {
     }
     const way = this.wayOf(how);
     if (!way) return local('bad-argument');
+    const forgotten = this.forgets;
     const signer = this.o.signer;
     // An invitation of revision 2 is taken in together with this device's key: without a signer nothing is sent.
     if (way.member === 'einladung' && !way.old && !signer) return local('no-signer');
@@ -781,10 +906,18 @@ export class RelayClient {
     // the proof or invitation: once more without key and role, for the old ways only.
     if (!r.ok && signer && way.old && r.kind === 'unreadable') r = await request(false);
     if (!r.ok) return r;
+    // `forget()` while the enrolment was on its way: the person chose to forget, nothing is stored.
+    if (this.forgets !== forgotten) return local('superseded', 1);
     try {
       await this.writeStore(() => this.o.store.set(writeStoredCredentials(r.value.creds)));
+      this.unsaved = undefined;
     } catch {
-      return local('storage', 1);
+      // The relay has issued credentials (a proof or an invitation works once): keep them in memory
+      // so the app can save them again (`saveCredentials()`); the device is not lost.
+      this.unsaved = r.value.creds;
+      this.stale = undefined;
+      this.told.delete(r.value.creds.device);
+      return local('store-failed', 1);
     }
     this.stale = undefined;
     this.told.delete(r.value.creds.device);
@@ -907,15 +1040,27 @@ export class RelayClient {
     next: StoredCredentials,
   ): Promise<'stored' | 'changed' | 'storage'> {
     if (this.writing > 0) return 'changed';
+    const g = this.generation;
     const state = await this.loadState();
     if (state === 'storage') return 'storage';
-    if (
-      this.writing > 0 ||
-      state === undefined ||
-      state.kind === 'blocked' ||
-      state.credentials.access !== was
-    )
+    // Any write or removal of this client since the read began (a `forget()` above all) means the
+    // text read may be an old one: a slow `get` is never allowed to bring credentials back.
+    if (this.writing > 0 || this.generation !== g) return 'changed';
+    // Credentials only in memory (`store-failed`) are the ones the request used: keep the new ones
+    // in memory and try to store them.
+    if (state === undefined && this.unsaved?.access === was) {
+      this.unsaved = next;
+      try {
+        await this.writeStore(() => this.o.store.set(writeStoredCredentials(next)));
+      } catch {
+        return 'storage';
+      }
+      if (this.unsaved === next) this.unsaved = undefined;
+      return 'stored';
+    }
+    if (state === undefined || state.kind === 'blocked' || state.credentials.access !== was) {
       return 'changed';
+    }
     try {
       await this.writeStore(() => this.o.store.set(writeStoredCredentials(next)));
     } catch {

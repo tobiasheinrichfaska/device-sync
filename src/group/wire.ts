@@ -270,7 +270,7 @@ export function parseStateShape(
     for (const sg of entry.signers ?? []) {
       const sk = `${entry.epoch}\u0000${sg}`;
       const ns = (perSigner.get(sk) ?? 0) + 1;
-      if (ns > lim.maxPerSigner) return undefined;
+      if (ns > lim.maxPerSigner + lim.maxPerSignerForwarded) return undefined;
       perSigner.set(sk, ns);
     }
     // One key is one entry (epoch and key text give the key id): a copy under another author is refused.

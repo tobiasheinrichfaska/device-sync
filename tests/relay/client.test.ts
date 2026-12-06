@@ -11,6 +11,7 @@ import {
 import { ALPHA, BASE, mintProof, serverFor } from './helpers.ts';
 
 const DAY_MS = 86_400_000;
+const JSON_TYPE = { 'content-type': 'application/json; charset=utf-8' };
 
 function memoryStore(): CredentialStore & { value: string | undefined } {
   const s = {
@@ -182,17 +183,37 @@ describe('enrolment', () => {
     expect(h.store.value).toBeUndefined();
   });
 
-  it('a store that fails gives the kind storage, and no access is lost silently', async () => {
+  it('a store that cannot be written after an enrolment gives store-failed, and the access is kept in memory', async () => {
+    let fails = true;
+    let text: string | undefined;
     const h = harness({
       store: {
-        get: () => undefined,
-        set: () => {
-          throw new Error('quota');
+        get: () => text,
+        set: (t: string) => {
+          if (fails) throw new Error('quota');
+          text = t;
         },
-        remove: () => undefined,
+        remove: () => {
+          text = undefined;
+        },
       },
     });
-    expect(fail(await h.client.enrol({ proof: await proofFor(h) })).kind).toBe('storage');
+    const r = fail(await h.client.enrol({ proof: await proofFor(h) }));
+    expect(r.kind).toBe('store-failed');
+    expect(r.class).toBe('fatal');
+    // The proof is used up, but the device is not lost: it works from memory and can be saved later.
+    expect(h.client.hasUnsavedCredentials()).toBe(true);
+    expect(await h.client.state()).toBe('ready');
+    expect((await h.client.ping()).ok).toBe(true);
+    expect(fail(await h.client.saveCredentials()).kind).toBe('store-failed');
+    fails = false;
+    expect((await h.client.saveCredentials()).ok).toBe(true);
+    expect(h.client.hasUnsavedCredentials()).toBe(false);
+    expect(text).toBeDefined();
+    expect((await h.client.ping()).ok).toBe(true);
+  });
+
+  it('a store that cannot be read gives the kind storage', async () => {
     const broken = harness({
       store: {
         get: () => {
@@ -912,23 +933,39 @@ describe('retries and backoff', () => {
       'malformed',
     );
     const unknownWord = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'brandneu' }), { status: 400 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'brandneu' }), {
+          headers: JSON_TYPE,
+          status: 400,
+        }),
     );
     expect(unknownWord.kind).toBe('malformed');
     expect(unknownWord.attempts).toBe(1);
     // an unknown word on a 503 (the relay-wide "full" refusal of the existing servers): only the status counts
     const unknown503 = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'brandneu-voll' }), { status: 503 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'brandneu-voll' }), {
+          headers: JSON_TYPE,
+          status: 503,
+        }),
     );
     expect(unknown503.kind).toBe('unavailable');
     expect(unknown503.class).toBe('retry');
     expect(unknown503.attempts).toBe(3);
     const wrongStatus = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'unlesbar' }), { status: 500 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'unlesbar' }), {
+          headers: JSON_TYPE,
+          status: 500,
+        }),
     );
     expect(wrongStatus.kind).toBe('malformed');
     const dropWord = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'voll' }), { status: 400 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'voll' }), {
+          headers: JSON_TYPE,
+          status: 400,
+        }),
     );
     expect(dropWord.kind).toBe('malformed'); // a per-recipient word is no request refusal
   });

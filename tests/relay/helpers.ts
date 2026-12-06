@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { ConformanceCases } from '../../src/relay/conformance.ts';
+import type { RelayLimits } from '../../src/relay/limits.ts';
 import { createReferenceServer, type Defect, type RefApp } from './reference-server.ts';
 
 export const CASES = JSON.parse(
@@ -30,7 +31,14 @@ export function mulberry32(seed: number): () => number {
  * unless asked otherwise, so the version-1 tests stay what they were; `serverForR2` is the admission revision.
  */
 export function serverFor(
-  opts: { defect?: Defect; now?: () => number; revision?: 1 | 2; cases?: ConformanceCases } = {},
+  opts: {
+    defect?: Defect;
+    now?: () => number;
+    revision?: 1 | 2;
+    cases?: ConformanceCases;
+    /** Changed limits at start (and after every `reset`): a server with a wrong number. */
+    limits?: Partial<RelayLimits>;
+  } = {},
 ) {
   const fx = (opts.cases ?? CASES).fixture as ConformanceCases['fixture'];
   const apps: Record<string, RefApp> = {};
@@ -82,12 +90,14 @@ export function serverFor(
       : {}),
     ...(opts.defect ? { defect: opts.defect } : {}),
     ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.limits ? { limits: opts.limits } : {}),
   });
 }
 
 /** The reference server of revision 2 with the fixture of `cases-r2.json`. */
-export const serverForR2 = (opts: { defect?: Defect; now?: () => number } = {}) =>
-  serverFor({ ...opts, revision: 2, cases: CASES_R2 });
+export const serverForR2 = (
+  opts: { defect?: Defect; now?: () => number; limits?: Partial<RelayLimits> } = {},
+) => serverFor({ ...opts, revision: 2, cases: CASES_R2 });
 
 /** App ids and origins of the fixture, for tests that need a client. */
 export const ALPHA = { app: 'alpha', origin: 'https://alpha.example' };

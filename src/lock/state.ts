@@ -438,7 +438,7 @@ export interface LockCheck<T> {
 
 /**
  * Status plus the wipe instruction. A missing or unusable state (`readLockState` answered `undefined`) is
- * locked with the reason `unreadable`; `state` is then `undefined` and `wipe` is given only when `atContact`.
+ * locked with the reason `unreadable`; `state` is then `undefined` and `wipe` is never given (a failed read alone must not erase).
  * `atContact`: the app is in contact with the source right now.
  */
 export function lockCheck<T>(
@@ -460,12 +460,10 @@ export function lockCheck<T>(
   atContact = false,
 ): LockCheck<T> {
   if (!isUsable(state)) {
-    // An unreadable state is locked, with no `wiped` memory to say the erasing was done: the instruction
-    // is handed out only at a contact (a failed read alone must not erase), and again every time.
-    const wipe =
-      atContact && hooks.onLocked !== undefined
-        ? hooks.onLocked({ reason: 'unreadable', by: null })
-        : undefined;
+    // An unreadable state is locked, but NEVER hands out the wipe instruction: a single failed storage read
+    // (also while online) must not erase, there is no `wiped` memory and no config (`wipeOn`) known without a state.
+    // The app reads again; a readable state locked by a reason hands the instruction out as usual.
+    const wipe = undefined;
     return { status: UNREADABLE, state: undefined, wipe };
   }
   const observed = lockObserve(state, now);

@@ -66,9 +66,33 @@ export type AddResult =
 const mergeIds = (a: readonly string[], b: readonly string[]): string[] =>
   [...new Set([...a, ...b])].sort(compareUtf8);
 
-/** Keys of `epoch` that `signer` delivered. */
-const signedCount = (state: GroupState, epoch: number, signer: string): number =>
-  state.keys.filter((k) => k.epoch === epoch && k.signers?.includes(signer) === true).length;
+/** Keys of `epoch` that `signer` delivered, split into own (the claimed author is the signer) and forwarded. */
+function signedCount(
+  state: GroupState,
+  epoch: number,
+  signer: string,
+): { readonly own: number; readonly fwd: number } {
+  let own = 0;
+  let fwd = 0;
+  for (const k of state.keys) {
+    if (k.epoch !== epoch || k.signers?.includes(signer) !== true) continue;
+    if (k.author === signer) own++;
+    else fwd++;
+  }
+  return { own, fwd };
+}
+
+/** Whether `signer` may deliver one more key of `epoch` claiming `author` (own and forwarded allowances apart). */
+function signerFits(
+  state: GroupState,
+  epoch: number,
+  signer: string,
+  author: string,
+  lim: GroupLimits,
+): boolean {
+  const c = signedCount(state, epoch, signer);
+  return author === signer ? c.own < lim.maxPerSigner : c.fwd < lim.maxPerSignerForwarded;
+}
 
 /**
  * Adds a key. A key held is NEVER evicted or dropped: a newcomer that would exceed a bound is refused.
@@ -79,11 +103,13 @@ const signedCount = (state: GroupState, epoch: number, signer: string): number =
  * entry does not depend on arrival order. Different keys of one epoch are kept side by side.
  *
  * The one authenticated identity is the SIGNER of the grant (`key.signers`, set by `acceptGrant` and
- * the own rotation). A new key is refused (`epoch-full`) when its signer already delivered
- * `maxPerSigner` keys of that epoch, and when the epoch holds `maxPerEpoch` keys: with 8 and 2 at
- * least 4 different signers are needed to fill an epoch, so one compromised signer leaves at least 6
- * of 8 slots to others. A signer that is added to a held key by a repeat only counts while it is
- * under its cap (otherwise the key is simply held already). Under attack the bounds make arrival
+ * the own rotation). A new key is refused (`epoch-full`) when the epoch holds `maxPerEpoch` keys or its
+ * signer is at a cap. Two allowances per signer and epoch: `maxPerSigner` (2) keys whose claimed author
+ * is the signer itself (its own rotations) and `maxPerSignerForwarded` (8) keys under any other
+ * author (keys passed on). The author is a claim, so a compromised signer picks the class; it still
+ * takes at most 2 + 8 = 10 of the 16 slots (`maxPerEpoch`), so two compromised signers fill an epoch and
+ * one leaves 6 slots to others. A signer that is added to a held key by a repeat only counts while it
+ * is under its cap (otherwise the key is simply held already). Under attack the bounds make arrival
  * order matter (which junk came first), never the loss of a key already held.
  * Pure: no signature or trust is looked at here.
  */
@@ -96,7 +122,7 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
     const audience = mergeIds(same.audience, key.audience);
     const held = same.signers ?? [];
     const extra = (key.signers ?? []).filter(
-      (sg) => !held.includes(sg) && signedCount(state, key.epoch, sg) < lim.maxPerSigner,
+      (sg) => !held.includes(sg) && signerFits(state, key.epoch, sg, author, lim),
     );
     // At most `maxPerEpoch` signers are listed per key (bookkeeping only; keeps the state small).
     const room = Math.max(lim.maxPerEpoch - held.length, 0);
@@ -130,7 +156,7 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
     return { ok: false, reason: 'epoch-full' };
   }
   for (const sg of key.signers ?? []) {
-    if (signedCount(state, key.epoch, sg) >= lim.maxPerSigner) {
+    if (!signerFits(state, key.epoch, sg, key.author, lim)) {
       return { ok: false, reason: 'epoch-full' };
     }
   }

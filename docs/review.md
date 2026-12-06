@@ -125,3 +125,11 @@ of a second and check the doubling ratio (`tests/log/review.test.ts`).
 - It hides nothing: every device holds the unapproved data (use hold-back for that).
 - It does not store which hints a person has read; settlements are derived and the app marks them.
 - The approved view is a `Replica` value with `notices` empty; `historyOf` on it still reads the full log.
+
+## Snapshots
+
+A device that started from a snapshot (`docs/snapshot.md`) derives the same review as a device with the
+whole log: `condense` keeps, for each field written by two or more devices, the earlier writes that
+carry the knowledge edges of the derivation (`reviewRetention`), so requests, conflicts, settlements and
+the approved view are identical at the moment of catch-up. The exception is a later write that names an
+older head than the retained one (see `docs/snapshot.md`).

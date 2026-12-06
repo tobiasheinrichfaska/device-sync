@@ -120,9 +120,9 @@ operators whose counters collide see the second refused as `replayed`; the order
 spelling, consistent values, bounded) and answers undefined otherwise, never throws. A caller that cannot
 read the stored state must treat the device as locked, never as open: `lockStatus`, `lockCheck` (and
 `lockObserve`) given `undefined` (what `readLockState` answers) or any unusable value never throw. `lockStatus` answers
-`locked` with the reason `unreadable`; `lockCheck` does the same with `state: undefined` (nothing to store) and hands
-the wipe instruction out only when `atContact` is true (a failed read alone must not erase, and there is no `wiped`
-mark to say it was done); `recordLockContact`, `lockSetDays` and `applyLockOrder` answer `not-a-state`.
+`locked` with the reason `unreadable`; `lockCheck` does the same with `state: undefined` (nothing to store) and never
+hands the wipe instruction out, not even at a contact (a failed read alone must not erase; without a state there is
+no `wipeOn` and no `wiped` mark; the app reads the state again, and a readable locked state hands it out as usual); `recordLockContact`, `lockSetDays` and `applyLockOrder` answer `not-a-state`.
 
 ## Limits
 

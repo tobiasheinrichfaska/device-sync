@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { runConformance } from '../../src/relay/conformance.ts';
 import { BASE, CASES_R2, serverForR2 } from './helpers.ts';
+import { RELAY_LIMITS, type RelayLimits } from '../../src/relay/limits.ts';
 import type { Defect } from './reference-server.ts';
 
 const failures = (r: Awaited<ReturnType<typeof runConformance>>): string[] =>
@@ -87,6 +88,24 @@ describe('revision 2: the runner fails broken servers', () => {
         control: server.control,
       });
       expect(report.failed, defect).toBeGreaterThan(0);
+    });
+  }
+
+  const wrongLimits: readonly Partial<RelayLimits>[] = [
+    { possessionSkewSeconds: RELAY_LIMITS.possessionSkewSeconds + 1 },
+    { possessionSkewSeconds: RELAY_LIMITS.possessionSkewSeconds - 1 },
+    { blockHoldDays: RELAY_LIMITS.blockHoldDays - 1 },
+    { passwordTriesPerHour: RELAY_LIMITS.passwordTriesPerHour + 1 },
+    { passwordTriesPerHour: RELAY_LIMITS.passwordTriesPerHour - 1 },
+  ];
+  for (const limits of wrongLimits) {
+    it(`fails on a server with ${JSON.stringify(limits)}`, async () => {
+      const server = serverForR2({ limits });
+      const report = await runConformance(BASE, server.fetch, {
+        cases: CASES_R2,
+        control: server.control,
+      });
+      expect(report.failed, JSON.stringify(limits)).toBeGreaterThan(0);
     });
   }
 });

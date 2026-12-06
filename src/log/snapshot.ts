@@ -6,6 +6,7 @@ import { resolveLimits, type Limits } from './limits.ts';
 import { mergeRetained } from './merge.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import { fingerprint } from './protocol.ts';
+import { reviewRetention } from './review.ts';
 import { judgeRetained, type JudgeOptions, type Rejection } from './signing.ts';
 import type { ApprovalHook, Change, DeviceId, Replica, VersionVector } from './types.ts';
 import { dict, isPlain, label, own } from './validate.ts';
@@ -128,6 +129,7 @@ export function condense(replica: Replica): readonly Change[] | SnapshotFailure 
   interface Field {
     last: Map<DeviceId, Change>;
     best: Map<DeviceId, { n: number; change: Change }>;
+    sets: Change[];
   }
   interface Rec {
     fields: Map<string, Field>;
@@ -145,8 +147,9 @@ export function condense(replica: Replica): readonly Change[] | SnapshotFailure 
     }
     for (const name of Object.keys(change.fields ?? {})) {
       let field = rec.fields.get(name);
-      if (!field) rec.fields.set(name, (field = { last: new Map(), best: new Map() }));
+      if (!field) rec.fields.set(name, (field = { last: new Map(), best: new Map(), sets: [] }));
       field.last.set(change.device, change);
+      field.sets.push(change);
       for (const [device, n] of Object.entries(change.knew ?? {})) {
         if (n > (field.best.get(device)?.n ?? 0)) field.best.set(device, { n, change });
       }
@@ -159,8 +162,12 @@ export function condense(replica: Replica): readonly Change[] | SnapshotFailure 
       if (rec.firstDelete) keep.add(rec.firstDelete);
       continue;
     }
-    for (const field of rec.fields.values()) {
+    for (const [name, field] of rec.fields) {
       for (const change of field.last.values()) keep.add(change);
+      // what the derived review reads: who knew which write, transitively over a device's earlier writes
+      if (field.last.size > 1) {
+        for (const change of reviewRetention(field.sets, name)) keep.add(change);
+      }
       for (const [device, { n, change }] of field.best) {
         const last = field.last.get(device);
         if (last && n >= last.seq) keep.add(change);

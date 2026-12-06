@@ -160,6 +160,12 @@ export function encodeToneMessage(
   const m = messageBytes(appId, payload);
   if (!m.ok) return m;
   if (!rateFits(plan, sampleRate)) return fail('bad-rate');
+  // The decoder takes at most `samplesMax` samples; keep one second of room for a lead-in, so what the
+  // encoder makes is never refused by the decoder (`bad-samples`). At high rates a long message is refused.
+  const once = m.value.length * 3 * Math.round((plan.toneMs / 1000) * sampleRate);
+  const total =
+    plan.repeats * once + (plan.repeats - 1) * Math.round((plan.gapMs / 1000) * sampleRate);
+  if (total + sampleRate > BROWSER_LIMITS.samplesMax) return fail('bad-samples');
   return pass(render([...m.value], plan, sampleRate));
 }
 

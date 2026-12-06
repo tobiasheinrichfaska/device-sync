@@ -84,6 +84,17 @@ low 16 bits of CRC-32 over the domain marker `<appId>-tone:1`, the length and th
 `ultrasonic` (17.5 to 19.4 kHz, needs at least 44.1 kHz sampling) and `audible` (1.5 to 3.4 kHz). A message of
 16 octets takes about 5.1 s per copy.
 
+The decoder (and the browser layer's `readSamples`) takes at most `BROWSER_LIMITS.samplesMax` (1_048_576)
+samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` therefore
+refuses with `bad-samples` a message that would not leave that room, so its output is never refused by
+`decodeToneMessage`. The longest payload per sampling rate (both plans):
+
+| Rate (Hz)                   | Longest payload (octets) |
+| --------------------------- | ------------------------ |
+| 8000 to 48000 (incl. 44100) | 16                       |
+| 96000                       | 15                       |
+| 192000                      | 4                        |
+
 `decodeToneMessage` takes a whole recording. `createToneListener(appId, plan, rate)` takes the microphone's
 buffers as they come, keeps only the unanalysed tail and a capped list of symbols, and returns the first
 message whose check holds; the app stops listening then (a second copy would be found again).
@@ -188,7 +199,7 @@ still waits there.
 | `createFountainReceiver` | `bad-app-id`, `bad-config`                                                                                                                                                            |
 | `payload()`              | `incomplete`                                                                                                                                                                          |
 | `add` outcomes           | `new`, `redundant`, `repeat`, `other-transfer`, `done`, `check-failed` (these are values, not failures)                                                                               |
-| tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples`, `not-found`                                                                                                       |
+| tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples` (also: encoder output too long), `not-found`                                                                       |
 | direct texts             | `bad-app-id`, `not-text`, `too-long`, `bad-marker`, `bad-format`, `bad-role`, `bad-session`, `bad-sdp`                                                                                |
 | handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`                                                                                                                            |
 | handshake failures       | `offer-timeout`, `gather-timeout`, `answer-timeout`, `connect-timeout`, `ice-failed`, `channel-closed`, `setup-failed`                                                                |

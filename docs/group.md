@@ -89,11 +89,17 @@ function of the keys a device holds:
    **A key held is never evicted or dropped**: a newcomer that would exceed a bound is refused
    (`epoch-full`, `too-many-keys`). The author is only a claim (a compromised trusted device can forge
    it); the one authenticated identity is the **signer** of the grant (the file's sender, whose signature
-   is verified; for an own rotation, this device). Every entry records its `signers`, and **one signer
-   delivers at most `maxPerSigner` (2) keys of one epoch**, within `maxPerEpoch` (8) per epoch: at least
-   4 different signers are needed to fill an epoch (4 x 2 = 8), so one compromised signer, whatever
-   authors it claims, uses at most 2 of the 8 slots and 6 stay open for honest keys (three compromised
-   signers leave the honest ones exactly 2). A repeat of a held key adds its signer to the entry only
+   is verified; for an own rotation, this device). Every entry records its `signers`, and **per signer and epoch two
+   allowances apply**: `maxPerSigner` (2) keys that claim the signer itself as author (its own
+   rotations, a crash-repeated rotation included) and `maxPerSignerForwarded` (8) keys under any other
+   claimed author (keys passed on with `issueGrants`), within `maxPerEpoch` (16) per epoch. Bound
+   arithmetic: the author is a claim, so a compromised signer chooses the class and takes at most
+   2 + 8 = 10 of the 16 slots; **two compromised signers can fill an epoch** (10 + 6), one leaves at
+   least 6 slots to others (availability, never secrecy and never an eviction). Honest capacity: up to
+   16 concurrent rotations of one epoch fit; a forwarder passes on up to 8 keys of one epoch to a
+   receiver (a joining device with an empty epoch takes such a batch whole), three honest concurrent
+   rotations (A, B, C) forwarded by D reach E complete (`tests/group/samekey.test.ts`). A forwarder
+   that holds more than 8 keys of one epoch needs a second forwarder for the rest. A repeat of a held key adds its signer to the entry only
    while that signer is under its cap, and never creates an entry. **What is guaranteed.** Below the
    bounds (no newcomer refused, no signer at its cap) the state is a function of the set of accepted
    grants, whatever the arrival order (`tests/group/samekey.test.ts`, seeded shuffles): entry set,
@@ -102,12 +108,11 @@ function of the keys a device holds:
    a signer is at its cap the author claim carried by its repeat is still folded in, but a claim of a
    refused first delivery is lost, so the author label of one key can differ between devices. The label
    only breaks ties in `preferredKey` (every held key stays readable). One compromised signer can still
-   spend up to 2 slots in every epoch up to `maxEpochJump` above the highest one held and so fill
+   spend up to 10 slots in every epoch up to `maxEpochJump` above the highest one held and so fill
    `maxKeys` (64): that is an availability attack answered by `pruneGroup` and removal, not
-   a secrecy one. A forwarder that passes on more than 2 keys of one epoch (`issueGrants` with `which: 'all'`
-   of 3 or more concurrent keys) will see the third refused by a receiver as `epoch-full`; the next
-   rotation repairs it. A stored state needs no signers (a state written before they existed reads, its
-   keys count for no signer); a signer over its cap, an empty or unsorted `signers` list, or one key twice
+   a secrecy one. A forwarder that passes on more than 8 keys of one epoch will see the ninth refused by a
+   receiver as `epoch-full`; another holder passes the rest on. A stored state needs no signers (a state written before they existed reads, its
+   keys count for no signer); a signer over its total cap (2 + 8 in one epoch), an empty or unsorted `signers` list, or one key twice
    under two authors is refused when read.
 3. A device that was not given the winning key cannot read data under it until a holder passes it on
    (`decryptGroup` answers `unknown-key` with the epoch and key id; `issueGrants` repairs it).
@@ -202,7 +207,7 @@ signature covers the key and an opened grant is checked by deriving the id again
 `<n>:` is the UTF-8 byte length of the field after it (as everywhere in the package). A state read
 checks the key ids by deriving them again. Strictness: the audience is strictly increasing in UTF-8
 order and holds the author; keys are strictly increasing by (epoch, author, key text); epochs are at least the
-floor; there are at most `maxPerEpoch` keys per epoch, at most `maxPerSigner` per signer and epoch, and `maxKeys` in all.
+floor; there are at most `maxPerEpoch` keys per epoch, at most `maxPerSigner` + `maxPerSignerForwarded` per signer and epoch, and `maxKeys` in all.
 
 ## The state at rest
 
@@ -265,15 +270,16 @@ storage only.
 
 ## Limits
 
-| Limit               | Default (`GROUP_LIMITS`) | Meaning                                                                              |
-| ------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
-| `maxKeys`           | 64                       | keys in one state                                                                    |
-| `maxPerEpoch`       | 8                        | concurrent keys of one epoch (several signers)                                       |
-| `maxPerSigner`      | 2                        | keys of one epoch one signing device delivered (see rule 2)                          |
-| `maxAudience`       | 128                      | devices in the audience of one key; a rotation to more is refused                    |
-| `maxEpochJump`      | 1000                     | a grant more than this above the highest epoch held is refused (state not empty)     |
-| `maxFirstEpoch`     | 1 048 576                | a first grant into a state without keys: the highest epoch accepted, above its floor |
-| `maxPlaintextBytes` | 1 048 576                | the largest plaintext of `encryptGroup`                                              |
+| Limit                   | Default (`GROUP_LIMITS`) | Meaning                                                                                         |
+| ----------------------- | ------------------------ | ----------------------------------------------------------------------------------------------- |
+| `maxKeys`               | 64                       | keys in one state                                                                               |
+| `maxPerEpoch`           | 16                       | concurrent keys of one epoch (several signers)                                                  |
+| `maxPerSigner`          | 2                        | keys of one epoch one signing device delivered as their claimed author (own rotations, rule 2)  |
+| `maxPerSignerForwarded` | 8                        | keys of one epoch one signing device delivered under another claimed author (forwarded, rule 2) |
+| `maxAudience`           | 128                      | devices in the audience of one key; a rotation to more is refused                               |
+| `maxEpochJump`          | 1000                     | a grant more than this above the highest epoch held is refused (state not empty)                |
+| `maxFirstEpoch`         | 1 048 576                | a first grant into a state without keys: the highest epoch accepted, above its floor            |
+| `maxPlaintextBytes`     | 1 048 576                | the largest plaintext of `encryptGroup`                                                         |
 
 A grant file is read only up to `3 * maxGrantChars` payload bytes (about 160 kB at the defaults; a
 request payload at most 1900 characters), a

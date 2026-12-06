@@ -585,10 +585,13 @@ function commonHeaders(
   if (h.get('vary') !== 'Origin') reasons.push(`${tag}: Vary is not Origin`);
   if (
     expect.status !== 204 &&
-    !(h.get('content-type') ?? '').toLowerCase().startsWith('application/json')
+    (h.get('content-type') ?? '').toLowerCase().replace(/\s+/g, ' ').trim() !==
+      'application/json; charset=utf-8'
   ) {
-    reasons.push(`${tag}: Content-Type is not application/json`);
+    reasons.push(`${tag}: Content-Type is not "application/json; charset=utf-8"`);
   }
+  // No cookies are used or set (a header no case needs to list: it must be absent from every answer).
+  if (h.get('set-cookie') !== null) reasons.push(`${tag}: the answer sets a cookie`);
 }
 
 /** Runs every case against the server at `baseUrl` and reports each. Never throws for a server's behaviour. */

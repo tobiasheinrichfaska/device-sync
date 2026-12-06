@@ -234,6 +234,71 @@ function fieldWrites(
   return { all, perDevice };
 }
 
+/**
+ * The writes of one field a condensed log must keep so that `review` derives the same from the kept
+ * writes as from all of them (`changes`: the field's set changes in any order; the caller passes only
+ * fields written by two or more devices). Kept: every device's last write, for each of those the
+ * write of the same device before it and the write of every device it knew (what `reviewField`
+ * looks up with `upTo`), then whatever is needed so that every kept write has exactly the knowledge
+ * (`cov`) it has in the whole log. About the square of the writing devices for the first part; a
+ * chain of earlier writes that carry knowledge is kept as far as needed.
+ */
+export function reviewRetention(unordered: readonly Change[], field: string): Change[] {
+  const changes = [...unordered].sort(order);
+  const full = fieldWrites(changes, field);
+  const keep = new Set<Change>();
+  const truth = new Map<Change, FieldWrite>();
+  for (const list of full.perDevice.values()) for (const w of list) truth.set(w.change, w);
+  for (const list of full.perDevice.values()) {
+    const last = list[list.length - 1] as FieldWrite;
+    keep.add(last.change);
+    const before = upTo(list, last.change.seq - 1);
+    if (before) keep.add(before.change);
+    for (const [device, seq] of last.cov) {
+      const theirs = device === last.change.device ? undefined : full.perDevice.get(device);
+      const known = theirs && upTo(theirs, seq);
+      if (known) keep.add(known.change);
+    }
+  }
+  for (;;) {
+    const sim = fieldWrites(
+      changes.filter((c) => keep.has(c)),
+      field,
+    );
+    let grown = false;
+    for (const list of sim.perDevice.values()) {
+      for (const got of list) {
+        const want = truth.get(got.change) as FieldWrite;
+        for (const [device, seq] of want.cov) {
+          if ((got.cov.get(device) ?? 0) >= seq) continue;
+          // the earliest write of this author whose knowledge of `device` reaches `seq`
+          const mine = full.perDevice.get(got.change.device) as FieldWrite[];
+          const first = mine.find((m) => (m.cov.get(device) ?? 0) >= seq) as FieldWrite;
+          const add: Change[] = [];
+          if (first.change !== got.change) add.push(first.change);
+          else {
+            for (const [d, s] of Object.entries(got.change.knew ?? {})) {
+              const theirs = d === got.change.device ? undefined : full.perDevice.get(d);
+              const known = theirs && upTo(theirs, s);
+              if (known && (known.cov.get(device) ?? 0) >= seq) add.push(known.change);
+            }
+            const index = mine.indexOf(first);
+            if (index > 0) add.push((mine[index - 1] as FieldWrite).change);
+          }
+          for (const c of add) {
+            if (!keep.has(c)) {
+              keep.add(c);
+              grown = true;
+            }
+          }
+        }
+      }
+    }
+    if (!grown) break;
+  }
+  return changes.filter((c) => keep.has(c));
+}
+
 interface FieldResult {
   readonly requests: ReviewRequest[];
   readonly conflicts: ReviewConflict[];
