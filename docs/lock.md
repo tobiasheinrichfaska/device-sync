@@ -16,7 +16,7 @@ earlier implementation). Two variants are two configurations of the same machine
 | Peer deadline   | `peer` / `device`   | a file of a trusted other device (the device clock) | 10 days, `revive`, `distinct`, `skewMs` one day  |
 | Server deadline | `server` / `remote` | an answer of the server (the server's time)         | 10 days, warning from day 7, `wipeOn: 'contact'` |
 
-Functions: `lockStart`, `recordLockContact`, `lockStatus`, `lockObserve`, `lockCheck`, `lockMarkWiped`,
+Functions (names as exported from the package; the internal module `lock/state` declares `recordContact`, exported as `recordLockContact`): `lockStart`, `recordLockContact`, `lockStatus`, `lockObserve`, `lockCheck`, `lockMarkWiped`,
 `lockRemoved`, `lockRemovedBy`, `lockSetDays`, `storeLockState`, `readLockState`, `signLockOrder`, `readLockOrder`,
 `applyLockOrder`.
 

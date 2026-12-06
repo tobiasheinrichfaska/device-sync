@@ -70,8 +70,8 @@ const mergeIds = (a: readonly string[], b: readonly string[]): string[] =>
  * Adds a key. One key (epoch, key id) is one entry, whoever claims to be its author (the author is a
  * claim of the forwarder): the same key again only unites the audience (it can only grow) and keeps the
  * LOWEST author in UTF-8 order, so devices that saw the same grants in any order hold the same entry.
- * Different keys of one epoch are all kept, also two by the same author (a rotation repeated from the
- * same state, e.g. after a crash, makes two): entries are ordered by epoch, author, then key text, so
+ * Different keys of one epoch are kept, also two by the same author (a rotation repeated from the
+ * same state, e.g. after a crash, makes two); one author keeps at most `maxPerAuthor` keys per epoch, the lowest by key text: entries are ordered by epoch, author, then key text, so
  * the state is a function of the set of accepted keys. Only the bounds (`maxPerEpoch`, `maxKeys`,
  * `maxEpochJump`/`maxFirstEpoch`) can make arrival order matter, by refusing a key that arrives late.
  * Pure: no signature or trust is looked at here.
@@ -87,16 +87,16 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
       return { ok: true, state, change: 'same' };
     }
     if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
-    return {
-      ok: true,
-      change: 'audience',
-      state: {
-        ...state,
-        keys: state.keys
-          .map((k) => (k === same ? { ...k, author, audience } : k))
-          .sort(compareKeys),
-      },
-    };
+    // A lower author label can push that author over its cap: the highest key texts of it go.
+    const relabeled = state.keys.map((k) => (k === same ? { ...k, author, audience } : k));
+    const mine = relabeled
+      .filter((k) => k.epoch === key.epoch && k.author === author)
+      .sort((x, y) => compareUtf8(x.key, y.key))
+      .slice(0, lim.maxPerAuthor);
+    const keys = relabeled
+      .filter((k) => k.epoch !== key.epoch || k.author !== author || mine.includes(k))
+      .sort(compareKeys);
+    return { ok: true, change: 'audience', state: { ...state, keys } };
   }
   // The jump is measured from the highest epoch held; a state without a key (new device, or a floor
   // only) is bounded by an absolute ceiling above its floor, so a first grant cannot sit at the top.
@@ -105,6 +105,16 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
       ? highestEpoch(state) + lim.maxEpochJump
       : state.floor + lim.maxFirstEpoch;
   if (key.epoch > ceiling) return { ok: false, reason: 'epoch-jump' };
+  // One author holds at most `maxPerAuthor` keys of an epoch: the ones with the LOWEST key text, so the
+  // kept set does not depend on arrival order. A lower key replaces the highest one of that author
+  // (the state does not grow), a higher one is refused. One author can never use up the epoch.
+  const own = state.keys.filter((k) => k.epoch === key.epoch && k.author === key.author);
+  if (own.length >= lim.maxPerAuthor) {
+    const worst = own.reduce((a, b) => (compareUtf8(a.key, b.key) >= 0 ? a : b));
+    if (compareUtf8(key.key, worst.key) >= 0) return { ok: false, reason: 'epoch-full' };
+    const keys = [...state.keys.filter((k) => k !== worst), key].sort(compareKeys);
+    return { ok: true, change: 'added', state: { ...state, keys } };
+  }
   if (state.keys.length >= lim.maxKeys) return { ok: false, reason: 'too-many-keys' };
   if (state.keys.filter((k) => k.epoch === key.epoch).length >= lim.maxPerEpoch) {
     return { ok: false, reason: 'epoch-full' };

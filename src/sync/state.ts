@@ -111,6 +111,10 @@ export interface SyncState {
   removed: ReadonlySet<string>;
   /** Devices told of their removal (device to time), bounded by `rememberedNotices`; RAM only. */
   readonly told: Map<string, number>;
+  /** Told devices that were not present at some step since (so told again after `retellMinMs`); RAM only, bounded with `told`. */
+  readonly noticeLapsed: Set<string>;
+  /** Told devices asked for presence only, to see a lapse (rebuilt every step). */
+  noticeWatch: ReadonlyMap<string, Peer>;
   /** When a removed device was last asked for presence as a notice target (rotates the targets past the cap); RAM only, bounded. */
   readonly noticeAsked: Map<string, number>;
   /** The removed devices that may be told now, addressed by their entry's relay id (rebuilt every step). */
@@ -131,6 +135,8 @@ export function newSyncState(appId: string, framing: FramingLimits = FRAMING_LIM
     outbox: new Map(),
     removed: new Set(),
     told: new Map(),
+    noticeLapsed: new Set(),
+    noticeWatch: new Map(),
     noticeAsked: new Map(),
     noticeTargets: new Map(),
     removedProof: false,

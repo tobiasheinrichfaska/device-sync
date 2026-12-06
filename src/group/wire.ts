@@ -228,6 +228,8 @@ export function parseStateShape(
   if (!Array.isArray(keys) || keys.length > lim.maxKeys) return undefined;
   const out: Omit<GroupKey, 'kid'>[] = [];
   const perEpoch = new Map<number, number>();
+  const perAuthor = new Map<string, number>();
+  const seen = new Set<string>();
   for (const k of keys as unknown[]) {
     if (!isPlain(k) || !hasMembers(k, ['epoch', 'author', 'key', 'audience'])) return undefined;
     if (!isEpoch(k.epoch, Math.max(floor, 1)) || !isDeviceText(k.author)) return undefined;
@@ -239,6 +241,14 @@ export function parseStateShape(
     const n = (perEpoch.get(entry.epoch) ?? 0) + 1;
     if (n > lim.maxPerEpoch) return undefined;
     perEpoch.set(entry.epoch, n);
+    const ak = `${entry.epoch}\u0000${entry.author}`;
+    const na = (perAuthor.get(ak) ?? 0) + 1;
+    if (na > lim.maxPerAuthor) return undefined;
+    perAuthor.set(ak, na);
+    // One key is one entry (epoch and key text give the key id): a copy under another author is refused.
+    const kk = `${entry.epoch}\u0000${entry.key}`;
+    if (seen.has(kk)) return undefined;
+    seen.add(kk);
     out.push(entry);
   }
   const shape = { dataSet: set, floor, keys: out };

@@ -3,6 +3,7 @@ import {
   addGroupKey,
   emptyGroupState,
   pruneGroup,
+  readGroupState,
   rotateGroup,
   storeGroupState,
   type GroupKey,
@@ -33,9 +34,10 @@ describe('two keys of one author and epoch (a repeated rotation)', () => {
     for (let run = 0; run < 400; run++) {
       const pool: GroupKey[] = [];
       for (let i = 0; i < 6; i++) {
-        const author = ['a', 'b', 'c'][Math.floor(rnd() * 3)] as string;
         const n = 1 + Math.floor(rnd() * 3);
         const epoch = 1 + Math.floor(rnd() * 2);
+        // one key has one author (its grant is signed); claims of several authors for one key: see docs
+        const author = ['a', 'b', 'c'][(n + epoch) % 3] as string;
         pool.push(
           key(epoch, author, n * 10 + epoch, [
             author,
@@ -89,5 +91,43 @@ describe('the first epoch of an empty state', () => {
     const s = feed([key(4_294_967_295, 'a', 1), key(3, 'a', 2)]);
     expect(s.keys.map((k) => k.epoch)).toEqual([3]);
     expect(pruneGroup(s, 10).keys).toHaveLength(1);
+  });
+});
+
+describe('one author cannot fill an epoch (maxPerAuthor)', () => {
+  it('nine keys of one author leave room for an honest author, in any arrival order', () => {
+    const rnd = prng(11);
+    const evil = Array.from({ length: 9 }, (_, i) => key(1, 'evil', i + 1));
+    const honest = key(1, 'honest', 50);
+    const base = storeGroupState(APP, feed([...evil, honest]));
+    const s = feed([...evil, honest]);
+    expect(s.keys.filter((k) => k.author === 'evil')).toHaveLength(2);
+    expect(s.keys.filter((k) => k.author === 'evil').map((k) => k.key)).toEqual(
+      [evil[0]!.key, evil[1]!.key].sort(),
+    );
+    expect(s.keys.some((k) => k.author === 'honest')).toBe(true);
+    for (let run = 0; run < 200; run++) {
+      const pool = [...evil, honest].sort(() => rnd() - 0.5);
+      expect(storeGroupState(APP, feed(pool))).toBe(base);
+    }
+  });
+  it('a lower key replaces the highest of the author, a higher one is refused', () => {
+    let s = feed([key(1, 'a', 5), key(1, 'a', 6)]);
+    expect(addGroupKey(s, key(1, 'a', 7))).toEqual({ ok: false, reason: 'epoch-full' });
+    const r = addGroupKey(s, key(1, 'a', 4));
+    expect(r).toMatchObject({ ok: true, change: 'added' });
+    if (r.ok) s = r.state;
+    expect(s.keys).toHaveLength(2);
+  });
+});
+
+describe('stored state with duplicates', () => {
+  it('refuses one key under two authors and three keys of one author in an epoch', async () => {
+    const dup = { ...emptyGroupState('main'), keys: [key(1, 'a', 1), key(1, 'b', 1)] };
+    expect(await readGroupState(APP, storeGroupState(APP, dup))).toBeUndefined();
+    const three = { ...emptyGroupState('main'), keys: [1, 2, 3].map((n) => key(1, 'a', n)) };
+    expect(await readGroupState(APP, storeGroupState(APP, three))).toBeUndefined();
+    const ok = { ...emptyGroupState('main'), keys: [1, 2].map((n) => key(1, 'a', n)) };
+    expect(await readGroupState(APP, storeGroupState(APP, ok))).toBeDefined();
   });
 });

@@ -181,7 +181,10 @@ Each device is configured with its own id and keys, a relay, the devices it met 
 roots of trust) and a random source. `B` and `C` met `A` in person, so `A` is in their `direct` list
 (the check code is what the two people compare on screen). `A` needs no list. Trust is derived from
 the device list in the log, never stored; `syncOnce` runs one pull round and runs no timers, so your
-app calls it again and again (on a timer, on a push ring, on focus).
+app calls it again and again (on a timer, on a push ring, on focus). **Keep the `SyncState` of a device
+for the life of the app and pass the same object to every call**: an ask is answered in a later step, and
+a state made fresh for each step never receives anything (the reports only show `stale-round` events).
+Only an app restart may lose it.
 
 ```ts
 const metA: KnownDevice = {

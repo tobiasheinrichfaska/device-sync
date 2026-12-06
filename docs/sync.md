@@ -43,6 +43,13 @@ something asks its peers again (so data goes A to B to C when A and C never meet
 one round timeout, never a corrupt replica; the next ask starts from the log's vector. Nothing is
 resumed and nothing is stored: `SyncState` lives in RAM.
 
+**`SyncState` must live across steps.** An ask is answered in a LATER step (the answer is collected by the
+next `syncOnce`), and the open round is looked up in the state by its id. An app that makes a fresh
+`newSyncState()` for every step therefore never receives anything: every answer is dropped as `stale-round`
+(the one sign in the report's `events`; many of them with no `applied` is this mistake). Only a restart of
+the app may lose the state; that costs about one round per peer, as the state is made again once and then
+kept. Create it once per data set and device and pass the same object to every call.
+
 Peers are asked only when the relay says they are **present** (collected within 30 s); answers go back
 without that check. A peer that is in sync is asked again every `idleRoundMs`.
 
@@ -64,7 +71,7 @@ without that check. A peer that is in sync is asked again every `idleRoundMs`.
 - _Who may write._ `judge: { mayWrite, allowFinalDelete, quota, special, rights }` are passed to the log layer
   unchanged (`rights` sees the batch and the author's role: `docs/rights.md`). A removed device stays _checkable_: its signed changes, earlier and later, verify, and a
   trusted device that holds them can pass them on. The package cuts a removed device off at the transport,
-  not in the log (a device-local write cut-off made honest devices disagree, see `CLAUDE.md`, Trust).
+  not in the log (a device-local write cut-off made honest devices disagree, see `docs/threat-model.md`, trust).
 - _Who may vouch_: the `Voucher` strategy of the trust options. _Hold back until approved_: `approval`.
 - _Retention_ of old group keys (`pruneGroup`), of the log, of what a removed device may still read.
 - _What a removed device does with the news_: the report carries the verdict of a removal notice
@@ -223,7 +230,7 @@ a snapshot whose own span (`ceil(frames / bulk rate) * snapshotCadenceMs`) reach
 `maxSnapshotFrames` is 60 = 10 steps at 6 frames = 100 s; with `maxDropsPerStep` 2 the bulk rate is 1 and at
 most 11 frames fit).
 
-Both sides must run with the same limits: the asker computes how long it waits (`snapWaitMs`) from its own
+Both sides must run with the same limits: the asker computes how long it waits (an internal value, not a configuration member) from its own
 `maxSnapshotFrames`, `maxDropsPerStep`, `snapshotCadenceMs` and `roundMs`, the sender its expiry and its refusal from
 its own; a sender with a slower cadence or a larger limit than the asker assumes can send a snapshot the asker has
 stopped waiting for (`round-timeout`, detail `snapshot`).
@@ -244,7 +251,7 @@ asked) until that delay has passed or the replica's approval state changed (a de
 The backoff key covers only `replica.approval`: an approval hook that depends on other app state (a setting, a
 role) can change its answer without the key changing, and the snapshot then stays blocked until the delay
 (at most `snapshotBackoffMaxMs`) has passed.
-The app acts by deciding the held change; a taken snapshot clears the backoff, nothing else does: the strikes are reset only when a snapshot is taken. The backoff recognises the approval state by a 32-bit FNV hash of the held entries (`approvalKey`): a stream of unrelated approval changes (any change of the state changes the key) lifts the block each time, so it defeats the backoff, and a collision hides a change. The state is a few numbers in RAM.
+The app acts by deciding the held change; a taken snapshot clears the backoff, nothing else does: the strikes are reset only when a snapshot is taken. The backoff recognises the approval state by a 32-bit FNV hash of the held entries (an internal function, not exported): a stream of unrelated approval changes (any change of the state changes the key) lifts the block each time, so it defeats the backoff, and a collision hides a change. The state is a few numbers in RAM.
 
 **Queue priority.** A queued snapshot does not block the peer's other messages: at each drop call the next
 message of the peer is the oldest queued non-snapshot message while the step's small budget
@@ -271,8 +278,14 @@ peer also names is not used), asks the relay for its presence in the same call a
 `maxNoticeTargets` removed devices at a time, those asked longest ago first, so removed devices that are never present do not block the others), and sends it the notice when it is present: `removalNotice`
 of the trust layer, sealed for that one device like any file, framed like any file. The device is
 remembered as told (`SyncState.told`, RAM only, at most `rememberedNotices`, oldest forgotten first) when
-the relay has taken every frame; it is told again only when it is still present `retellMs` later (a
-message the relay lost is never noticed; a device that learned stops collecting and is not present again).
+the relay has taken every frame. A told device is told again in two cases: it is still present `retellMs`
+later (a message the relay lost is never noticed; a device that learned stops collecting and is not present
+again), or its presence **lapsed** after it was told (it was not reported present at some step, because the
+relay's 30 s presence window had only been the memory of an earlier collect and the notice expired unread,
+or because it came back) and it is present again `retellMinMs` after the telling. For this the told devices
+are asked for presence too (within `maxNoticeTargets`). A device that learned and stopped collecting is not
+present again, so it is not told again; one that flaps is told at most once per `retellMinMs` and sender,
+and the per-step notice ceilings still apply.
 A queued file of any other kind for a removed device is dropped at the step, as before. Every trusted
 device that sees the removal sends the notice; there is no election.
 
@@ -413,6 +426,7 @@ prefix is refused again and again (stop exchanging with it, raise the receiver's
 | `failureCapMs`           | 60_000    | longest such pause                                                                                                                     |
 | `maxNoticeTargets`       | 20        | removed devices asked for presence at once, to tell them of their removal                                                              |
 | `retellMs`               | 600_000   | a removed device still present this long after it was told is told again                                                               |
+| `retellMinMs`            | 60_000    | a removed device whose presence lapsed after it was told is told again this long after the telling, when it is present again           |
 | `maxNoticesPerStep`      | 2         | removal notices judged per step and peer; more are dropped (`notice-rate-limited`)                                                     |
 | `maxNoticesPerStepTotal` | 4         | removal notices judged per step over all peers together; more are dropped (`notice-rate-limited`)                                      |
 | `rememberedNotices`      | 200       | devices remembered as told (RAM only; the oldest is forgotten first)                                                                   |
@@ -470,7 +484,7 @@ went, slow (`idleMs`) otherwise, and after a failed collect 2, 4, 8 ... seconds 
 | `ignored-message`       | inbound  | a `done` message (never sent by this layer)                                                                                                |
 | `ask-rate-limited`      | inbound  | more asks from one peer than the window allows                                                                                             |
 | `duplicate-ask`         | inbound  | a repeat of an ask that was answered                                                                                                       |
-| `stale-round`           | inbound  | an answer for no round of ours (late, repeated, or another peer's)                                                                         |
+| `stale-round`           | inbound  | an answer for no round of ours (late, repeated, another peer's, or the app made a fresh `SyncState` per step)                              |
 | `duplicate-piece`       | inbound  | a piece of the round that was already taken                                                                                                |
 | `unknown-set`           | inbound  | the packet names a data set that is not registered here                                                                                    |
 | `set-not-allowed`       | inbound  | the set (or the mailbox) may not be exchanged with this peer (the app's `mayExchange` / `mayCarry`)                                        |

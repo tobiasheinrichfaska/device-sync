@@ -3,7 +3,7 @@
 **Status: draft basis for the human security review. Not security-reviewed by a human.** This document
 collects, in one place, what the package defends, against whom, under which assumptions about the
 calling app, and what it explicitly does not defend. It adds no claim of its own: every statement is
-taken from `CLAUDE.md`, `docs/architecture.md`, `docs/review-guide.md`, `docs/handover.md` and the layer
+taken from the repository's project notes, `docs/architecture.md`, `docs/review-guide.md`, `docs/handover.md` and the layer
 documents, and was checked against the code and tests named next to it. Where no guarding test could be
 found the row says **unverified**. Every repository path in backticks is checked to exist by
 `tests/threat-model-docs.test.ts`.
@@ -218,7 +218,7 @@ that claim; the claim comes from a document only. Seeded fuzzing of strict reade
 ## 5. Explicitly NOT protected
 
 Collected and deduplicated from the "not protected" sections of the layer documents and
-`CLAUDE.md`.
+the repository's project notes.
 
 **Endpoints and environment**
 

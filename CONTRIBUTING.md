@@ -19,7 +19,7 @@ By submitting code you confirm that you have read and accepted these terms.
 
 - Open an Issue before starting significant work so we can align on scope.
 - Fork the repository, make your changes on a feature branch, then open a Pull Request.
-- Follow the existing code style and conventions documented in CLAUDE.md.
+- Follow the existing code style and conventions documented in the `docs/` folder and in the repository checkout.
 - Keep Pull Requests focused — one logical change per PR.
 
 ## Rules for changes

@@ -7,8 +7,10 @@ export const MAX_EPOCH = 4_294_967_295;
 export interface GroupLimits {
   /** Keys one state holds (all retained epochs, concurrent candidates included). */
   readonly maxKeys: number;
-  /** Concurrent candidate keys of one epoch (different authors) a state keeps. */
+  /** Concurrent candidate keys of one epoch (several authors) a state keeps. */
   readonly maxPerEpoch: number;
+  /** Different keys one author may hold in one epoch (two exist only after a rotation repeated from one saved state). */
+  readonly maxPerAuthor: number;
   /** Device ids in the audience of one key (who was given it); a rotation to more devices is refused. */
   readonly maxAudience: number;
   /** A grant more than this many epochs above the highest one held is refused (once a state holds any; an empty state: see `maxFirstEpoch`). */
@@ -22,6 +24,7 @@ export interface GroupLimits {
 export const GROUP_LIMITS: GroupLimits = Object.freeze({
   maxKeys: 64,
   maxPerEpoch: 8,
+  maxPerAuthor: 2,
   maxAudience: 128,
   maxEpochJump: 1000,
   maxFirstEpoch: 1_048_576,
@@ -35,6 +38,7 @@ export function resolveGroupLimits(override?: Partial<GroupLimits>): GroupLimits
   return {
     maxKeys: atLeastOne(o.maxKeys),
     maxPerEpoch: atLeastOne(o.maxPerEpoch),
+    maxPerAuthor: atLeastOne(o.maxPerAuthor),
     maxAudience: atLeastOne(o.maxAudience),
     maxEpochJump: atLeastOne(o.maxEpochJump),
     maxFirstEpoch: atLeastOne(o.maxFirstEpoch),

@@ -30,11 +30,17 @@ export function noticeTargetsOf(
   max: number,
   nowMs: number,
   retellMs: number,
+  retellMinMs: number = retellMs,
 ): Map<string, Peer> {
+  for (const id of state.noticeLapsed) if (!state.told.has(id)) state.noticeLapsed.delete(id);
   const candidates: { id: string; peer: Peer; rank: number }[] = [];
   for (const id of trust.removed) {
     const at = state.told.get(id);
-    if (at !== undefined && !elapsed(nowMs, at, retellMs)) continue;
+    // told: due again after `retellMs`, or after `retellMinMs` once its presence lapsed (it was not
+    // present at some step since, so it may have been "present" only by the relay's 30 s window)
+    if (at !== undefined && !elapsed(nowMs, at, retellMs)) {
+      if (!state.noticeLapsed.has(id) || !elapsed(nowMs, at, retellMinMs)) continue;
+    }
     const entry = trust.checkableById.get(id);
     const relayId = entry?.relayId;
     if (!entry || relayId === undefined || !RELAY_DEVICE_ID.test(relayId)) continue;
@@ -60,8 +66,44 @@ export function noticeTargetsOf(
   return out;
 }
 
+/**
+ * Removed devices that were told, are not due yet and whose presence has not lapsed since: they are asked
+ * for presence too (at most `max`), so a gap in their presence is seen (`noticeLapsed`, see `noteLapses`).
+ */
+export function noticeWatchOf(
+  trust: Trust,
+  roster: Roster,
+  state: SyncState,
+  ownRelayId: string,
+  max: number,
+  targets: ReadonlyMap<string, Peer>,
+): Map<string, Peer> {
+  const out = new Map<string, Peer>();
+  const removed = new Set(trust.removed);
+  for (const id of state.told.keys()) {
+    if (out.size >= Math.max(0, max)) break;
+    if (!removed.has(id) || targets.has(id) || state.noticeLapsed.has(id)) continue;
+    const entry = trust.checkableById.get(id);
+    const relayId = entry?.relayId;
+    if (!entry || relayId === undefined || !RELAY_DEVICE_ID.test(relayId)) continue;
+    if (relayId === ownRelayId || roster.byRelay.has(relayId)) continue;
+    out.set(id, { device: id, dh: entry.dh, relayId });
+  }
+  return out;
+}
+
+/** A watched device that is not present at this step has lapsed: it may be told again after `retellMinMs`. */
+export function noteLapses(
+  state: SyncState,
+  watch: ReadonlyMap<string, Peer>,
+  present: ReadonlySet<string>,
+): void {
+  for (const [id, peer] of watch) if (!present.has(peer.relayId)) state.noticeLapsed.add(id);
+}
+
 /** Remembers that a device was told; the memory is bounded (the oldest entry goes first). */
 export function rememberTold(state: SyncState, device: string, nowMs: number, max: number): void {
+  state.noticeLapsed.delete(device);
   state.told.delete(device);
   state.told.set(device, nowMs);
   while (state.told.size > max) {

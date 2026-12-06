@@ -127,6 +127,7 @@ describe('docs/group.md', () => {
     expect(GROUP_LIMITS).toEqual({
       maxKeys: 64,
       maxPerEpoch: 8,
+      maxPerAuthor: 2,
       maxAudience: 128,
       maxEpochJump: 1000,
       maxFirstEpoch: 1_048_576,
@@ -134,6 +135,7 @@ describe('docs/group.md', () => {
     });
     expect(DOC).toContain('| `maxKeys`           | 64 ');
     expect(DOC).toContain('| `maxPerEpoch`       | 8 ');
+    expect(DOC).toContain('| `maxPerAuthor`      | 2 ');
     expect(DOC).toContain('| `maxAudience`       | 128 ');
     expect(DOC).toContain('| `maxEpochJump`      | 1000 ');
     expect(DOC).toContain('| `maxFirstEpoch`     | 1 048 576 ');

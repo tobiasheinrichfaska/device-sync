@@ -78,7 +78,7 @@ import {
 import type { RelayClient } from '../relay/index.ts';
 import { resolveSyncLimits, type SyncCode, type SyncLimits } from './limits.ts';
 import { isDivergenceRefusal, type Divergence } from './file.ts';
-import { elapsed, noticeTargetsOf, rememberTold } from './notice.ts';
+import { elapsed, noteLapses, noticeTargetsOf, noticeWatchOf, rememberTold } from './notice.ts';
 import { buildRoster, type Peer, type Roster } from './roster.ts';
 import {
   frameOf,
@@ -421,7 +421,19 @@ async function run(
   const aim = (): void => {
     state.noticeTargets = trust.selfRemoved
       ? new Map()
-      : noticeTargetsOf(trust, roster, state, ownRelay, lim.maxNoticeTargets, now, lim.retellMs);
+      : noticeTargetsOf(
+          trust,
+          roster,
+          state,
+          ownRelay,
+          lim.maxNoticeTargets,
+          now,
+          lim.retellMs,
+          lim.retellMinMs,
+        );
+    state.noticeWatch = trust.selfRemoved
+      ? new Map()
+      : noticeWatchOf(trust, roster, state, ownRelay, lim.maxNoticeTargets, state.noticeTargets);
   };
   aim();
   const refresh = async (): Promise<void> => {
@@ -578,6 +590,7 @@ async function run(
   const ask = [
     ...roster.byRelay.keys(),
     ...[...state.noticeTargets.values()].map((t) => t.relayId),
+    ...[...state.noticeWatch.values()].map((t) => t.relayId),
   ].slice(0, 200);
   const got: RelayResult<CollectAllValue> = await cfg.relay.collectAll({
     ask,
@@ -589,6 +602,7 @@ async function run(
     state.failures = 0;
     collected = got.value.messages;
     present = got.value.present;
+    noteLapses(state, state.noticeWatch, new Set(present));
     if (got.value.interrupted) {
       relayFailure = { kind: got.value.interrupted.kind, class: got.value.interrupted.class };
       note('collect-interrupted', undefined, got.value.interrupted.kind);

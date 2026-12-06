@@ -88,7 +88,11 @@ function of the keys a device holds:
    text, and **two different keys by the same author for one epoch are both kept**: an author that calls
    `rotateGroup` twice from the same state (a crash before the state was saved) makes two keys, and the
    state is a function of the set of accepted keys, whatever the arrival order
-   (`tests/group/samekey.test.ts`, shuffled hostile mixes). Only the bounds (`maxPerEpoch`, `maxKeys`,
+   (`tests/group/samekey.test.ts`, shuffled hostile mixes). **One author holds at most `maxPerAuthor` (2)
+   keys per epoch**: when more arrive, the ones with the lowest key text (UTF-8 order) are kept, whatever
+   the arrival order, and a higher one is refused as `epoch-full`; so a compromised signer cannot fill the
+   epoch (`maxPerEpoch`) and crowd out an honest author's key. A stored state with more keys per author,
+   or one key twice under two authors, is refused when read. A key claimed under several authors (only a forwarder lies like that; real grants are signed by their author) can make the choice at the cap depend on arrival order. Only the bounds (`maxPerEpoch`, `maxKeys`,
    the epoch ceilings) can make arrival order matter, by refusing a key that arrives after the bound was
    reached; a refused key is repaired by a later grant, or by the next rotation.
 3. A device that was not given the winning key cannot read data under it until a holder passes it on
@@ -248,7 +252,8 @@ storage only.
 | Limit               | Default (`GROUP_LIMITS`) | Meaning                                                                              |
 | ------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
 | `maxKeys`           | 64                       | keys in one state                                                                    |
-| `maxPerEpoch`       | 8                        | concurrent keys of one epoch (also several by one author)                            |
+| `maxPerEpoch`       | 8                        | concurrent keys of one epoch (several authors)                                       |
+| `maxPerAuthor`      | 2                        | keys one author holds in one epoch: the lowest by key text (see rule 2)              |
 | `maxAudience`       | 128                      | devices in the audience of one key; a rotation to more is refused                    |
 | `maxEpochJump`      | 1000                     | a grant more than this above the highest epoch held is refused (state not empty)     |
 | `maxFirstEpoch`     | 1 048 576                | a first grant into a state without keys: the highest epoch accepted, above its floor |

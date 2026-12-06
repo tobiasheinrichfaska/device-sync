@@ -52,4 +52,4 @@ Anything built against an earlier checkout must be checked against these.
 - **Packaging:** `SECURITY.md`, `CHANGELOG.md` and `CONTRIBUTING.md` are in the package; the tests and
   the reference relay server are not (they live in the repository checkout).
 
-Known gaps are listed in `CLAUDE.md` ("Known Limitations") and the documents in `docs/`.
+Known gaps are listed in [docs/threat-model.md](docs/threat-model.md), [docs/review-guide.md](docs/review-guide.md) and the other documents in `docs/`.

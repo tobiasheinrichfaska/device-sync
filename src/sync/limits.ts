@@ -68,6 +68,8 @@ export interface SyncLimits {
   readonly maxNoticeTargets: number;
   /** A removed device that is still present this long after it was told is told again (a lost message is never noticed). */
   readonly retellMs: number;
+  /** A removed device whose presence lapsed after it was told (it was present only by the relay's window, or came back) is told again this long after the first telling. */
+  readonly retellMinMs: number;
   /** Removal notices judged per step; more are dropped (`notice-rate-limited`). */
   readonly maxNoticesPerStep: number;
   /** Removal notices judged per step over all peers together (each costs up to 2000 signature checks); more are dropped. */
@@ -112,6 +114,7 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   busyHoldMs: 30_000,
   maxNoticeTargets: 20,
   retellMs: 600_000,
+  retellMinMs: 60_000,
   maxNoticesPerStep: 2,
   maxNoticesPerStepTotal: 4,
   rememberedNotices: 200,

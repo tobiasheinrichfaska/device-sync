@@ -355,3 +355,29 @@ describe('simulation: seeded schedules', () => {
     expect(seen).toBeGreaterThan(0);
   });
 });
+
+describe('wake times after a step back of the clock', () => {
+  const DAY = 86_400_000;
+  const bye = { t: 'bye', id: 'c' } as const;
+  it('a follower with a reading in the future wakes a timeout after now', () => {
+    const s: LeaderState = { ...follower0(), lastSeen: 1e6 };
+    const now = 1e6 - DAY;
+    for (const m of [bye, { t: 'bye', id: 'b' } as const]) {
+      expect(leaderMessage(cfg, s, m, now).wake).toBe(now + cfg.timeoutMs);
+    }
+    expect(leaderMessage(cfg, { ...s, role: 'released' }, bye, now).wake).toBeUndefined();
+  });
+  it('a leader whose lease lies in the future or is over wakes now; a valid one at its beat', () => {
+    const l: LeaderState = { ...follower0(), role: 'leader', leaseFrom: 1e6 };
+    expect(leaderMessage(cfg, l, { t: 'bye', id: 'b' }, 1e6 - DAY).wake).toBe(1e6 - DAY);
+    expect(leaderMessage(cfg, l, { t: 'bye', id: 'b' }, 1e6 + 100).wake).toBe(
+      1e6 + cfg.heartbeatMs,
+    );
+  });
+  it('a candidate with a claim in the future or far past wakes now; a fresh one at its delay', () => {
+    const c: LeaderState = { ...follower0(), role: 'candidate', claimAt: 1e6 };
+    expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 - DAY).wake).toBe(1e6 - DAY);
+    expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 + 5000).wake).toBe(1e6 + 5000);
+    expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 + 10).wake).toBe(1e6 + cfg.delayMs);
+  });
+});

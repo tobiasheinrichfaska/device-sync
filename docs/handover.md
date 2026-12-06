@@ -1,8 +1,8 @@
 # Handover for a new agent (2026-11-23)
 
-This document lets a fresh session pick the work up. Read `CLAUDE.md` first (layers, limitations, rules),
+This document lets a fresh session pick the work up. Read the project instructions file in the repository checkout first (layers, limitations, rules; it is not part of the npm package),
 then this file. Private details (names of the apps this package was extracted from, the audit of what
-they can do) live in the private companion repository, `docs/uebergabe-2026-11-23.md` there. This file
+they can do) live outside this repository. This file
 names no private project, on purpose (`tests/coupling.test.ts` fails if one appears).
 
 ## 1. State
@@ -13,7 +13,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.
-- Every layer listed in `CLAUDE.md` exists: `core`, `log`, `trust`, `post`, `relay`, `transfer`, `push`,
+- Every layer listed in the project instructions file (repository checkout) exists: `core`, `log`, `trust`, `post`, `relay`, `transfer`, `push`,
   `browser`, plus the layers added in the last session: `group`, `lock`, `sync`, `channel`. Each new layer
   has its own `docs/<layer>.md` tied to the code by a docs test.
 - **Everything added in the last session is "new, not reviewed"** (an AI review pass exists only for the
@@ -25,7 +25,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 ```bash
 npm run typecheck
 npx vitest run                  # default suite (about 40-60 s; the machine's load changes timings)
-npx prettier --check src tests docs CLAUDE.md
+npx prettier --check src tests docs
 npm run test:browser            # opt-in: 24 tests in real Chromium (Playwright is preinstalled, do not install)
 RELAY_REAL_PATH=<path to the relay server's source> npm run test:relay-real   # opt-in, real relay server
 ```
@@ -85,7 +85,7 @@ directories above. The opt-in suites are not in CI.
    - Rights stage: a "wait" answer (hold instead of refuse) for partial sessions is not built.
    - Relay: no differential probes for revision 2, no client call for the developer evaluation endpoint, no
      daily memo for `upgrade`.
-   - `STATUS` was removed from `src/index.ts`; `tests/api-surface.test.ts` pins the exported names (update it on a deliberate API change). The "Status" line in `CLAUDE.md` is still to be refreshed by its owner.
+   - `STATUS` was removed from `src/index.ts`; `tests/api-surface.test.ts` pins the exported names (update it on a deliberate API change). The "Status" line of the project instructions file in the repository checkout is still to be refreshed by its owner.
    - The opt-in suites are not in CI (needs Playwright/Chromium or the relay server's source on the runner).
 4. **Not built (belongs to the earlier original app, optional)**: reachability/ring policy (windows,
    pace), QR pace adaptation from a progress tone, push-subscription adapter in the browser layer, live
@@ -105,8 +105,8 @@ directories above. The opt-in suites are not in CI.
   default branch, not from the working branch: create the worktree yourself
   (`git worktree add -b <name> <path> claude/project-status-ic3g1l`), symlink `node_modules`, tell the agent
   to work and commit only there, then merge the branch back and resolve conflicts (hot spots:
-  `src/sync/step.ts`, `src/index.ts`, `docs/architecture.md`, `CLAUDE.md`). Agents must not edit
-  `CLAUDE.md`; the lead merges the sentences.
+  `src/sync/step.ts`, `src/index.ts`, `docs/architecture.md`, the project instructions file in the repository checkout). Agents must not edit
+  that file; the lead merges the sentences.
 - After every merge run typecheck, the full suite and prettier, then push. A stop hook asks for pushes.
 - **Timing-ratio tests are flaky under load** (N6 in `tests/log/review4.test.ts`, the mailbox linear test,
   `tests/log/review.test.ts` cost test, `review3` L6). They were made robust (sum of repeated runs, best
@@ -119,7 +119,7 @@ directories above. The opt-in suites are not in CI.
 
 ## 7. Known weaknesses to keep in mind
 
-Every limitation is in `CLAUDE.md` "Known Limitations". The ones most likely to matter next: the relay
+Every limitation is in [docs/threat-model.md](threat-model.md) and in the "Known Limitations" of the project instructions file in the repository checkout. The ones most likely to matter next: the relay
 keeps a message only 30 s (devices must be online together or a third device carries envelopes); the
 mailbox exchange moves at most the newest 100 envelopes a round and ends on one lost message; trusted
 devices can still relay a removed device's signed changes into the log (use `mayWrite`/`rights`); a

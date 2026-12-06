@@ -197,8 +197,8 @@ to the code (`tests/docs.test.ts`, `tests/core/docs-session.test.ts`, `tests/pos
 - **Code.** `src/log/chain.ts` (`tipsOf`, `changeAt`), `src/log/check.ts` (`changeLink`),
   `src/log/signing.ts` (`proveEquivocation`, the `equivocation` and `own-history` verdicts),
   `src/log/protocol.ts` (session handling, `receiveJudged`).
-- **Docs.** `docs/wire-format.md` ("Signatures", "What an app does with a reason"), `CLAUDE.md`
-  ("Known Limitations", equivocation entry).
+- **Docs.** `docs/wire-format.md` ("Signatures", "What an app does with a reason"), `docs/threat-model.md`
+  (equivocation entry).
 - **Tests.** `tests/log/review4.test.ts` (N4, N6), `tests/log/round4.test.ts` (F4, F5),
   `tests/log/review2.test.ts` (H2), `tests/vectors/chain.json` (double signature, tampered tips).
 - **Look hardest at.** Cases where a forwarder or a partial session could make one device take a
@@ -324,7 +324,7 @@ Fixed items are listed so you can check they stay fixed: the tests named above r
 
 ## 6. Known and accepted limitations
 
-These are taken from `CLAUDE.md`, section "Known Limitations", and from the "not protected" lists of the
+These are taken from the repository's project notes (known limitations) and from the "not protected" lists of the
 wire-format and layer documents. They are accepted for now; a reviewer may of course disagree.
 
 - **No human review yet; public but unreviewed**; no npm release and no tag for use before the review.

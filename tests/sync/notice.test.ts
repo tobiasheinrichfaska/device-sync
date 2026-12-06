@@ -433,3 +433,43 @@ describe('time of the notice and of the rounds (audit 2, 5)', () => {
     expect(a.state.outbox.get(b.id)?.includes(frame) ?? false).toBe(false);
   });
 });
+
+describe('a removed device that returns after being offline is told again (audit F2)', () => {
+  it("A, B and C told a device only by the relay's stale presence: it learns soon after it returns", async () => {
+    const { w, a, b, c, d } = await trio();
+    note(a, 'n1', 'x');
+    await rounds(w, 8);
+    // D is present (it just collected), then goes offline for good measure; A removes it
+    removeFrom(a, d);
+    const live = [a, b, c];
+    for (let i = 0; i < 40; i += 1) {
+      w.advance(10_000);
+      for (const m of live) await step(w, m);
+    }
+    expect(d.state.removedProof).toBe(false);
+    // D returns
+    let steps = 0;
+    for (; steps < 12 && !d.state.removedProof; steps += 1) {
+      w.advance(10_000);
+      for (const m of [d, ...live]) await step(w, m);
+    }
+    expect(d.state.removedProof).toBe(true);
+    // well before the old ten minutes
+    expect(steps * 10_000).toBeLessThan(120_000);
+  });
+
+  it('retelling stays bounded: an absent device is told at most once per retellMinMs per sender', async () => {
+    const { w, a, b, c, d } = await trio();
+    await rounds(w, 6);
+    removeFrom(a, d);
+    const live = [a, b, c];
+    let told = 0;
+    for (let i = 0; i < 120; i += 1) {
+      w.advance(10_000);
+      for (const m of live) await step(w, m);
+      for (const m of live) told += m.reports[m.reports.length - 1]!.told.length;
+    }
+    // 120 steps of 10 s = 1200 s; three senders, at most one telling per 60 s each
+    expect(told).toBeLessThanOrEqual(3 * Math.ceil(1200 / 60) + 3);
+  });
+});

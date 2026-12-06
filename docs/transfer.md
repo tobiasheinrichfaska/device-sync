@@ -62,6 +62,17 @@ checks. When the useless budget is spent the next frame is refused (`too-many-us
 one that would have been useful; after `checkFailuresMax` failed checks every frame is refused
 (`too-many-check-failures`) until `reset()`.
 
+An app that scans with a camera watches for that code and starts the transfer over, after telling the person:
+
+```ts
+const r = receiver.add(bytes);
+if (!r.ok && r.reason === 'too-many-check-failures') {
+  // receiver.status().checkFailures is at its limit: every frame is refused until reset()
+  receiver.reset();
+  // ask the person to show the codes again from the start
+}
+```
+
 ### Tones
 
 A byte is three tones: a start tone, the high nibble, and the low nibble shifted so a tone never repeats the

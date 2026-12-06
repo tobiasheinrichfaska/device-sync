@@ -32,6 +32,32 @@ of the endpoint, encrypts an **empty** message (plus `padding` zero octets) for 
 key and `auth` secret, and checks the result with `isRingRequest` once more. A ring carries no content by
 design: the woken device learns only that something is waiting and asks the relay.
 
+`buildRingRequest(params)` takes one `RingParams` object:
+
+| Member         | Required | Meaning                                                                                     |
+| -------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `subscription` | yes      | the receiving device's subscription (`endpoint`, `keys.p256dh`, `keys.auth`), read strictly |
+| `vapid`        | yes      | `{ privateKey: CryptoKey, publicKey: string, subject?: string }` (from `generateVapidKeys`) |
+| `nowS`         | yes      | now, whole seconds                                                                          |
+| `ttl`          | yes      | seconds the push service keeps the push, 0 to 86 400                                        |
+| `urgency`      | yes      | one of the relay's urgency words (for example `'high'`)                                     |
+| `random`       | yes      | returns n fresh random bytes (the 16-byte salt)                                             |
+| `lifetimeS`    | no       | seconds the VAPID token lives (default 43 200, at most 86 400)                              |
+| `padding`      | no       | zero octets of padding inside the encrypted push (default 0)                                |
+| `ephemeral`    | no       | the sender's ephemeral agreement pair; drawn from WebCrypto when absent                     |
+
+```ts
+const ring = await buildRingRequest({
+  subscription, // { endpoint, expirationTime: null, keys: { p256dh, auth } }
+  vapid: { ...(await generateVapidKeys()), subject: 'mailto:ops@example.org' },
+  nowS: Math.floor(Date.now() / 1000),
+  ttl: 900,
+  urgency: 'high',
+  random: (n) => crypto.getRandomValues(new Uint8Array(n)),
+});
+// ring.ok ? ring.value : ring.reason; hand ring.value to RelayClient.ring
+```
+
 The endpoint must be one the relay hands a ring to: `https`, no port, no login, at most 900 characters, the
 host exactly `fcm.googleapis.com` or `updates.push.services.mozilla.com`, or ending with `.push.apple.com`
 or `.notify.windows.com` with at least one more label before the ending (case-sensitive, as in the

@@ -182,7 +182,7 @@ export function leaderMessage(
   m: LeaderMessage,
   now: number,
 ): LeaderStep {
-  if (m.id === cfg.id || s.role === 'released') return step(s, [], wakeOf(cfg, s));
+  if (m.id === cfg.id || s.role === 'released') return step(s, [], wakeOf(cfg, s, now));
   if (leaseGone(cfg, s, now)) {
     // A leader whose lease ran out (or lies in the future) (a paused tab) is a follower before it reads anything: a beat of the
     // new leader must not renew a lease that is already over.
@@ -203,12 +203,12 @@ export function leaderMessage(
         // that claim decides, and a claim of mine would ignore it).
         return leaderTick(cfg, { ...s, lastSeen: now - cfg.timeoutMs, leaderId: undefined }, now);
       }
-      return step(s, [], wakeOf(cfg, s));
+      return step(s, [], wakeOf(cfg, s, now));
     case 'candidate':
       if (m.t === 'beat') return step(follower(now, m.id), [], now + cfg.timeoutMs);
       if (m.t === 'claim' && better(m, { at: s.claimAt, id: cfg.id }))
         return step(follower(now, undefined, now), [], now + cfg.timeoutMs);
-      return step(s, [], wakeOf(cfg, s));
+      return step(s, [], wakeOf(cfg, s, now));
     case 'leader':
       if (m.t === 'claim') return beat(cfg, s, now);
       if (m.t === 'beat') {
@@ -216,20 +216,25 @@ export function leaderMessage(
         if (m.id < cfg.id) return step(follower(now, m.id), [], now + cfg.timeoutMs, false, true);
         return beat(cfg, s, now);
       }
-      return step(s, [], wakeOf(cfg, s));
+      return step(s, [], wakeOf(cfg, s, now));
   }
 }
 
 /** The next wake time of a state (what `leaderTick` would answer without acting). */
-function wakeOf(cfg: LeaderConfig, s: LeaderState): number | undefined {
+function wakeOf(cfg: LeaderConfig, s: LeaderState, now: number): number | undefined {
   switch (s.role) {
     case 'released':
       return undefined;
     case 'follower':
-      return s.lastSeen + cfg.timeoutMs;
+      // The same rule as `leaderTick`: a reading in the future counts as now.
+      return Math.min(s.lastSeen, now) + cfg.timeoutMs;
     case 'candidate':
+      // A claim in the future, or one the timer ran far past, is dropped by the next tick: wake now.
+      if (now < s.claimAt || now > s.claimAt + cfg.delayMs + cfg.lateMs) return now;
       return s.claimAt + cfg.delayMs;
     case 'leader':
+      // A lease that is over or lies in the future ends at the next tick: wake now.
+      if (leaseGone(cfg, s, now)) return now;
       return s.leaseFrom + cfg.heartbeatMs;
   }
 }
