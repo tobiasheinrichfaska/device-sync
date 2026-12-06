@@ -107,6 +107,8 @@ export const LOCAL_KINDS = {
   /** A gateway or proxy answered (408, 429, 5xx) without a protocol body. */
   unavailable: { class: 'retry', retryAfterMs: 5_000 },
   'no-credentials': { class: 'reenrol', retryAfterMs: null },
+  /** A renewal or upgrade answered, but the stored credential changed meanwhile (another renewal, enrolment, block mark or `forget()`): nothing was overwritten; use what is stored now, or end. Not a reason to enrol again. */
+  superseded: { class: 'retry', retryAfterMs: 0 },
   /** A certificate is stored but the device key that signs for it is missing, unusable or another key: the device is lost, enrol again. */
   'key-missing': { class: 'reenrol', retryAfterMs: null },
   /** This device was told it is blocked (the blocked mark is stored): it does not enrol itself back. Forget the mark to start again. */

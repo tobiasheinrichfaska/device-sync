@@ -23,7 +23,8 @@ export type FrameReason =
   | 'bad-check'
   | 'bad-blocks'
   | 'bad-text'
-  | 'too-many-frames';
+  | 'too-many-frames'
+  | 'too-many-useless-frames';
 
 export interface FountainFrame {
   readonly transferId: number;
@@ -241,6 +242,7 @@ export class FountainReceiver {
   private repeats = 0;
   private checkFailures = 0;
   private looked = 0;
+  private wasted = 0;
   private pivots: (Row | undefined)[] = [];
   private seen = new Set<number>();
   private result: Uint8Array | undefined;
@@ -298,7 +300,7 @@ export class FountainReceiver {
   }
 
   private clear(): void {
-    this.rank = this.redundant = this.repeats = this.looked = 0;
+    this.rank = this.redundant = this.repeats = this.looked = this.wasted = 0;
     this.pivots = new Array<Row | undefined>(this.blocks);
     this.seen = new Set();
     this.result = undefined;
@@ -349,6 +351,8 @@ export class FountainReceiver {
     new Uint8Array(words.buffer).set(f.data);
     if (!this.insert(mix, words)) {
       this.redundant++;
+      // Every such frame cost a full elimination: a forged stream (the check is CRC-32) is bounded here.
+      if (++this.wasted > L.uselessMax) return fail('too-many-useless-frames');
       return pass('redundant');
     }
     this.rank++;

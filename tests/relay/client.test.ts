@@ -484,6 +484,50 @@ describe('a renewal in flight does not overwrite what happened meanwhile', () =>
   });
 });
 
+describe('a renewal that was superseded', () => {
+  it('answers `superseded` (not class reenrol), keeps the newer credentials and never calls the re-enrolment hook', async () => {
+    const g = gated2();
+    const hook = vi.fn(async () => ({ proof: await mintProof('alpha', 0) }));
+    const h = harness({ reenrol: hook }, serverFor(), g.wrap);
+    await enrolled(h);
+    h.server.control.advanceTime(70 * DAY_MS);
+    const renewing = h.client.renewIfDue();
+    await g.started;
+    await enrolled(h); // another enrolment replaces the stored credential meanwhile
+    const newer = h.store.value;
+    g.release();
+    const r = fail(await renewing);
+    expect(r.kind).toBe('superseded');
+    expect(r.class).not.toBe('reenrol');
+    expect(hook).not.toHaveBeenCalled();
+    expect(h.store.value).toBe(newer);
+    expect(await h.client.state()).toBe('ready');
+  });
+});
+
+function gated2() {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  let renewStarted: () => void = () => undefined;
+  const started = new Promise<void>((r) => {
+    renewStarted = r;
+  });
+  const wrap = (inner: FetchLike): FetchLike => {
+    return async (url, init) => {
+      if (url.endsWith('/erneuern')) {
+        renewStarted();
+        const res = await inner(url, init);
+        await gate;
+        return res;
+      }
+      return inner(url, init);
+    };
+  };
+  return { wrap, release: () => release(), started };
+}
+
 describe('expired access and re-enrolment', () => {
   it('an expired access is a failure of class reenrol, the state becomes stale, and nothing more is sent', async () => {
     const h = harness();

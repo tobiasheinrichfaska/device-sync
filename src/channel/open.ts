@@ -106,7 +106,14 @@ export interface OpenChannelParams {
  */
 export async function openChannel(params: OpenChannelParams): Promise<OpenChannelResult> {
   const { appId, own } = params;
-  const replicas: Record<string, Replica> = { ...params.replicas };
+  // Channel names come from foreign envelopes: a prototype-less dictionary and own-property reads, so
+  // `constructor` or `__proto__` is a name like any other.
+  const replicas = Object.create(null) as Record<string, Replica>;
+  for (const name of Object.keys(params.replicas ?? {})) {
+    const given = params.replicas?.[name];
+    if (given !== undefined && Object.prototype.hasOwnProperty.call(params.replicas, name))
+      replicas[name] = given;
+  }
   const taken: ChannelEntry[] = [];
   const rejected: ChannelProblem[] = [];
   const waiting: ChannelProblem[] = [];
@@ -180,7 +187,9 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       rejected.push({ id: opened.id, code: 'bad-body' });
       continue;
     }
-    const replica = replicas[channel] ?? emptyReplica(own.device);
+    const replica = Object.hasOwn(replicas, channel)
+      ? (replicas[channel] as Replica)
+      : emptyReplica(own.device);
     const news = body.changes.filter((c) => c.seq > seen(replica.vector, c.device));
     const extra = params.judge?.(channel);
     const judged = await readChanges(replica, news, {

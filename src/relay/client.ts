@@ -320,6 +320,8 @@ export class RelayClient {
   private enrolling: Promise<RelayResult<EnrolValue>> | undefined;
   private renewing: Promise<RelayResult<{ until: string; info?: RelayInfo }>> | undefined;
   private reenrolFlight: Promise<boolean> | undefined;
+  /** Store writes and removals of this client that have started and not ended (see `storeIfStill`). */
+  private writing = 0;
   private readonly headerNames: RelayHeaderNames;
   /** Devices the hook was told about (once each). */
   private readonly told = new Set<string>();
@@ -366,6 +368,16 @@ export class RelayClient {
 
   // ── credentials ─────────────────────────────────────────────────────────────────────────────────
 
+  /** Runs one write of the credential store and counts it while it is in flight. */
+  private async writeStore(act: () => Promise<void> | void): Promise<void> {
+    this.writing += 1;
+    try {
+      await act();
+    } finally {
+      this.writing -= 1;
+    }
+  }
+
   private async loadState(): Promise<StoredState | undefined | 'storage'> {
     try {
       const text = await this.o.store.get();
@@ -410,7 +422,7 @@ export class RelayClient {
     this.told.add(creds.device);
     const day = dayOf(this.o.clock());
     try {
-      await this.o.store.set(writeBlockedMark(creds.device, day));
+      await this.writeStore(() => this.o.store.set(writeBlockedMark(creds.device, day)));
     } catch {
       // The mark could not be stored: the hook still runs once; the next start asks the relay again.
     }
@@ -427,7 +439,7 @@ export class RelayClient {
   /** Forgets the credentials (the store's `remove`). */
   async forget(): Promise<RelayResult<null>> {
     try {
-      await this.o.store.remove();
+      await this.writeStore(() => this.o.store.remove());
     } catch {
       return local('storage');
     }
@@ -770,7 +782,7 @@ export class RelayClient {
     if (!r.ok && signer && way.old && r.kind === 'unreadable') r = await request(false);
     if (!r.ok) return r;
     try {
-      await this.o.store.set(writeStoredCredentials(r.value.creds));
+      await this.writeStore(() => this.o.store.set(writeStoredCredentials(r.value.creds)));
     } catch {
       return local('storage', 1);
     }
@@ -885,18 +897,27 @@ export class RelayClient {
   /**
    * Stores `next` only while the store still holds the credential (`was`, by its access text) that
    * the request used: a block noted, a `forget()` or an enrolment meanwhile is never overwritten by
-   * a late answer.
+   * a late answer. A write of this client that is still in flight counts as "changed" too (the read
+   * could not see it). `superseded` is no failure of the credentials: the caller uses what is stored now.
+   * Residual window: the store has no compare-and-set, so a write by ANOTHER tab or process that lands
+   * between the read and our write is not noticed.
    */
   private async storeIfStill(
     was: string,
     next: StoredCredentials,
   ): Promise<'stored' | 'changed' | 'storage'> {
+    if (this.writing > 0) return 'changed';
     const state = await this.loadState();
     if (state === 'storage') return 'storage';
-    if (state === undefined || state.kind === 'blocked' || state.credentials.access !== was)
+    if (
+      this.writing > 0 ||
+      state === undefined ||
+      state.kind === 'blocked' ||
+      state.credentials.access !== was
+    )
       return 'changed';
     try {
-      await this.o.store.set(writeStoredCredentials(next));
+      await this.writeStore(() => this.o.store.set(writeStoredCredentials(next)));
     } catch {
       return 'storage';
     }
@@ -944,7 +965,7 @@ export class RelayClient {
     if (!r.ok) return r;
     const kept = await this.storeIfStill(used, r.value.creds);
     if (kept === 'storage') return local('storage', 1);
-    if (kept === 'changed') return local('no-credentials');
+    if (kept === 'changed') return local('superseded');
     this.stale = undefined;
     return {
       ok: true,
@@ -1000,7 +1021,7 @@ export class RelayClient {
     if (!r.ok) return r;
     const kept = await this.storeIfStill(c.access, r.value.creds);
     if (kept === 'storage') return local('storage', 1);
-    if (kept === 'changed') return local('no-credentials');
+    if (kept === 'changed') return local('superseded');
     this.stale = undefined;
     const k = r.value.creds;
     return {

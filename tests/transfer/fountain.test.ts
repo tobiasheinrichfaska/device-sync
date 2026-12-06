@@ -435,6 +435,28 @@ describe('boundaries and limits', () => {
     expect(rx.payload().ok).toBe(true);
   });
 
+  it('frames that bring nothing new are bounded (forged stream cost)', () => {
+    // Two blocks; many different sequence numbers whose mix is the same row: all but the first are useless.
+    const s = sender(bytes(2, 5), 1);
+    const same: number[] = [];
+    const first = mixOf(ID, 0, 2);
+    for (let seq = 0; same.length < L.uselessMax + 50 && seq < L.seqMax; seq++) {
+      const m = mixOf(ID, seq, 2);
+      if (m.length === first.length && m.every((w, i) => w === first[i])) same.push(seq);
+    }
+    expect(same.length).toBeGreaterThan(L.uselessMax + 2);
+    const r = receiver();
+    let refused = -1;
+    same.forEach((seq, i) => {
+      const out = r.add(frame(s, seq));
+      if (!out.ok && refused < 0) {
+        refused = i;
+        expect(out.reason).toBe('too-many-useless-frames');
+      }
+    });
+    expect(refused).toBe(L.uselessMax + 1);
+  });
+
   it('the receiver refuses frames beyond its frame budget', () => {
     const s = sender(bytes(400, 9), 1);
     const r = createFountainReceiver({ appId: APP, framesMax: 50 });

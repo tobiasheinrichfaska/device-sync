@@ -229,7 +229,7 @@ not keep the others running. `mediaErrorCode` reads only the `name` of the error
 
 `cameraSource` polls a `FrameReader` supplied by the app at `intervalMs` (default 100, at least 10) and
 passes on only frames that `readCameraFrame` accepts: integer `width` and `height` from 1 to 4 096 and
-exactly `width * height * 4` bytes in a `Uint8ClampedArray`. `microphoneSource` passes on only buffers that
+exactly `width * height * 4` bytes in a `Uint8ClampedArray`. A frame reader or frame handler that throws never escapes the timer callback and never stops the polling; the optional `onProblem` callback is told `read-failed` or `handler-failed` (not a start result). `readSamples` returns a copy of the buffer it accepts. `microphoneSource` passes on only buffers that
 `readSamples` accepts: a `Float32Array` of 1 to 1 048 576 finite values in [-1, 1] at 8 000 to 192 000 Hz.
 
 Permissions and secure contexts: `getUserMedia` needs HTTPS (or localhost); the prompt and its text belong to

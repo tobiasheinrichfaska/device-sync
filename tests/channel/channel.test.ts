@@ -564,3 +564,36 @@ describe('the envelope body', () => {
     }
   });
 });
+
+describe('channel names that are members of Object.prototype', () => {
+  it('open without throwing, and honest envelopes of the same batch still open', async () => {
+    const s = await setup();
+    const names = ['constructor', '__proto__', 'toString', 'hasOwnProperty'];
+    const envelopes: Envelope[] = [];
+    for (const name of names) {
+      const sealed = await sealChannel({
+        appId: APP,
+        author: { device: s.archive.id, signing: s.archive.keys.signing.privateKey },
+        channel: name,
+        replica: times(s.archive.id, 2),
+        readers: [s.c.intro.dh],
+        day: DAY,
+        random: rand,
+      });
+      if (!sealed.ok) throw new Error(sealed.reason);
+      envelopes.push(...sealed.envelopes);
+    }
+    const honest = await seal(s, times(s.archive.id, 1), [s.c.intro.dh]);
+    if (!honest.ok) throw new Error(honest.reason);
+    envelopes.push(...honest.envelopes);
+    const opened = await openChannel(
+      openParams(s, envelopes, { mayWrite: (d) => d === s.archive.id }),
+    );
+    expect(opened.rejected).toEqual([]);
+    expect(opened.taken.map((t) => t.channel).sort()).toEqual([CH, ...names].sort());
+    for (const name of names) {
+      const own = Object.getOwnPropertyDescriptor(opened.replicas, name);
+      expect(own?.value?.collections.times?.t1?.fields.text?.value, name).toBe('x1');
+    }
+  });
+});

@@ -89,6 +89,7 @@ describe('refusals told apart: blocked is not expired, not "new version needed",
     expect(enrolAnew.sort()).toEqual(['zugang-abgelaufen', 'zugang-ungueltig']);
     expect(LOCAL_KINDS['no-credentials'].class).toBe('reenrol');
     expect(LOCAL_KINDS['key-missing'].class).toBe('reenrol');
+    expect(LOCAL_KINDS.superseded.class).not.toBe('reenrol');
     expect(LOCAL_KINDS['blocked-mark'].class).toBe('fatal');
   });
 

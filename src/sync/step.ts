@@ -548,7 +548,7 @@ async function run(
     }
   }
   for (const [device, list] of state.outbox) {
-    const keep = list.filter((q) => now - q.queuedMs < (q.ttlMs ?? lim.outboxMs));
+    const keep = list.filter((q) => !elapsed(now, q.queuedMs, q.ttlMs ?? lim.outboxMs));
     for (let i = keep.length; i < list.length; i += 1) note('outbox-expired', device);
     if (keep.length === 0) state.outbox.delete(device);
     else state.outbox.set(device, keep);

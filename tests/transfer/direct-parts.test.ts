@@ -499,6 +499,8 @@ describe('network reading', () => {
     expect(addressKind('172.32.0.1')).toEqual({ family: 'ipv4', scope: 'public' });
     expect(addressKind('fe80::1')).toEqual({ family: 'ipv6', scope: 'local' });
     expect(addressKind('2001:db8::1')).toEqual({ family: 'ipv6', scope: 'public' });
+    expect(addressKind('0:0:0:0:0:0:0:1')).toEqual({ family: 'ipv6', scope: 'local' });
+    expect(addressKind('FD00::1')).toEqual({ family: 'ipv6', scope: 'local' });
     expect(addressKind('abc-def.local')).toEqual({ family: 'mdns', scope: 'local' });
     expect(addressKind('999.1.1.1')).toBeUndefined();
     expect(addressKind('example.org')).toBeUndefined();
@@ -608,5 +610,41 @@ describe('network reading', () => {
         { id: 'R', candidateType: 'host' },
       ]),
     ).toBeUndefined();
+  });
+});
+
+describe('addressKind: mapped, leading-zero and malformed addresses', () => {
+  it('classifies IPv4-mapped IPv6 by the embedded IPv4 address', () => {
+    for (const a of [
+      '::ffff:192.168.1.5',
+      '::ffff:127.0.0.1',
+      '::ffff:c0a8:0105',
+      '[::FFFF:10.0.0.1]',
+    ])
+      expect(addressKind(a), a).toEqual({ family: 'ipv6', scope: 'local' });
+    for (const a of ['::ffff:8.8.8.8', '::ffff:0808:0808'])
+      expect(addressKind(a), a).toEqual({ family: 'ipv6', scope: 'public' });
+  });
+  it('refuses leading-zero octets and malformed IPv6', () => {
+    for (const a of [
+      '010.0.0.1',
+      '1.2.3',
+      '1.2.3.4.5',
+      '256.1.1.1',
+      '::::',
+      '1:2',
+      '1::2::3',
+      '1:2:3:4:5:6:7:8:9',
+      '1:2:3:4:5:6:7::8',
+      '12345::1',
+      ':1:2:3:4:5:6:7',
+      '::ffff:1.2.3',
+      '::ffff:01.2.3.4',
+      '1.2.3.4:5',
+      '',
+    ])
+      expect(addressKind(a), a).toBeUndefined();
+    expect(addressKind('1:2:3:4:5:6:7:8')).toEqual({ family: 'ipv6', scope: 'public' });
+    expect(addressKind('::')).toEqual({ family: 'ipv6', scope: 'local' });
   });
 });

@@ -398,8 +398,10 @@ with losses, duplicates, reordering, lost collect answers, forged `from` and clo
 asserts that the three devices converge, with no refusals.
 
 A clock set back ends a wait instead of stalling it: a round, a snapshot wait, an idle pause and the
-`retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`). The
-rate windows (asks, snapshot attempts) and the outbox lifetime still count a negative elapsed time as
+`retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`), and so
+does a queued frame whose queue time lies in the future of the clock (it expires as `outbox-expired`, so
+it does not count against the outbox bound for ever). The
+rate windows (asks, snapshot attempts) still count a negative elapsed time as
 inside the window, so they last at most as long as the step back. A device removed while a step runs gets
 only the notice from that step's drain, never queued sync content. In an exchange file the main part is
 taken first and the trust is derived again from it, so a set part signed by a device the same file

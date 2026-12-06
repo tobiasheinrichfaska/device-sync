@@ -22,3 +22,36 @@ describe('seal failure', () => {
     expect(await b.open(ok.text)).toMatchObject({ ok: true });
   });
 });
+
+describe('seal failure while other seals are in flight', () => {
+  it('never reuses a number: only the newest counter is given back', async () => {
+    const { a } = await connect(PA, PB);
+    const real = crypto.subtle.encrypt.bind(crypto.subtle);
+    let failA!: (e: Error) => void;
+    let calls = 0;
+    vi.spyOn(crypto.subtle, 'encrypt').mockImplementation(((...args: Parameters<typeof real>) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<ArrayBuffer>((_, reject) => {
+          failA = reject;
+        });
+      }
+      return real(...args);
+    }) as typeof crypto.subtle.encrypt);
+    const pa = a.seal(text('A')); // number 0, stays in flight
+    const pb = a.seal(text('B')); // number 1
+    const rb = await pb;
+    expect(a.sent).toBe(2);
+    failA(new Error('boom'));
+    expect(await pa).toMatchObject({ ok: false, reason: 'seal-failed' });
+    const rc = await a.seal(text('C'));
+    const rd = await a.seal(text('D'));
+    const texts: string[] = [];
+    for (const r of [rb, rc, rd]) {
+      if (!r.ok) throw new Error(r.reason);
+      texts.push(r.text);
+    }
+    expect(new Set(texts.map((t) => (JSON.parse(t) as { n: number }).n)).size).toBe(3);
+    expect(a.sent).toBe(4);
+  });
+});

@@ -163,6 +163,8 @@ export interface CameraSourceOptions {
   readonly intervalMs?: number;
   /** `user` or `environment` (default `environment`). */
   readonly facingMode?: 'user' | 'environment';
+  /** Told when a poll went wrong; polling goes on either way (the callback itself is also contained). */
+  readonly onProblem?: (code: 'read-failed' | 'handler-failed') => void;
 }
 
 /** A camera that polls a frame reader. Frames that `readCameraFrame` refuses are dropped. */
@@ -177,11 +179,30 @@ export function cameraSource(o: CameraSourceOptions): CameraSource {
       let live = true;
       const next = (): void => {
         if (!live) return;
+        const report = (code: 'read-failed' | 'handler-failed'): void => {
+          try {
+            o.onProblem?.(code);
+          } catch {
+            // a throwing report must not end the polling either
+          }
+        };
         try {
-          const frame = readCameraFrame(reader.read());
-          if (frame) emit(frame);
+          let frame: FrameLike | undefined;
+          try {
+            frame = readCameraFrame(reader.read());
+          } catch {
+            report('read-failed');
+          }
+          if (frame) {
+            try {
+              emit(frame);
+            } catch {
+              report('handler-failed');
+            }
+          }
         } finally {
-          // A reader or a handler that throws must not end the polling for good.
+          // Nothing escapes the timer callback, and a reader or handler that throws must not end the
+          // polling for good.
           if (live) handle = o.timers.set(next, interval);
         }
       };
@@ -229,7 +250,7 @@ export function readCameraFrame(x: unknown): FrameLike | undefined {
   return { width, height, data };
 }
 
-/** Strict reader of audio samples: 1 to `samplesMax` finite values in [-1, 1], rate 8000 to 192000 Hz. */
+/** Strict reader of audio samples (returns a copy: the caller may reuse its buffer): 1 to `samplesMax` finite values in [-1, 1], rate 8000 to 192000 Hz. */
 export function readSamples(x: unknown, sampleRate: unknown): Float32Array | undefined {
   if (!(x instanceof Float32Array) || x.length < 1 || x.length > BROWSER_LIMITS.samplesMax)
     return undefined;
@@ -243,5 +264,5 @@ export function readSamples(x: unknown, sampleRate: unknown): Float32Array | und
     const v = x[i] as number;
     if (!Number.isFinite(v) || v < -1 || v > 1) return undefined;
   }
-  return x;
+  return x.slice();
 }

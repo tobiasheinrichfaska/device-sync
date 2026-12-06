@@ -623,6 +623,12 @@ certificate, signs every request of a certificate, `renew` and `renewIfDue` rene
 from an old access to a certificate, `negotiate` finds the revision, `invite`, `devices` and `block` are the new
 calls, and a certificate whose key is not the signer's is refused locally (`key-missing`, class `reenrol`).
 
+**Superseded renewal.** `renew` and `upgrade` store their answer only while the store still holds the credential the
+request used. When another enrolment, renewal, block mark or `forget()` changed it meanwhile, nothing is overwritten and the
+call answers the local kind `superseded` (class `retry`, not `reenrol`: the device is healthy; use what is stored now,
+or end). A store write of this client still in flight counts as a change; a write by another tab or process between
+the read and the write is not noticed (the store has no compare-and-set).
+
 **Blocked.** A `gesperrt` answer to a request that carried this device's own current credential makes the
 client store a blocked mark in the credential store (it replaces the credentials) and call `onBlocked` once;
 the same when the relay confirms that this device blocked itself. It never happens for a network failure, a

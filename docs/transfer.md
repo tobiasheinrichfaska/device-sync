@@ -132,52 +132,53 @@ still waits there.
 
 ## Limits
 
-| Name               | Value      | Meaning                                                                   |
-| ------------------ | ---------- | ------------------------------------------------------------------------- |
-| `frameVersion`     | 1          | Fountain frame: version octet                                             |
-| `frameHeaderBytes` | 19         | Header: version 1, transfer id 4, sequence 4, blocks 2, length 4, check 4 |
-| `frameCheckBytes`  | 4          | Trailer: the check value over everything before it                        |
-| `blockBytesMax`    | 2_048      | Largest block (fits a QR code at the lowest correction level)             |
-| `blocksMax`        | 1_024      | Most blocks of one payload                                                |
-| `payloadMax`       | 1_048_576  | Largest payload of one transfer                                           |
-| `seqMax`           | 1_000_000  | Highest frame sequence number                                             |
-| `frameBytesMax`    | 2_071      | Largest frame in octets                                                   |
-| `frameCharsMax`    | 2_762      | Largest frame as base64url text                                           |
-| `framesMax`        | 100_000    | Frames one receiver looks at per transfer before it refuses more          |
-| `seenMax`          | 16_384     | Sequence numbers one receiver remembers                                   |
-| `toneMessageMax`   | 16         | Tone message: most payload octets                                         |
-| `toneCheckBytes`   | 2          | Tone message: octets of check value                                       |
-| `toneSymbolsMax`   | 4_096      | Tone listener: most analysis frames kept                                  |
-| `textCharsMax`     | 11_000     | Most characters of one offer or answer text                               |
-| `sdpCharsMax`      | 8_192      | Most characters of one description                                        |
-| `sdpLinesMax`      | 200        | Most lines of a description                                               |
-| `sdpLineCharsMax`  | 512        | Longest line of a description                                             |
-| `chunkHeaderBytes` | 9          | Data channel chunk: version 1, message id 4, index 2, count 2             |
-| `chunkBytes`       | 16_384     | Largest data channel message                                              |
-| `messageBytesMax`  | 4_194_304  | Largest message sent over the data channel                                |
-| `inboxMax`         | 256        | Unread messages a connection buffers                                      |
-| `inboxBytesMax`    | 16_777_216 | Bytes of the unread messages together                                     |
-| `statsMax`         | 500        | Entries of `getStats()` the path reader looks at                          |
-| `highWaterBytes`   | 1_048_576  | A sender waits while more than this is buffered                           |
-| `lowWaterBytes`    | 262_144    | The buffer level that wakes a waiting sender                              |
+| Name               | Value      | Meaning                                                                     |
+| ------------------ | ---------- | --------------------------------------------------------------------------- |
+| `frameVersion`     | 1          | Fountain frame: version octet                                               |
+| `frameHeaderBytes` | 19         | Header: version 1, transfer id 4, sequence 4, blocks 2, length 4, check 4   |
+| `frameCheckBytes`  | 4          | Trailer: the check value over everything before it                          |
+| `blockBytesMax`    | 2_048      | Largest block (fits a QR code at the lowest correction level)               |
+| `blocksMax`        | 1_024      | Most blocks of one payload                                                  |
+| `payloadMax`       | 1_048_576  | Largest payload of one transfer                                             |
+| `seqMax`           | 1_000_000  | Highest frame sequence number                                               |
+| `frameBytesMax`    | 2_071      | Largest frame in octets                                                     |
+| `frameCharsMax`    | 2_762      | Largest frame as base64url text                                             |
+| `framesMax`        | 100_000    | Frames one receiver looks at per transfer before it refuses more            |
+| `uselessMax`       | 4_096      | Frames per transfer that bring nothing new before the receiver refuses more |
+| `seenMax`          | 16_384     | Sequence numbers one receiver remembers                                     |
+| `toneMessageMax`   | 16         | Tone message: most payload octets                                           |
+| `toneCheckBytes`   | 2          | Tone message: octets of check value                                         |
+| `toneSymbolsMax`   | 4_096      | Tone listener: most analysis frames kept                                    |
+| `textCharsMax`     | 11_000     | Most characters of one offer or answer text                                 |
+| `sdpCharsMax`      | 8_192      | Most characters of one description                                          |
+| `sdpLinesMax`      | 200        | Most lines of a description                                                 |
+| `sdpLineCharsMax`  | 512        | Longest line of a description                                               |
+| `chunkHeaderBytes` | 9          | Data channel chunk: version 1, message id 4, index 2, count 2               |
+| `chunkBytes`       | 16_384     | Largest data channel message                                                |
+| `messageBytesMax`  | 4_194_304  | Largest message sent over the data channel                                  |
+| `inboxMax`         | 256        | Unread messages a connection buffers                                        |
+| `inboxBytesMax`    | 16_777_216 | Bytes of the unread messages together                                       |
+| `statsMax`         | 500        | Entries of `getStats()` the path reader looks at                            |
+| `highWaterBytes`   | 1_048_576  | A sender waits while more than this is buffered                             |
+| `lowWaterBytes`    | 262_144    | The buffer level that wakes a waiting sender                                |
 
 ## Codes
 
-| Where                    | Codes                                                                                                                           |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `createFountainSender`   | `bad-app-id`, `bad-payload`, `too-large`, `bad-transfer-id`, `bad-block-size`; `frame(seq)`: `bad-seq`                          |
-| `parseFrame`, `add`      | `too-short`, `too-long`, `bad-version`, `bad-check` (also another app), `bad-blocks`, `bad-text` (text form), `too-many-frames` |
-| `createFountainReceiver` | `bad-app-id`, `bad-config`                                                                                                      |
-| `payload()`              | `incomplete`                                                                                                                    |
-| `add` outcomes           | `new`, `redundant`, `repeat`, `other-transfer`, `done`, `check-failed` (these are values, not failures)                         |
-| tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples`, `not-found`                                                 |
-| direct texts             | `bad-app-id`, `not-text`, `too-long`, `bad-marker`, `bad-format`, `bad-role`, `bad-session`, `bad-sdp`                          |
-| handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`                                                                      |
-| handshake failures       | `offer-timeout`, `gather-timeout`, `answer-timeout`, `connect-timeout`, `ice-failed`, `channel-closed`, `setup-failed`          |
-| `createDirect`           | `bad-app-id`, `bad-config`, `bad-session`, `bad-stun`                                                                           |
-| `DirectConnection`       | `bad-state`, `no-candidates`, `closed`, `timeout` (a read that waited too long), `not-open`, `send-failed`, `send-timeout`      |
-| chunks                   | `bad-message`, `bad-id`, `too-large`, `bad-chunk`, `out-of-order`, `mismatch`                                                   |
-| `closeReason()`          | `cancelled`, `protocol`, `overflow`, `peer-closed`                                                                              |
+| Where                    | Codes                                                                                                                                                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createFountainSender`   | `bad-app-id`, `bad-payload`, `too-large`, `bad-transfer-id`, `bad-block-size`; `frame(seq)`: `bad-seq`                                                     |
+| `parseFrame`, `add`      | `too-short`, `too-long`, `bad-version`, `bad-check` (also another app), `bad-blocks`, `bad-text` (text form), `too-many-frames`, `too-many-useless-frames` |
+| `createFountainReceiver` | `bad-app-id`, `bad-config`                                                                                                                                 |
+| `payload()`              | `incomplete`                                                                                                                                               |
+| `add` outcomes           | `new`, `redundant`, `repeat`, `other-transfer`, `done`, `check-failed` (these are values, not failures)                                                    |
+| tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples`, `not-found`                                                                            |
+| direct texts             | `bad-app-id`, `not-text`, `too-long`, `bad-marker`, `bad-format`, `bad-role`, `bad-session`, `bad-sdp`                                                     |
+| handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`                                                                                                 |
+| handshake failures       | `offer-timeout`, `gather-timeout`, `answer-timeout`, `connect-timeout`, `ice-failed`, `channel-closed`, `setup-failed`                                     |
+| `createDirect`           | `bad-app-id`, `bad-config`, `bad-session`, `bad-stun`                                                                                                      |
+| `DirectConnection`       | `bad-state`, `no-candidates`, `closed`, `timeout` (a read that waited too long), `not-open`, `send-failed`, `send-timeout`                                 |
+| chunks                   | `bad-message`, `bad-id`, `too-large`, `bad-chunk`, `out-of-order`, `mismatch`                                                                              |
+| `closeReason()`          | `cancelled`, `protocol`, `overflow`, `peer-closed`                                                                                                         |
 
 ## What was not done
 

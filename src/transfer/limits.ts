@@ -20,6 +20,8 @@ export const TRANSFER_LIMITS = {
   frameCharsMax: 2_762,
   /** Frames one receiver looks at per transfer before it refuses more. */
   framesMax: 100_000,
+  /** Frames per transfer that bring nothing new (dependent on the rows held) before the receiver refuses more: bounds the elimination work a forged stream can cost. */
+  uselessMax: 4_096,
   /** Sequence numbers one receiver remembers (to tell a repeat from a useless frame). */
   seenMax: 16_384,
   /** Tone message: most payload octets. */

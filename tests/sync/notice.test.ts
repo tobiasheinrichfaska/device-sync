@@ -423,4 +423,13 @@ describe('time of the notice and of the rounds (audit 2, 5)', () => {
     expect(totals(a.state)['round-timeout']).toBeGreaterThan(0);
     expect(sp.round?.startedMs ?? 0).toBeLessThanOrEqual(w.now());
   });
+
+  it('a queued frame that was queued in the future of a clock set back expires at the next step', async () => {
+    const { w, a, b } = await trio();
+    const frame = { frames: ['x'], queuedMs: w.now() + 10_000_000, next: 0 } as unknown as never;
+    a.state.outbox.set(b.id, [frame]);
+    await step(w, a);
+    expect(totals(a.state)['outbox-expired']).toBeGreaterThan(0);
+    expect(a.state.outbox.get(b.id)?.includes(frame) ?? false).toBe(false);
+  });
 });
