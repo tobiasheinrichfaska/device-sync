@@ -47,18 +47,22 @@ import {
   type Mailbox,
 } from '../post/index.ts';
 import {
+  catchUp,
   emptyReplica,
   insertSignatures,
+  needsSnapshot,
   onSyncMessage,
   receiveJudged,
   seen,
   signOwnChanges,
+  snapshot as makeSnapshot,
   startSession,
   type ApprovalOptions,
   type JudgeOptions,
   type Limits as LogLimits,
   type Replica,
   type SessionOptions,
+  type Snapshot,
   type SyncMessage,
   type VersionVector,
 } from '../log/index.ts';
@@ -86,8 +90,17 @@ import {
   type SetPeerState,
   type SyncState,
 } from './state.ts';
-import type { PostConfig, SetConfig, SyncHeld } from './sets.ts';
-import { isSetName, looksLikePacket, readPacket, writePacket, writePostPacket } from './wire.ts';
+import type { PostConfig, SetConfig, SnapshotConfig, SyncHeld } from './sets.ts';
+import {
+  isSetName,
+  looksLikePacket,
+  readPacket,
+  writeBehindPacket,
+  writePacket,
+  writePostPacket,
+  writeSnapshotPacket,
+  writeWantPacket,
+} from './wire.ts';
 
 /** What the step needs from the relay client (a `RelayClient` is one; a test may wrap it). */
 export type SyncRelay = Pick<RelayClient, 'deviceId' | 'collectAll' | 'drop'>;
@@ -120,6 +133,22 @@ export interface SyncConfig {
   readonly sets?: Readonly<Record<string, SetConfig>>;
   /** Envelope traffic: with it the mailbox travels with the sync (`held.mailbox`); without it none does. */
   readonly post?: PostConfig;
+  /**
+   * Snapshot catch-up for a device that is far behind peers that pruned their logs (`needsSnapshot`,
+   * `Replica.base`). Off without it. With it this device answers a `want` with a snapshot of its own
+   * replica, asks for one when a peer says its stand is below the peer's base, and takes one only from
+   * a peer `trustProducer` accepts.
+   */
+  readonly snapshot?: SnapshotConfig;
+}
+
+/** A replica that started from (or moved forward with) a peer's snapshot at a step. */
+export interface CaughtUp {
+  readonly set: string;
+  /** The producer: the trusted peer that sent it. */
+  readonly from: string;
+  /** Retained changes the replica did not hold and took in. */
+  readonly added: number;
 }
 
 export interface SyncEvent {
@@ -165,6 +194,8 @@ export interface SyncReport {
   readonly dropped: Readonly<Record<string, number>>;
   /** Files of trusted devices that are not sync packets. */
   readonly passed: readonly PassedFile[];
+  /** Snapshots taken at this step (a refused one is a `snapshot-refused` event with the reason). */
+  readonly caughtUp: readonly CaughtUp[];
   /** Envelopes that came into the mailbox at this step (open the ones for this device: `openChannel`). */
   readonly received: readonly Envelope[];
   /** Envelopes dropped from the mailbox at this step because an allowed receipt covered them. */
@@ -259,6 +290,10 @@ async function run(
 ): Promise<SyncResult> {
   const { appId, dataSet } = cfg.trust;
   const lim = resolveSyncLimits(cfg.limits);
+  // how long an asker waits for a snapshot: the longest one it takes (frames over steps at the cadence) plus a round
+  const snapWaitMs =
+    Math.ceil(lim.maxSnapshotFrames / Math.max(1, lim.maxDropsPerStep)) * lim.snapshotCadenceMs +
+    lim.roundMs;
   const ownRelay = await cfg.relay.deviceId();
   if (ownRelay === undefined) return { ok: false, reason: 'not-enrolled' };
   const own = cfg.own;
@@ -289,6 +324,8 @@ async function run(
     ...cfg.log,
     maxSessionChanges: changes,
     maxSessionChars: chars,
+    maxSnapshotChars: lim.maxSnapshotChars,
+    maxSnapshotChanges: lim.maxSnapshotChanges,
   });
   const optionsFor = (approval: ApprovalOptions | undefined): SessionOptions => ({
     limits: roundLimits(lim.answerChanges, lim.answerChars),
@@ -406,6 +443,8 @@ async function run(
   let framesSent = 0;
   let messagesSent = 0;
   const passed: PassedFile[] = [];
+  const caughtUp: CaughtUp[] = [];
+  let snapshotsJudged = 0;
   let present: readonly string[] = [];
   let notice: NoticeVerdict | undefined;
   const noticesJudged = new Map<string, number>();
@@ -446,6 +485,7 @@ async function run(
       messagesSent,
       dropped,
       passed,
+      caughtUp,
       received,
       acknowledged,
       events,
@@ -497,6 +537,10 @@ async function run(
         sp.endedMs = now;
         note('round-timeout', device);
       }
+      if (sp.snapWait && now - sp.snapWait.startedMs >= snapWaitMs) {
+        sp.snapWait = undefined;
+        note('round-timeout', device, 'snapshot');
+      }
     }
     if (p.post.round && now - p.post.round.startedMs >= lim.roundMs) {
       p.post.round = undefined;
@@ -505,7 +549,7 @@ async function run(
     }
   }
   for (const [device, list] of state.outbox) {
-    const keep = list.filter((q) => now - q.queuedMs < lim.outboxMs);
+    const keep = list.filter((q) => now - q.queuedMs < (q.ttlMs ?? lim.outboxMs));
     for (let i = keep.length; i < list.length; i += 1) note('outbox-expired', device);
     if (keep.length === 0) state.outbox.delete(device);
     else state.outbox.set(device, keep);
@@ -599,12 +643,24 @@ async function run(
       if (passed.length < lim.maxPassedPerStep) passed.push({ from: peer.device, file });
       return;
     }
-    const packet = readPacket(appId, opened.payload, parseOptions, postCfg?.limits);
+    const packet = readPacket(
+      appId,
+      opened.payload,
+      parseOptions,
+      postCfg?.limits,
+      (set, round) => state.peers.get(peer.device)?.sets.get(set)?.snapWait?.id === round,
+    );
     if (!packet) return note('bad-packet', peer.device);
+    if (packet.kind === 'stale-snapshot') return note('stale-round', peer.device);
     if (packet.kind === 'post') return takePost(peer, packet.round, transfer, packet.text);
     const ctx = ctxs.get(packet.set);
     if (!ctx) return note('unknown-set', peer.device);
     if (!may(ctx, peer)) return note('set-not-allowed', peer.device);
+    if (packet.kind === 'behind') return takeBehind(ctx, peer, packet.round);
+    if (packet.kind === 'want') return answerWant(ctx, peer, packet.round, packet.vector);
+    if (packet.kind === 'snapshot') {
+      return takeSnapshot(ctx, peer, packet.round, packet.snapshot);
+    }
     const m = packet.message;
     if (m.t === 'stand') return answerAsk(ctx, peer, packet.round, m);
     if (m.t === 'changes') {
@@ -686,6 +742,9 @@ async function run(
         );
       }
       const packets = answer.send.map((msg) => writePacket(appId, roundId, ctx.name, msg));
+      // a peer whose stand is below our base cannot be served by changes: tell it (it may ask for a snapshot)
+      const behind = cfg.snapshot ? needsSnapshot(ctx.replica, ask.vector) : [];
+      if (behind.length > 0) packets.unshift(writeBehindPacket(appId, roundId, ctx.name, behind));
       const estimate = packets.reduce(
         (n, p) => n + estimateFrames(p.length, FRAMING_LIMITS.partBytes),
         0,
@@ -698,6 +757,94 @@ async function run(
       chars = Math.max(1, chars >> 1);
     }
     note('answer-too-large', peer.device);
+  }
+
+  // ── snapshot catch-up ───────────────────────────────────────────────────────────────────────
+
+  /** The peer answered our ask and says our stand is below its base: remember to ask for a snapshot. */
+  function takeBehind(ctx: SetCtx, peer: Peer, roundId: string): void {
+    if (!cfg.snapshot) return note('snapshot-disabled', peer.device);
+    const ps = state.peers.get(peer.device)?.sets.get(ctx.name);
+    if (!ps || ps.lastAsk !== roundId) return note('stale-round', peer.device, 'behind');
+    ps.wantSnapshot = true;
+  }
+
+  /** A trusted peer asks for a snapshot: made only when its own stand really is below our base. */
+  async function answerWant(
+    ctx: SetCtx,
+    peer: Peer,
+    roundId: string,
+    vector: VersionVector,
+  ): Promise<void> {
+    if (!cfg.snapshot) return note('snapshot-disabled', peer.device);
+    const ps = setPeer(state, peer.device, ctx.name);
+    if (ps.answered.includes(roundId)) return note('duplicate-ask', peer.device);
+    if (ps.snapMadeMs !== undefined && now - ps.snapMadeMs < lim.snapshotWindowMs) {
+      return note('snapshot-rate-limited', peer.device);
+    }
+    if (needsSnapshot(ctx.replica, vector).length === 0) {
+      return note('ignored-message', peer.device, 'want');
+    }
+    ps.answered.push(roundId);
+    if (ps.answered.length > lim.rememberedAsks) ps.answered.shift();
+    const made = await makeSnapshot(ctx.replica, {
+      appId,
+      dataSet: ctx.name,
+      signingKey: own.keys.signing.privateKey,
+      limits: {
+        ...cfg.log,
+        maxSnapshotChars: lim.maxSnapshotChars,
+        maxSnapshotChanges: lim.maxSnapshotChanges,
+      },
+    });
+    if (!made.ok) {
+      return note(
+        made.reason === 'too-large' ? 'snapshot-too-large' : 'snapshot-refused',
+        peer.device,
+        made.reason,
+      );
+    }
+    const packet = writeSnapshotPacket(appId, roundId, ctx.name, made.snapshot);
+    if (packet.length > lim.maxSnapshotChars) return note('snapshot-too-large', peer.device);
+    // the window is charged only for a snapshot that was queued
+    if (await sealAndQueue(peer, [packet], lim.maxSnapshotFrames, false, true)) {
+      ps.snapMadeMs = now;
+    }
+  }
+
+  /** A snapshot from a peer, in the round of our `want`: `catchUp` judges it; nothing changes on a refusal. */
+  async function takeSnapshot(
+    ctx: SetCtx,
+    peer: Peer,
+    roundId: string,
+    snap: Snapshot,
+  ): Promise<void> {
+    if (!cfg.snapshot) return note('snapshot-disabled', peer.device);
+    const ps = state.peers.get(peer.device)?.sets.get(ctx.name);
+    if (!ps?.snapWait || ps.snapWait.id !== roundId) return note('stale-round', peer.device);
+    if (snap.producer !== peer.device || snap.set !== ctx.name) {
+      return note('snapshot-refused', peer.device, 'wrong-producer');
+    }
+    // over the per-step cap the wait stays: the peer's snapshot is not lost for a window, it is judged later
+    if (snapshotsJudged >= lim.maxSnapshotsPerStep) {
+      return note('snapshot-rate-limited', peer.device);
+    }
+    ps.snapWait = undefined;
+    snapshotsJudged += 1;
+    const hook = ctx.options.approval?.hook;
+    const result = await catchUp(ctx.replica, snap, {
+      limits: parseOptions.limits,
+      deviceId: valid.deviceId,
+      judge: ctx.judged,
+      trustProducer: cfg.snapshot.trustProducer,
+      ...(hook ? { approval: hook } : {}),
+    });
+    if (!result.ok) return note('snapshot-refused', peer.device, result.reason);
+    ctx.replica = result.replica;
+    applied += result.added;
+    caughtUp.push({ set: ctx.name, from: peer.device, added: result.added });
+    ps.again = true;
+    await refresh();
   }
 
   // ── envelope traffic ────────────────────────────────────────────────────────────────────────
@@ -908,6 +1055,7 @@ async function run(
     packets: readonly Uint8Array[],
     maxFrames: number,
     isNotice = false,
+    spread = false,
   ): Promise<boolean> {
     const queued: Queued[] = [];
     let total = 0;
@@ -940,11 +1088,22 @@ async function run(
       note('answer-too-large', peer.device);
       return false;
     }
+    // a long message goes out over several steps: it lives that long, or is not made at all
+    let ttlMs: number | undefined;
+    if (spread) {
+      const span = Math.ceil(total / Math.max(1, lim.maxDropsPerStep)) * lim.snapshotCadenceMs;
+      if (span > FRAMING_LIMITS.holdMs) {
+        note('answer-too-large', peer.device, 'cadence');
+        return false;
+      }
+      ttlMs = Math.max(lim.outboxMs, span);
+    }
     if (queuedFrames(state, peer.device) + total > lim.maxQueuedFrames) {
       note('outbox-full', peer.device);
       return false;
     }
-    state.outbox.set(peer.device, [...(state.outbox.get(peer.device) ?? []), ...queued]);
+    const stamped = ttlMs === undefined ? queued : queued.map((q) => ({ ...q, ttlMs }));
+    state.outbox.set(peer.device, [...(state.outbox.get(peer.device) ?? []), ...stamped]);
     return true;
   }
 
@@ -956,6 +1115,23 @@ async function run(
         if (!presentIds.has(peer.relayId) || !may(ctx, peer)) continue;
         const ps: SetPeerState = setPeer(state, peer.device, ctx.name);
         if (ps.round) continue;
+        if (cfg.snapshot && ps.wantSnapshot && !ps.snapWait) {
+          ps.wantSnapshot = false;
+          if (ps.snapAskedMs === undefined || now - ps.snapAskedMs >= lim.snapshotWindowMs) {
+            const wantId = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join(
+              '',
+            );
+            const queued = await sealAndQueue(
+              peer,
+              [writeWantPacket(appId, wantId, ctx.name, ctx.replica.vector)],
+              lim.maxFramesPerAnswer,
+            );
+            if (queued) {
+              ps.snapWait = { id: wantId, startedMs: now };
+              ps.snapAskedMs = now;
+            }
+          }
+        }
         const due =
           ps.ahead ||
           ps.again ||
@@ -984,6 +1160,7 @@ async function run(
           seen: new Set(),
         };
         ps.round = round;
+        ps.lastAsk = id;
         ps.ahead = false;
         ps.again = false;
         ps.askedVector = here;

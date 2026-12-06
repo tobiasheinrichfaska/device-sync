@@ -7,14 +7,22 @@
 // answer; `done` is never sent); `post` is exactly a message text of "Mailbox". The reader is strict
 // (one member list per shape, duplicate keys refused, the message read by the log's or the post
 // layer's parser, set names of one spelling) and bounded before it parses. Never throws.
+// Three more shapes carry the snapshot catch-up (docs/sync.md, "Snapshot catch-up"), all with `m`, `r`, `s`:
+//   "behind":[<device>,...]   answerer to asker, in the asked round: your stand is below my base
+//   "want":<version vector>   asker to answerer, a new round: send me a snapshot (my stand is this)
+//   "snap":<snapshot>         answerer to asker, in the round of `want`
 import { hasDuplicateKeys } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
 import {
+  parseSnapshot,
   parseSyncMessage,
+  parseVector,
   resolveLimits,
   type ParseOptions,
+  type Snapshot,
   type SyncMessage,
+  type VersionVector,
 } from '../log/index.ts';
 import {
   maxMessageChars,
@@ -53,6 +61,42 @@ export function writePostPacket(appId: string, round: string, text: string): Uin
   return utf8.encode(`{"m":"${syncMark(appId)}","r":"${round}","post":${JSON.stringify(text)}}`);
 }
 
+/** The answerer tells the asker (in the asked round) that its stand is below the base for these devices. */
+export function writeBehindPacket(
+  appId: string,
+  round: string,
+  set: string,
+  devices: readonly string[],
+): Uint8Array {
+  return utf8.encode(
+    `{"m":"${syncMark(appId)}","r":"${round}","s":${JSON.stringify(set)},"behind":${JSON.stringify(devices)}}`,
+  );
+}
+
+/** The asker wants a snapshot; its own stand says what it lacks. */
+export function writeWantPacket(
+  appId: string,
+  round: string,
+  set: string,
+  vector: VersionVector,
+): Uint8Array {
+  return utf8.encode(
+    `{"m":"${syncMark(appId)}","r":"${round}","s":${JSON.stringify(set)},"want":${JSON.stringify(vector)}}`,
+  );
+}
+
+/** A snapshot (`JSON.stringify` of the object `snapshot` made) in the round of the `want` it answers. */
+export function writeSnapshotPacket(
+  appId: string,
+  round: string,
+  set: string,
+  snap: Snapshot,
+): Uint8Array {
+  return utf8.encode(
+    `{"m":"${syncMark(appId)}","r":"${round}","s":${JSON.stringify(set)},"snap":${JSON.stringify(snap)}}`,
+  );
+}
+
 export type Packet =
   | {
       readonly kind: 'log';
@@ -62,7 +106,26 @@ export type Packet =
       /** The message as read from the text: `receiveJudged` takes it again, strictly. */
       readonly raw: unknown;
     }
-  | { readonly kind: 'post'; readonly round: string; readonly text: string };
+  | { readonly kind: 'post'; readonly round: string; readonly text: string }
+  | {
+      readonly kind: 'behind';
+      readonly round: string;
+      readonly set: string;
+      readonly devices: readonly string[];
+    }
+  | {
+      readonly kind: 'want';
+      readonly round: string;
+      readonly set: string;
+      readonly vector: VersionVector;
+    }
+  | {
+      readonly kind: 'snapshot';
+      readonly round: string;
+      readonly set: string;
+      readonly snapshot: Snapshot;
+    }
+  | { readonly kind: 'stale-snapshot'; readonly round: string; readonly set: string };
 
 /** Whether the bytes begin like a packet of this app (a cheap look before the strict reader). */
 export function looksLikePacket(appId: string, bytes: Uint8Array): boolean {
@@ -71,17 +134,24 @@ export function looksLikePacket(appId: string, bytes: Uint8Array): boolean {
 }
 
 /** The most bytes of a packet a reader takes (one message of either exchange plus the frame around it). */
-export const maxPacketBytes = (options: ParseOptions, post?: Partial<PostLimits>): number =>
-  Math.max(
-    resolveLimits(options.limits).maxMessageChars * 4,
-    maxMessageChars(resolvePostLimits(post)) * 6,
-  ) + 256;
+export const maxPacketBytes = (options: ParseOptions, post?: Partial<PostLimits>): number => {
+  const limits = resolveLimits(options.limits);
+  return (
+    Math.max(
+      limits.maxMessageChars * 4,
+      maxMessageChars(resolvePostLimits(post)) * 6,
+      limits.maxSnapshotChars * 4,
+    ) + 256
+  );
+};
 
 export function readPacket(
   appId: string,
   bytes: unknown,
   options: ParseOptions = {},
   post?: Partial<PostLimits>,
+  /** Asked before the strict reading of a snapshot: false means nobody waits for it (`stale-snapshot`, not parsed). */
+  expectSnapshot?: (set: string, round: string) => boolean,
 ): Packet | undefined {
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) return undefined;
   if (bytes.length > maxPacketBytes(options, post) || !looksLikePacket(appId, bytes)) {
@@ -102,6 +172,29 @@ export function readPacket(
     return readPostMessage(appId, raw.post, post)
       ? { kind: 'post', round: raw.r, text: raw.post }
       : undefined;
+  }
+  if (hasMembers(raw, ['m', 'r', 's', 'behind'])) {
+    if (!isSetName(raw.s) || !Array.isArray(raw.behind)) return undefined;
+    const ok = options.deviceId ?? ((id: string) => id.length > 0 && id.length <= 64);
+    const devices = raw.behind as unknown[];
+    if (devices.length === 0 || devices.length > resolveLimits(options.limits).maxStandDevices) {
+      return undefined;
+    }
+    if (!devices.every((d) => typeof d === 'string' && ok(d))) return undefined;
+    return { kind: 'behind', round: raw.r, set: raw.s, devices: devices as string[] };
+  }
+  if (hasMembers(raw, ['m', 'r', 's', 'want'])) {
+    if (!isSetName(raw.s)) return undefined;
+    const vector = parseVector(raw.want, options);
+    return vector && { kind: 'want', round: raw.r, set: raw.s, vector };
+  }
+  if (hasMembers(raw, ['m', 'r', 's', 'snap'])) {
+    if (!isSetName(raw.s)) return undefined;
+    if (expectSnapshot && !expectSnapshot(raw.s, raw.r)) {
+      return { kind: 'stale-snapshot', round: raw.r, set: raw.s };
+    }
+    const snapshot = parseSnapshot(raw.snap, options);
+    return snapshot && { kind: 'snapshot', round: raw.r, set: raw.s, snapshot };
   }
   return undefined;
 }

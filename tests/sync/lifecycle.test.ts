@@ -6,9 +6,8 @@
 //
 // Not covered with a comment why: the meeting code and the invitation are not driven here (`world`
 // enters the devices into the list as a founder who met them in person; `tests/trust/invitation` and
-// `fullstack` cover the invitation), and the snapshot/catch-up is not wired into `syncOnce` (it is a
-// log-layer call the app makes itself; `tests/log/snapshot.test.ts`), so the offline step uses the
-// mailbox.
+// `fullstack` cover the invitation), and the offline step uses the
+// mailbox; the snapshot catch-up of a fresh device has its own small world in the last step.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { channelKeys, openChannel, sealChannel } from '../../src/channel/index.ts';
 import {
@@ -31,6 +30,7 @@ import {
   type SyncReport,
 } from '../../src/sync/index.ts';
 import { start } from '../lock/helpers.ts';
+import { scenario } from './helpers-snapshot.ts';
 import {
   APP,
   SET,
@@ -282,8 +282,23 @@ describe('three devices, a whole life', () => {
     expect(vk(c)).toBe(vk(a));
   });
 
-  it.skip('8. snapshot/catch-up of a fresh replica through the driver', () => {
-    // Not reachable through the public sync API: `snapshot`/`catchUp` are log-layer calls the app
-    // makes itself and `syncOnce` does not carry them (tests/log/snapshot.test.ts covers them).
+  it('8. a fresh device catches up through the driver from a peer that pruned its log', async () => {
+    // A small second world (the one above has lost B and has no spare device): A and B write, C starts
+    // from a snapshot of A, D is fresh and can only reach C. Details: tests/sync/snapshot.test.ts.
+    const s = await scenario();
+    expect(s.c.replica.base).toBeDefined();
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    for (let i = 0; i < 14; i += 1) {
+      for (const m of [s.c, s.d]) {
+        const res = await syncOnce(m.config, m.state, m.replica, s.w.now());
+        if (!res.ok) throw new Error(res.reason);
+        m.replica = res.replica;
+        m.reports.push(res.report);
+      }
+      s.w.advance(1000);
+    }
+    expect(notesOf(s.d)).toBe(s.expected);
+    expect(vk(s.d)).toBe(vk(s.c));
+    expect(s.d.reports.flatMap((r) => r.caughtUp)).toMatchObject([{ set: SET, from: s.c.id }]);
   });
 });

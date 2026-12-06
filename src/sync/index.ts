@@ -3,20 +3,24 @@ export {
   syncMark,
   isRoundId,
   isSetName,
+  writeBehindPacket,
   writePostPacket,
+  writeSnapshotPacket,
+  writeWantPacket,
   writePacket,
   readPacket,
   looksLikePacket,
   maxPacketBytes,
 } from './wire.ts';
 export type { Packet } from './wire.ts';
-export type { PostConfig, SetConfig, SyncHeld } from './sets.ts';
+export type { PostConfig, SetConfig, SnapshotConfig, SyncHeld } from './sets.ts';
 export { buildRoster } from './roster.ts';
 export type { Peer, Roster } from './roster.ts';
 export { newSyncState, totals, queuedFrames } from './state.ts';
 export type { SyncState } from './state.ts';
 export { syncOnce, queueFile, currentRoster } from './step.ts';
 export type {
+  CaughtUp,
   PassedFile,
   SyncConfig,
   SyncEvent,

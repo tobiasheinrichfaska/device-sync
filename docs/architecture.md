@@ -257,3 +257,5 @@ at the transport (only trusted peers, the sender is the key that opens the file,
 judges and merges, answers asks, asks present peers and drops bounded batches. Recipients come from the
 trust derivation; a removal stops outbound at once and is reported (`newlyRemoved`); `groupAdapter.ts` is
 the only file that touches the group layer.
+
+Threat model for the human security review (assets, attackers, hooks, per-layer table, non-protections, reviewer checklist): `docs/threat-model.md`.

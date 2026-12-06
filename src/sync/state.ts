@@ -36,6 +36,16 @@ export interface SetPeerState {
   askedVector?: string;
   /** When the last round ended (or failed). */
   endedMs?: number;
+  /** The id of the last ask this device sent (a `behind` hint is believed only for it). */
+  lastAsk?: string;
+  /** The peer said our stand is below its base: ask it for a snapshot when the window allows. */
+  wantSnapshot: boolean;
+  /** A snapshot asked for and not yet taken (or timed out). */
+  snapWait?: { readonly id: string; readonly startedMs: number } | undefined;
+  /** When this device last asked this peer for a snapshot of this set. */
+  snapAskedMs?: number;
+  /** When this device last made a snapshot of this set for this peer. */
+  snapMadeMs?: number;
 }
 
 /** A mailbox exchange with one peer (`postStart` / `postStep`), over the exchange's own view of the mailbox. */
@@ -69,6 +79,8 @@ export interface Queued {
   readonly notice?: true;
   readonly frames: readonly Uint8Array[];
   readonly queuedMs: number;
+  /** How long this message may wait for the relay (default `outboxMs`; a snapshot waits longer). */
+  readonly ttlMs?: number;
   next: number;
 }
 
@@ -122,7 +134,11 @@ export const peerState = (state: SyncState, device: string): PeerState => {
 export const setPeer = (state: SyncState, device: string, set: string): SetPeerState => {
   const peer = peerState(state, device);
   let p = peer.sets.get(set);
-  if (!p) peer.sets.set(set, (p = { asks: [], answered: [], ahead: false, again: false }));
+  if (!p)
+    peer.sets.set(
+      set,
+      (p = { asks: [], answered: [], ahead: false, again: false, wantSnapshot: false }),
+    );
   return p;
 };
 

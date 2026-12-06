@@ -1,0 +1,359 @@
+// Snapshot catch-up through `syncOnce` (docs/sync.md, "Snapshot catch-up"). A and B write and agree; C
+// started from a snapshot of A (it holds a pruned log, `Replica.base`); A and B go offline; D joins with
+// nothing and can only talk to C, which cannot serve it from its log: D asks for a snapshot. Real keys,
+// signatures and trust; the reference relay; a virtual clock; no timers.
+import { describe, expect, it } from 'vitest';
+import { sealFile } from '../../src/core/index.ts';
+import { needsSnapshot, snapshot, type Replica, type Snapshot } from '../../src/log/index.ts';
+import { queueFile, totals, writeSnapshotPacket } from '../../src/sync/index.ts';
+import { readPacket } from '../../src/sync/wire.ts';
+import {
+  APP,
+  SET,
+  chaotic,
+  freshRandom,
+  note,
+  notesOf,
+  prng,
+  rounds,
+  step,
+  text,
+  world,
+  type Member,
+} from './helpers.ts';
+import { scenario, trustC, type Scenario } from './helpers-snapshot.ts';
+import type { SetPeerState } from '../../src/sync/state.ts';
+import { setPeer } from '../../src/sync/state.ts';
+
+const vk = (r: Replica): string => JSON.stringify(Object.entries(r.vector).sort());
+
+/** C's packet to D, sealed by C's real keys, queued as if C had made it (a forgery of what C could send). */
+async function craft(s: Scenario, snap: Snapshot, round: string): Promise<void> {
+  const sealed = await sealFile({
+    appId: APP,
+    own: { device: s.c.id, agreement: s.c.keys.agreement },
+    to: { device: s.d.id, dh: s.d.intro.dh },
+    payload: writeSnapshotPacket(APP, round, SET, snap),
+    random: freshRandom(99)(12),
+  });
+  if (!sealed.ok) throw new Error(sealed.reason);
+  const q = queueFile(s.c.config, s.c.state, s.d.id, sealed.file, s.w.now());
+  if (!q.ok) throw new Error(q.reason);
+}
+
+/** Pretend D asked C for a snapshot with this round id. */
+function waiting(s: Scenario, id: string): SetPeerState {
+  const ps = setPeer(s.d.state, s.c.id, SET);
+  ps.snapWait = { id, startedMs: s.w.now() };
+  return ps;
+}
+
+const cSnapshot = async (s: Scenario): Promise<Snapshot> => {
+  const made = await snapshot(s.c.replica, {
+    appId: APP,
+    dataSet: SET,
+    signingKey: s.c.keys.signing.privateKey,
+  });
+  if (!made.ok) throw new Error(made.reason);
+  return made.snapshot;
+};
+
+const ROUND = '0123456789abcdef';
+
+describe('snapshot catch-up through the driver', () => {
+  it('a fresh device catches up from a peer whose log below the base is pruned', async () => {
+    const s = await scenario();
+    expect(needsSnapshot(s.c.replica, s.d.replica.vector).length).toBeGreaterThan(0);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(notesOf(s.d)).toBe(s.expected);
+    expect(text(s.d, 'n1')).toBe('a3');
+    expect(text(s.d, 'n2')).toBe('b3');
+    expect(vk(s.d.replica)).toBe(vk(s.c.replica));
+    expect(s.d.replica.base).toBeDefined();
+    const taken = s.d.reports.flatMap((r) => r.caughtUp);
+    expect(taken).toHaveLength(1);
+    expect(taken[0]).toMatchObject({ set: SET, from: s.c.id });
+    expect(taken[0]!.added).toBeGreaterThan(0);
+    expect(totals(s.d.state)['snapshot-refused'] ?? 0).toBe(0);
+    // C saw nothing it had to refuse and made exactly one
+    expect(s.c.reports.flatMap((r) => r.caughtUp)).toEqual([]);
+    expect(totals(s.c.state)['snapshot-rate-limited'] ?? 0).toBe(0);
+  });
+
+  it('is off without the hook: no want, no snapshot, the replica stays as it was', async () => {
+    const s = await scenario({ snapshotD: null });
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(s.d.reports.flatMap((r) => r.caughtUp)).toEqual([]);
+    expect(totals(s.c.state)['snapshot-disabled'] ?? 0).toBe(0);
+    expect(totals(s.d.state)['snapshot-disabled'] ?? 0).toBeGreaterThan(0);
+  });
+
+  it('a producer the hook does not accept is refused and nothing changes', async () => {
+    const s = await scenario({ snapshotD: { trustProducer: () => false } });
+    const before = vk(s.d.replica);
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(s.d.replica.base).toBeUndefined();
+    expect(vk(s.d.replica)).toBe(before);
+    const ev = s.d.reports.flatMap((r) => r.events).filter((e) => e.code === 'snapshot-refused');
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ device: s.c.id, detail: 'untrusted-producer' });
+    // not asked again inside the window
+    expect(totals(s.c.state)['snapshot-rate-limited'] ?? 0).toBe(0);
+    expect(totals(s.d.state)['snapshot-refused']).toBe(1);
+  });
+
+  it('a hook that throws counts as a refusal', async () => {
+    const s = await scenario({
+      snapshotD: {
+        trustProducer: () => {
+          throw new Error('boom');
+        },
+      },
+    });
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(totals(s.d.state)['snapshot-refused']).toBe(1);
+  });
+
+  it('a tampered snapshot is refused as a whole and the replica is unchanged', async () => {
+    const s = await scenario();
+    const snap = await cSnapshot(s);
+    const changes = snap.changes.map((c) =>
+      c.collection === 'notes' && c.id === 'n1' && c.fields
+        ? { ...c, fields: { ...c.fields, text: 'evil' } }
+        : c,
+    );
+    expect(changes.some((c, i) => c !== snap.changes[i])).toBe(true);
+    waiting(s, ROUND);
+    await craft(s, { ...snap, changes }, ROUND);
+    const before = vk(s.d.replica);
+    await step(s.w, s.c);
+    await step(s.w, s.d);
+    await step(s.w, s.d);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(vk(s.d.replica)).toBe(before);
+    expect(totals(s.d.state)['snapshot-refused']).toBe(1);
+    expect(s.d.reports.flatMap((r) => r.caughtUp)).toEqual([]);
+  });
+
+  it('a snapshot made by another device than the sender is refused', async () => {
+    const s = await scenario();
+    const made = await snapshot(s.a.replica, {
+      appId: APP,
+      dataSet: SET,
+      signingKey: s.a.keys.signing.privateKey,
+    });
+    if (!made.ok) throw new Error(made.reason);
+    waiting(s, ROUND);
+    await craft(s, made.snapshot, ROUND);
+    await step(s.w, s.c);
+    await step(s.w, s.d);
+    await step(s.w, s.d);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    const ev = s.d.reports.flatMap((r) => r.events).filter((e) => e.code === 'snapshot-refused');
+    expect(ev[0]).toMatchObject({ detail: 'wrong-producer' });
+  });
+
+  it('a snapshot nobody asked for, or for another round, is dropped', async () => {
+    const s = await scenario();
+    const snap = await cSnapshot(s);
+    await craft(s, snap, ROUND);
+    await step(s.w, s.c);
+    await step(s.w, s.d);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(totals(s.d.state)['stale-round'] ?? 0).toBeGreaterThan(0);
+    // a want in the right peer state but another round id
+    waiting(s, 'fedcba9876543210');
+    await craft(s, snap, ROUND);
+    await step(s.w, s.c);
+    await step(s.w, s.d);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+  });
+
+  it('a snapshot from a device that is no peer is dropped before anything is read', async () => {
+    const w = await world(['A', 'B', 'E'], { outsiders: 1, seed: 33 });
+    const [a, b, e] = w.members as [Member, Member, Member];
+    note(a, 'n1', 'x');
+    await rounds(w, 6, [a, b]);
+    e.config = { ...e.config, snapshot: trustC };
+    b.config = { ...b.config, snapshot: trustC };
+    // E (enrolled at the relay, not in the device list) sends B a frame
+    const sealed = await sealFile({
+      appId: APP,
+      own: { device: e.id, agreement: e.keys.agreement },
+      to: { device: b.id, dh: b.intro.dh },
+      payload: new TextEncoder().encode('{}'),
+      random: freshRandom(5)(12),
+    });
+    if (!sealed.ok) throw new Error(sealed.reason);
+    queueFile(e.config, e.state, b.id, sealed.file, w.now());
+    const before = vk(b.replica);
+    await rounds(w, 3, [e, b]);
+    expect(vk(b.replica)).toBe(before);
+    expect(b.reports.flatMap((r) => r.caughtUp)).toEqual([]);
+  });
+
+  it('an oversized snapshot is not taken (receiver limit) and not made (producer limit)', async () => {
+    const small = await scenario();
+    small.d.config = { ...small.d.config, limits: { maxSnapshotChars: 300 } };
+    await rounds(small.w, 14, [small.c, small.d]);
+    expect(small.d.replica.collections.notes).toBeUndefined();
+    expect(small.d.reports.flatMap((r) => r.caughtUp)).toEqual([]);
+
+    const s = await scenario();
+    s.c.config = { ...s.c.config, limits: { maxSnapshotChars: 300 } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(totals(s.c.state)['snapshot-too-large']).toBe(1);
+  });
+
+  it('the approval hook decides: not-approved refuses it, a later apply takes it', async () => {
+    const s = await scenario();
+    let answer: 'apply' | 'hold' = 'hold';
+    s.d.config = { ...s.d.config, approval: { hook: () => answer } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    const ev = s.d.reports.flatMap((r) => r.events).filter((e) => e.code === 'snapshot-refused');
+    expect(ev[0]).toMatchObject({ detail: 'not-approved' });
+    expect(s.d.replica.approval?.entries ?? []).toEqual([]);
+    // the app changes its mind; a new snapshot is asked for and made once the windows have passed
+    answer = 'apply';
+    s.w.advance(301_000);
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(notesOf(s.d)).toBe(s.expected);
+    expect(s.d.reports.flatMap((r) => r.caughtUp)).toHaveLength(1);
+  });
+
+  it('a repeat adds nothing and a second want inside the window is rate-limited', async () => {
+    const s = await scenario();
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(notesOf(s.d)).toBe(s.expected);
+    const vector = vk(s.d.replica);
+    const snap = await cSnapshot(s);
+    waiting(s, ROUND);
+    await craft(s, snap, ROUND);
+    await rounds(s.w, 3, [s.c, s.d]);
+    expect(vk(s.d.replica)).toBe(vector);
+    expect(notesOf(s.d)).toBe(s.expected);
+    const taken = s.d.reports.flatMap((r) => r.caughtUp);
+    expect(taken.map((t) => t.added).slice(1)).toEqual([0]);
+    // C refuses to make a second one inside the window, whatever D's stand says
+    const ps = setPeer(s.c.state, s.d.id, SET);
+    expect(ps.snapMadeMs).toBeDefined();
+  });
+
+  it('at most maxSnapshotsPerStep snapshots are judged per step', async () => {
+    const s = await scenario();
+    s.d.config = { ...s.d.config, limits: { maxSnapshotsPerStep: 0 } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+    expect(totals(s.d.state)['snapshot-rate-limited']).toBe(1);
+  });
+});
+
+describe('seeded schedules with a chaotic relay', () => {
+  const SEEDS = 12;
+  it('a caught-up device is either untouched or exactly right, and it gets there', async () => {
+    for (let seed = 0; seed < SEEDS; seed += 1) {
+      const r = prng(seed * 104729 + 3);
+      const chaos = {
+        loseDrop: r() * 0.2,
+        duplicate: r() * 0.3,
+        reorder: r() * 0.5,
+        loseCollect: r() * 0.2,
+        forgeFrom: r() * 0.05,
+      };
+      const rnd = prng(seed + 500);
+      let ids: string[] = [];
+      let chaotics = true;
+      const s = await scenario({
+        seed: seed + 40,
+        relayWrap: (m) => (chaotics ? chaotic(m, rnd, chaos, () => ids) : m),
+      });
+      ids = s.w.members.map((m) => m.relayId);
+      for (let i = 0; i < 90; i += 1) {
+        await step(s.w, s.c);
+        await step(s.w, s.d);
+        s.w.advance(i % 7 === 0 ? 40_000 : 3000);
+        const here = notesOf(s.d);
+        // never a partial state: nothing, or all of it
+        expect(['[]', s.expected], `seed ${seed} round ${i}`).toContain(here);
+        if (here === s.expected && vk(s.d.replica) === vk(s.c.replica)) break;
+      }
+      // calm phase: an honest relay finishes what the chaos delayed
+      chaotics = false;
+      for (const m of [s.c, s.d]) m.config = { ...m.config, relay: m.client };
+      for (let i = 0; i < 120 && notesOf(s.d) !== s.expected; i += 1) {
+        await step(s.w, s.c);
+        await step(s.w, s.d);
+        s.w.advance(10_000);
+      }
+      expect(notesOf(s.d), `seed ${seed}`).toBe(s.expected);
+      expect(vk(s.d.replica), `seed ${seed}`).toBe(vk(s.c.replica));
+    }
+  });
+});
+
+describe('snapshot audit findings', () => {
+  const BULK = { count: 200, chars: 1_800 };
+  const slow = { maxDropsPerStep: 2 };
+
+  it('a large snapshot completes at a 10 s step cadence', async () => {
+    const s = await scenario({ bulk: BULK });
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: slow };
+    for (let i = 0; i < 60 && notesOf(s.d) !== s.expected; i += 1) {
+      await step(s.w, s.c);
+      await step(s.w, s.d);
+      s.w.advance(10_000);
+    }
+    if (notesOf(s.d) !== s.expected) {
+      throw new Error(JSON.stringify([totals(s.c.state), totals(s.d.state)]));
+    }
+    const sent = s.c.reports.reduce((n, r) => n + r.framesSent, 0);
+    expect(sent).toBeGreaterThan(12); // more than the old 25 s outbox could carry at this cadence
+  });
+
+  it('a snapshot that cannot finish at the cadence before the framing holds it is refused early', async () => {
+    const s = await scenario({ bulk: BULK });
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: { maxDropsPerStep: 1 } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(totals(s.c.state)['answer-too-large'] ?? 0).toBeGreaterThan(0);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+  });
+
+  it('a snapshot that was not queued does not use up the window', async () => {
+    const s = await scenario();
+    s.c.config = { ...s.c.config, limits: { maxSnapshotFrames: 0 } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(totals(s.c.state)['answer-too-large'] ?? 0).toBeGreaterThan(0);
+    expect(s.c.state.peers.get(s.d.id)?.sets.get(SET)?.snapMadeMs).toBeUndefined();
+  });
+
+  it('a snapshot over the per-step cap does not consume the wait', async () => {
+    const s = await scenario();
+    s.d.config = { ...s.d.config, limits: { maxSnapshotsPerStep: 0 } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(totals(s.d.state)['snapshot-rate-limited']).toBe(1);
+    expect(setPeer(s.d.state, s.c.id, SET).snapWait).toBeDefined();
+  });
+
+  it('an unsolicited snapshot packet is dropped as stale before the strict reading', async () => {
+    const s = await scenario();
+    const bytes = new TextEncoder().encode(
+      `{"m":"${APP}-sync:2","r":"${ROUND}","s":"${SET}","snap":{"bogus":1}}`,
+    );
+    expect(readPacket(APP, bytes)).toBeUndefined();
+    expect(readPacket(APP, bytes, {}, undefined, () => false)).toEqual({
+      kind: 'stale-snapshot',
+      round: ROUND,
+      set: SET,
+    });
+    await craft(s, {} as Snapshot, ROUND);
+    await rounds(s.w, 3, [s.c, s.d]);
+    expect(totals(s.d.state)['stale-round'] ?? 0).toBe(1);
+    expect(totals(s.d.state)['bad-packet'] ?? 0).toBe(0);
+  });
+});

@@ -42,6 +42,21 @@ export interface SyncLimits {
   readonly maxRememberedPeers: number;
   /** Files that are not sync packets (e.g. key grants) handed to the app per step. */
   readonly maxPassedPerStep: number;
+  /** A snapshot (catch-up, `docs/sync.md`): most JSON characters, retained changes and frames of one; a larger one is not made and not taken. */
+  readonly maxSnapshotChars: number;
+  readonly maxSnapshotChanges: number;
+  readonly maxSnapshotFrames: number;
+  /**
+   * The slowest step cadence a snapshot is guaranteed to complete at: a snapshot of N frames takes
+   * ceil(N / maxDropsPerStep) steps, so its queued frames live max(outboxMs, steps * this) and the
+   * receiver waits that long plus `roundMs`. A snapshot that would need longer than the framing's
+   * `holdMs` is not made (`answer-too-large`).
+   */
+  readonly snapshotCadenceMs: number;
+  /** One snapshot per peer and data set per window, made or asked for (a refused one is not asked for again sooner). */
+  readonly snapshotWindowMs: number;
+  /** Snapshots judged per step over all peers together (each costs one signature check per retained change); more are dropped. */
+  readonly maxSnapshotsPerStep: number;
   /** Events listed in one report. */
   readonly maxEvents: number;
   /** After a frame came or went the step stays "busy" (fast cadence) this long. */
@@ -83,6 +98,12 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   maxNoticeChars: 8000,
   maxRememberedPeers: 256,
   maxPassedPerStep: 16,
+  maxSnapshotChars: 3_000_000,
+  maxSnapshotChanges: 5_000,
+  maxSnapshotFrames: 144,
+  snapshotCadenceMs: 10_000,
+  snapshotWindowMs: 300_000,
+  maxSnapshotsPerStep: 1,
   maxEvents: 50,
   busyHoldMs: 30_000,
   maxNoticeTargets: 20,
@@ -124,6 +145,11 @@ export const SYNC_CODES = [
   'set-not-allowed',
   'post-disabled',
   'post-refused',
+  // snapshot (catch-up)
+  'snapshot-disabled',
+  'snapshot-refused',
+  'snapshot-rate-limited',
+  'snapshot-too-large',
   // rounds and answers
   'round-timeout',
   'round-overflow',
