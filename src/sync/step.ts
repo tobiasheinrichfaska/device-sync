@@ -77,6 +77,7 @@ import {
 } from '../relay/index.ts';
 import type { RelayClient } from '../relay/index.ts';
 import { resolveSyncLimits, type SyncCode, type SyncLimits } from './limits.ts';
+import { isDivergenceRefusal, type Divergence } from './file.ts';
 import { elapsed, noticeTargetsOf, rememberTold } from './notice.ts';
 import { buildRoster, type Peer, type Roster } from './roster.ts';
 import {
@@ -194,6 +195,13 @@ export interface SyncReport {
   readonly dropped: Readonly<Record<string, number>>;
   /** Files of trusted devices that are not sync packets. */
   readonly passed: readonly PassedFile[];
+  /**
+   * Peers whose content was refused at this step because its history differs from the one held here
+   * (`diverged:tip-mismatch` or `forged:equivocation`, in a round we asked for or one we were asked). Such a
+   * peer is cut off from this device until the device whose history differs is dealt with: docs/sync.md
+   * "Diverged". Also an event `diverged` per case.
+   */
+  readonly diverged: readonly Divergence[];
   /** Snapshots taken at this step (a refused one is a `snapshot-refused` event with the reason). */
   readonly caughtUp: readonly CaughtUp[];
   /** Envelopes that came into the mailbox at this step (open the ones for this device: `openChannel`). */
@@ -302,6 +310,15 @@ async function run(
 
   const dropped: Record<string, number> = Object.create(null) as Record<string, number>;
   const events: SyncEvent[] = [];
+  const divergedMap = new Map<string, Divergence>();
+  const noteDiverged = (peer: string, set: string, reason: string, subject?: string): void => {
+    divergedMap.set(`${peer}\n${set}\n${reason}`, {
+      peer,
+      set,
+      reason,
+      ...(subject ? { subject } : {}),
+    });
+  };
   const note = (code: SyncCode, device?: string, detail?: string): void => {
     dropped[code] = (dropped[code] ?? 0) + 1;
     state.counters[code] = (state.counters[code] ?? 0) + 1;
@@ -485,6 +502,7 @@ async function run(
       dropped,
       passed,
       caughtUp,
+      diverged: [...divergedMap.values()],
       received,
       acknowledged,
       events,
@@ -692,11 +710,12 @@ async function run(
     if (step.session.refusal) {
       ps.round = undefined;
       ps.endedMs = now;
-      return note(
-        'round-refused',
-        peer.device,
-        `${step.session.refusal}:${step.session.refusalReason ?? ''}`,
-      );
+      const failure = `${step.session.refusal}:${step.session.refusalReason ?? ''}`;
+      if (isDivergenceRefusal(failure)) {
+        noteDiverged(peer.device, ctx.name, failure, step.session.subjectDevice);
+        return note('diverged', peer.device, step.session.subjectDevice ?? failure);
+      }
+      return note('round-refused', peer.device, failure);
     }
     round.session = step.session;
     if (step.replica !== ctx.replica) {
@@ -734,6 +753,14 @@ async function run(
         limits: roundLimits(changes, chars),
       });
       if (answer.session.refusal) {
+        if (answer.session.refusal === 'diverged') {
+          noteDiverged(
+            peer.device,
+            ctx.name,
+            `diverged:${answer.session.refusalReason ?? ''}`,
+            answer.session.subjectDevice,
+          );
+        }
         return note(
           answer.session.refusal === 'diverged' ? 'diverged' : 'round-refused',
           peer.device,

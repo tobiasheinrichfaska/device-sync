@@ -457,6 +457,23 @@ export type TakeFileRefusal =
   | 'cannot-open'
   | 'bad-payload';
 
+/** One refusal for a differing history (see `TakeFileResult.diverged`, `SyncReport.diverged`). */
+export interface Divergence {
+  /** The trusted peer whose content was refused. */
+  readonly peer: string;
+  /** The data set. */
+  readonly set: string;
+  /** `diverged:tip-mismatch` or `forged:equivocation`. */
+  readonly reason: string;
+  /** The device whose history differs, when the log layer names it (no blame). */
+  readonly subject?: string;
+}
+
+/** True for a refusal text (`refusal:reason`) that means the histories of two devices differ. */
+export function isDivergenceRefusal(failure: string): boolean {
+  return failure === 'diverged:tip-mismatch' || failure === 'forged:equivocation';
+}
+
 export type TakeFileResult =
   | {
       readonly ok: true;
@@ -475,6 +492,13 @@ export type TakeFileResult =
       readonly notice: string | null;
       /** Per data set: why its part was not taken (a refusal of the log, by code). Other sets are not affected. */
       readonly refused: Readonly<Record<string, string>>;
+      /**
+       * Top-level signal: the sender's part of a set was refused because its history differs from the one
+       * held here (`diverged:tip-mismatch`, or `forged:equivocation`). Not a verdict on the sender (a tip is
+       * an unproven claim) and not a one-off: until the device named in `subject` (when known) is dealt with,
+       * every later file of this sender for this set is refused the same way. See docs/sync.md "Diverged".
+       */
+      readonly diverged: readonly Divergence[];
       /** The file did not hold everything the sender had for this device (a set was cut): ask for a file again. */
       readonly more: boolean;
       /** Codes of what was dropped (sets not registered, not allowed for the sender). */
@@ -564,6 +588,7 @@ export async function takeExchangeFile(
       memory: params.memory ?? EMPTY_STANDS,
       notice: null,
       refused: {},
+      diverged: [],
       more: false,
       dropped: {},
       removal,
@@ -574,6 +599,7 @@ export async function takeExchangeFile(
 
   const dropped = dict<number>();
   const refused = dict<string>();
+  const diverged: Divergence[] = [];
   const drop = (code: SyncCode | string): void => {
     dropped[code] = (dropped[code] ?? 0) + 1;
   };
@@ -640,11 +666,13 @@ export async function takeExchangeFile(
     let replica = isMain ? main : (sets[name] as Replica);
     let session = startSession(replica).session;
     let failure: string | undefined;
+    let subject: string | undefined;
     let taken = 0;
     for (const piece of part.pieces) {
       const step = await receiveJudged(session, replica, piece, judged, options);
       if (step.session.refusal) {
         failure = `${step.session.refusal}:${step.session.refusalReason ?? ''}`;
+        subject = step.session.subjectDevice;
         break;
       }
       session = step.session;
@@ -653,6 +681,14 @@ export async function takeExchangeFile(
     }
     if (failure) {
       refused[name] = failure;
+      if (isDivergenceRefusal(failure)) {
+        diverged.push({
+          peer: peer.device,
+          set: name,
+          reason: failure,
+          ...(subject ? { subject } : {}),
+        });
+      }
       continue;
     }
     applied += taken;
@@ -705,6 +741,7 @@ export async function takeExchangeFile(
     memory,
     notice: payload.notice,
     refused,
+    diverged,
     more,
     dropped,
   };

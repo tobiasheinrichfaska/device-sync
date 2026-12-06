@@ -328,40 +328,61 @@ export type ReplyCheck =
       readonly ok: false;
       readonly reason:
         | 'no-invitation'
+        | 'no-inviter'
         | 'expired'
         | 'wrong-inviter'
         | 'own-device'
         | 'bad-introduction'
         | 'not-allowed'
+        | 'already-used'
         | 'bad-proof';
     };
 
+/** The app's record of invitations that were already taken. The app persists it; the package keeps none. */
+export interface InvitationLedger {
+  has(id: string): boolean;
+}
+
 /**
- * The inviting device checks an answer against the invitation it keeps. Given `inviter` and a
- * voucher, `mayInvite` is asked again (the inviter may have lost the right meanwhile).
+ * A stable id of an invitation (SHA-256 over its secret code, base64url; the code itself is not
+ * stored). After `checkReply` said yes and the device was added, the app stores this id and passes its
+ * ledger to the next `checkReply`, so a second device proving the same code is refused (`already-used`).
+ */
+export async function invitationId(open: OpenInvitation): Promise<string> {
+  const text = utf8.encode(`device-sync-invitation-id\n${open.code}`);
+  return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', text)));
+}
+
+/**
+ * The inviting device checks an answer against the invitation it keeps. The inviter's current entry and
+ * a voucher are REQUIRED: `mayInvite` is asked again (the inviter may have lost the right meanwhile);
+ * without them the answer is refused as `no-inviter` (never silently skipped). The function keeps no
+ * state: pass `used` (the app's ledger, see `invitationId`) so one invitation is taken once; without it
+ * a second reply with the same code also passes.
  */
 export async function checkReply(
-  o: ProtocolOptions & { readonly voucher?: Voucher },
+  o: ProtocolOptions & { readonly voucher: Voucher },
   open: OpenInvitation | undefined,
   ownDevice: string,
   reply: Reply,
   now: number,
-  inviter?: DeviceEntry,
+  inviter: DeviceEntry,
+  used?: InvitationLedger,
 ): Promise<ReplyCheck> {
   if (!open) return { ok: false, reason: 'no-invitation' };
+  if (!inviter || !o.voucher) return { ok: false, reason: 'no-inviter' };
   if (!(now < open.until)) return { ok: false, reason: 'expired' };
   if (reply.to !== ownDevice) return { ok: false, reason: 'wrong-inviter' };
   const valid = resolveValidators(o.valid);
   if (!parseIntroduction(reply.introduction, valid))
     return { ok: false, reason: 'bad-introduction' };
   if (reply.introduction.device === ownDevice) return { ok: false, reason: 'own-device' };
-  if (inviter && o.voucher) {
-    const allowed = o.voucher.mayInvite
-      ? o.voucher.mayInvite(inviter, open.role)
-      : o.voucher.canVouch(inviter, [inviter]);
-    if (!allowed) return { ok: false, reason: 'not-allowed' };
-  }
+  const allowed = o.voucher.mayInvite
+    ? o.voucher.mayInvite(inviter, open.role)
+    : o.voucher.canVouch(inviter, [inviter]);
+  if (!allowed) return { ok: false, reason: 'not-allowed' };
   if (!isProof(reply.proof) || !isCode(open.code)) return { ok: false, reason: 'bad-proof' };
+  if (used && used.has(await invitationId(open))) return { ok: false, reason: 'already-used' };
   const text = proofText(o.appId, ownDevice, open.role, reply.introduction);
   let good = false;
   try {

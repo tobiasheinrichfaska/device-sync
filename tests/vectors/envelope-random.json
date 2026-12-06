@@ -1,0 +1,180 @@
+{
+  "description": "An envelope made with a fixed stream of random bytes. THROW-AWAY KEYS. The call has 4 recipients with one repeat (a repeated point is one reader), so 3 readers + 5 padding slots = 8 slots. `drawLengths` is the exact list of random(n) calls in order: content key (32), iv (12), one per padding slot (5 x 48), then 4 x 8 for the shuffle. `slotOrder[p]` is the index in the list [reader0, reader1, reader2, padding0 .. padding4] of the slot at wire position p (Fisher-Yates from the last element down, j = u32be(bytes[4i..4i+4]) mod (i+1)). The ephemeral key and the signature are fresh per envelope (not derived from the stream), so the envelope text is not reproducible from the stream alone: a port checks the structure (content key, iv, padding bytes and slot positions) by opening this envelope with each reader key, and makes its own envelope from the same stream and checks that its structure is the same.",
+  "appId": "demo",
+  "author": {
+    "device": "device-author",
+    "signingPoint": "BHGJ4CGxXuLtGajdpe1pvLTHAJRAT1YSkSo1BuB7-esTugG1dXV8chwbT-5pf0o-58HlGFyGxqCm0G5UPw6lnU4",
+    "signingPrivateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "cYngIbFe4u0ZqN2l7Wm8tMcAlEBPVhKRKjUG4Hv56xM",
+      "y": "ugG1dXV8chwbT-5pf0o-58HlGFyGxqCm0G5UPw6lnU4",
+      "d": "p8-k9rqAVBwIk5SGA22Lo3_mFhv7Pw2NJLYwDvAXnVI"
+    }
+  },
+  "channel": "chan-1",
+  "day": "2026-12-01",
+  "bodyHex": "73747265616d2d6f72646572656420626f6479",
+  "recipients": [
+    "BDTE_b31gNlMfK_TIeC8Sl00tOpTQfg8zPUZHH0eGRgy7Nm36FmzeHvK33HHscq0sQyhZ4K58OHrKxshGnP-XX4",
+    "BH7sfn1PLUf0bYPa-fWVupNOEHRuemYQAKAEl7EcVBlnvUpFWsOhtDg7qiWsle-pcwhdS-RcdU4v0jrjdaGGLPI",
+    "BDTE_b31gNlMfK_TIeC8Sl00tOpTQfg8zPUZHH0eGRgy7Nm36FmzeHvK33HHscq0sQyhZ4K58OHrKxshGnP-XX4",
+    "BLpkkLND3inD6H71hx0wnOWQ5VezRumH-mmvQVB0UdKg8g6QseQTcZjOmQtU9dsFkGoyEs8mN7kdMtyT4Cw2xDI"
+  ],
+  "readers": [
+    {
+      "agreementPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "NMT9vfWA2Ux8r9Mh4LxKXTS06lNB-DzM9RkcfR4ZGDI",
+        "y": "7Nm36FmzeHvK33HHscq0sQyhZ4K58OHrKxshGnP-XX4",
+        "d": "UJ8ENFmM4i8ZTsX62yyVIKYq2RE_fOJhbXS-taCtoqg"
+      },
+      "agreementPoint": "BDTE_b31gNlMfK_TIeC8Sl00tOpTQfg8zPUZHH0eGRgy7Nm36FmzeHvK33HHscq0sQyhZ4K58OHrKxshGnP-XX4"
+    },
+    {
+      "agreementPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "fux-fU8tR_Rtg9r59ZW6k04QdG56ZhAAoASXsRxUGWc",
+        "y": "vUpFWsOhtDg7qiWsle-pcwhdS-RcdU4v0jrjdaGGLPI",
+        "d": "MLencF5SI1R0l3KzmSgAZoXcLrhYfYbyuruMxTkSbyw"
+      },
+      "agreementPoint": "BH7sfn1PLUf0bYPa-fWVupNOEHRuemYQAKAEl7EcVBlnvUpFWsOhtDg7qiWsle-pcwhdS-RcdU4v0jrjdaGGLPI"
+    },
+    {
+      "agreementPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "umSQs0PeKcPofvWHHTCc5ZDlV7NG6Yf6aa9BUHRR0qA",
+        "y": "8g6QseQTcZjOmQtU9dsFkGoyEs8mN7kdMtyT4Cw2xDI",
+        "d": "8XYW5hDuRHfDDVYDTFj_scCAUaTs3pHs2ELMa38C7SA"
+      },
+      "agreementPoint": "BLpkkLND3inD6H71hx0wnOWQ5VezRumH-mmvQVB0UdKg8g6QseQTcZjOmQtU9dsFkGoyEs8mN7kdMtyT4Cw2xDI"
+    }
+  ],
+  "drawLengths": [32, 12, 48, 48, 48, 48, 48, 32],
+  "drawsHex": [
+    "af17e3613d359799c52137271e77bc827c319b3a630c38416126e321afede195",
+    "78a37f523c66f90c95192e17",
+    "374c9490d14a175c29cb4a4f97f91f03df851f5479d033f173ee566f0076591e8c03df4054214dd16f37e604eb8713de",
+    "1c39f0f34e7cf48d09b3804be2a117ab503ba33818a86aebf9c1a66bfc44983043cb57fecfaa9cd0773408dee0739238",
+    "94445514c4e56c47aea4373f34050446c62030a70902cd715e75af53b5674949471faba843734969e66141dd171dd1ba",
+    "3ba4a7863d034dcb0218dfe8105d829228afcc4929c6a0f4fb114455a27fc39e6e8e16c08faa34a5d890c6f03c041609",
+    "8c9d9776b1fe65ddfae567769117f48cf2826ff638c9ea5181184c6e4eff5aa19c6a1ed9cdbb3622cc6ca6b18d8c55fe",
+    "9c2f729cb65aebafaf5bae62cfff7837630e3bcc2f99f06d6a573e736543fb25"
+  ],
+  "slotOrder": [0, 2, 4, 7, 1, 3, 6, 5],
+  "envelope": "{\"m\":\"demo-envelope:3\",\"id\":\"_fNULh7xvhNcsJotbcZWnA\",\"day\":\"2026-12-01\",\"eph\":\"BCmUpvPsIlntearRSEqDiJic6mK5HzgoWrIp3R1P7SowH9nF-MnL2HGxqbVOlQGi-8xjPVZw33j7A68Upa-X-_U\",\"iv\":\"eKN_Ujxm-QyVGS4X\",\"kc\":\"S474eePETyJy90UTJIVuBFvfehYurfzdBBGdOvEgt88\",\"ct\":\"u_ZUjab_cthCABmQ4-TY_w0peaYePG5SmhpwUKDFTXmD_wsFr6_5GdbQWUwQsuVGWeYaMORl-VtqeyO_N8Izhpm3mtORPSZzfL2xKEH1W1aBUmnYrdA9IaqWr6OUezcnUqRMZ74t2escCdOMl6tmlNUIc0YpU39Q7FUE8Q8Dt6EFeW_M3_GCIQkk123egUuu8yHoZpd3qux6aBj0iqcLRDYDej0-EAAzyjS6VStKBQLL_XgSAdhXcgWS3h-BOg\",\"k\":[\"xeUwrnwIXrMDkCBrcHIX_q58M5RqRgHlLUvKsr1uriX1vecMhE8AHZZrhrFATcf1\",\"zoncXp7nfv5uIdZMUQGu4iGUeQ2QzXfSIeBGaKmbcJqoGhXMpmp7B8wloXrbK8U4\",\"HDnw80589I0Js4BL4qEXq1A7ozgYqGrr-cGma_xEmDBDy1f-z6qc0Hc0CN7gc5I4\",\"jJ2XdrH-Zd365Wd2kRf0jPKCb_Y4yepRgRhMbk7_WqGcah7Zzbs2IsxsprGNjFX-\",\"ClT3GBC08gskEqcmPnfPZsoCFTf7jnnWqWgDcfLFmyetGUaTL0N_x4F61-sKjqak\",\"N0yUkNFKF1wpy0pPl_kfA9-FH1R50DPxc-5WbwB2WR6MA99AVCFN0W835gTrhxPe\",\"O6Snhj0DTcsCGN_oEF2CkiivzEkpxqD0-xFEVaJ_w55ujhbAj6o0pdiQxvA8BBYJ\",\"lERVFMTlbEeupDc_NAUERsYgMKcJAs1xXnWvU7VnSUlHH6uoQ3NJaeZhQd0XHdG6\"]}",
+  "id": "_fNULh7xvhNcsJotbcZWnA",
+  "refusalCases": [
+    {
+      "name": "65 recipients, all junk: too-many-recipients before the shape of any entry",
+      "reason": "too-many-recipients",
+      "recipients": "junk65",
+      "bodyLength": 1,
+      "random": "ok"
+    },
+    {
+      "name": "65 copies of one valid point: counted before duplicates are dropped",
+      "reason": "too-many-recipients",
+      "recipients": "copies65",
+      "bodyLength": 1,
+      "random": "ok"
+    },
+    {
+      "name": "64 copies of one valid point: one reader, 8 slots",
+      "reason": "ok",
+      "recipients": "copies64",
+      "bodyLength": 1,
+      "random": "ok",
+      "slots": 8
+    },
+    {
+      "name": "no recipients",
+      "reason": "no-recipients",
+      "recipients": "none",
+      "bodyLength": 1,
+      "random": "ok"
+    },
+    {
+      "name": "random is not a function: before the recipients are looked at",
+      "reason": "bad-random",
+      "recipients": "none",
+      "bodyLength": 1,
+      "random": "not-a-function"
+    },
+    {
+      "name": "entry of the wrong shape and a body over the ceiling: bad-recipient first",
+      "reason": "bad-recipient",
+      "recipients": "shape",
+      "bodyLength": 8251,
+      "random": "ok"
+    },
+    {
+      "name": "body 8251 bytes and an off-curve recipient: too-large first",
+      "reason": "too-large",
+      "recipients": "offcurve",
+      "bodyLength": 8251,
+      "random": "ok"
+    },
+    {
+      "name": "body 8250 bytes: the content ceiling is passed, the finished text is then over maxEnvelopeBytes",
+      "reason": "too-large",
+      "recipients": "one",
+      "bodyLength": 8250,
+      "random": "ok"
+    },
+    {
+      "name": "body 8251 bytes: over the content ceiling",
+      "reason": "too-large",
+      "recipients": "one",
+      "bodyLength": 8251,
+      "random": "ok"
+    },
+    {
+      "name": "body 5618 bytes: the longest that fits for these ids (finished text of 10999 or 11000 characters)",
+      "reason": "ok",
+      "recipients": "one",
+      "bodyLength": 5618,
+      "random": "ok",
+      "slots": 8
+    },
+    {
+      "name": "body 5619 bytes: the finished text is over 11000 characters",
+      "reason": "too-large",
+      "recipients": "one",
+      "bodyLength": 5619,
+      "random": "ok"
+    },
+    {
+      "name": "off-curve recipient and a throwing random: bad-recipient first",
+      "reason": "bad-recipient",
+      "recipients": "offcurve",
+      "bodyLength": 1,
+      "random": "throws"
+    },
+    {
+      "name": "off-curve recipient and a random that is not a function: bad-random first",
+      "reason": "bad-random",
+      "recipients": "offcurve",
+      "bodyLength": 1,
+      "random": "not-a-function"
+    },
+    {
+      "name": "a draw of the wrong length",
+      "reason": "bad-random",
+      "recipients": "one",
+      "bodyLength": 1,
+      "random": "wrong-length"
+    },
+    {
+      "name": "a throwing random",
+      "reason": "bad-random",
+      "recipients": "one",
+      "bodyLength": 1,
+      "random": "throws"
+    }
+  ],
+  "refusalAbout": "Inputs of refusalCases: author, channel, day as above; recipients: \"junk65\" = 65 strings \"x\"; \"copies65\"/\"copies64\" = that many copies of reader0's point; \"none\" = []; \"shape\" = [\"x\"]; \"offcurve\" = [reader0 point with a flipped last byte]; \"one\" = [reader0's point]. bodyLength: that many zero bytes. random: \"ok\" gives the stream above (then zeros), \"wrong-length\" returns one byte too few on every call, \"throws\" throws, \"not-a-function\" passes null. `slots` is the number of wire slots of an accepted envelope."
+}

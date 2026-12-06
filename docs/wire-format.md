@@ -52,8 +52,8 @@ ${marker(appId, 'device', 2)}|${n}:${deviceId}|${n}:${sig}|${n}:${dh}
 
 where each `${n}` is the decimal **UTF-8 byte length** of the field after it, so no field can be shifted
 into another (without the prefixes, `('a', 'b|c')` and `('a|b', 'c')` gave the same code). Both keys must
-be points (`isPoint`) and the device id non-empty without a control character (U+0000 to U+001F, U+007F)
-or `|`; anything else is a programming error and throws a `TypeError`. Take the first ten bytes of the
+be points (`isPoint`) and the device id non-empty without a control character (`\p{Cc}`), format
+character (`\p{Cf}`), lone surrogate or `|` (no length cap); anything else is a programming error and throws a `TypeError`. Take the first ten bytes of the
 hash as five big-endian 16-bit numbers; each modulo 10000, zero-padded to four digits, joined by single
 spaces: `dddd dddd dddd dddd dddd`. The five groups carry about **66 bits** (5 x log2 10000 = 66.4):
 enough to catch a mistake or a casual swap, not a lasting protection against an attacker who can grind
@@ -769,6 +769,15 @@ against the code AND against an independent derivation written from this text wi
   into another.
 - **Device ids** (this layer's own rule; the trust layer may be stricter): 1 to 200 UTF-16 units, no
   control character (`\p{Cc}`), no format character (`\p{Cf}`), no lone surrogate, no `|`.
+  **The rule differs by layer.** The end-to-end layers (session, encrypted file, envelope, group) take
+  1 to 200 UTF-16 units; the check code (`checkCode`) applies the same character rule (no `\p{Cc}`,
+  no `\p{Cf}`, no lone surrogate, no `|`, not empty) but has **no length cap**; the log layer's
+  `deviceId` option is the app's own pattern (the default is permissive), and the trust layer is
+  stricter still. Consequence: an id of 201 or more units still gets a check code and can be written
+  in a log, but every session, file and envelope that names it is refused (`bad-own`, `bad-peer`,
+  `bad-sender`, `bad-author` and so on). A second implementation that applies one predicate everywhere
+  will accept ids another layer refuses; choose ids of at most 200 units (the default
+  `device-` + 32 hex digits is 39).
 - **Points.** A public key travels as the uncompressed point, 65 bytes, canonical unpadded base64url, 87
   characters (the spare bits of the last character are zero: one point has one text). Every point is
   checked **on the curve** before it is used (WebCrypto `importKey` refuses the point at infinity (it has
@@ -820,6 +829,32 @@ ephemeral point is not on the curve), `ephemeral-reused`, `crypto-failure`. An i
 same keys again and a second session would repeat nonces; the library remembers the pair (in memory, per
 process) and refuses a second use. A refused opening leaves the pair usable (it is marked only when a
 session is made).
+
+**Exact precedence** (the first rule that fails gives the code; checked in this order in
+`openSession`):
+
+| #   | Check                                                                                                             | Code                 |
+| --- | ----------------------------------------------------------------------------------------------------------------- | -------------------- |
+| 1   | `own` is not an object with a valid device id (core rule below)                                                   | `bad-own`            |
+| 2   | `peer` is not an object with a valid device id                                                                    | `bad-peer`           |
+| 3   | either hello is not exactly `device` + `eph` strings (shape only, no curve check)                                 | `bad-hello`          |
+| 4   | own hello's device differs from `own.device`                                                                      | `own-hello-mismatch` |
+| 5   | peer hello's device differs from `peer.device`                                                                    | `wrong-device`       |
+| 6   | `own.device` equals `peer.device`                                                                                 | `same-device`        |
+| 7   | both hellos carry the same `eph` text                                                                             | `mirrored`           |
+| 8   | `peer.dh` is not 65 bytes starting with 0x04 (shape only)                                                         | `bad-peer-key`       |
+| 9   | reading the public point of the own static pair or of the ephemeral pair throws, or the static one cannot be read | `bad-own`            |
+| 10  | the ephemeral pair's public point differs from the own hello's `eph`                                              | `own-hello-mismatch` |
+| 11  | the ephemeral pair's public point equals the own static point                                                     | `bad-own`            |
+| 12  | `peer.dh` equals the own static point                                                                             | `same-key`           |
+| 13  | the peer's ephemeral point is not on the curve (checked BEFORE the peer's static point)                           | `bad-point`          |
+| 14  | the peer's static point is not on the curve                                                                       | `bad-peer-key`       |
+| 15  | the ephemeral private key already opened a session in this process                                                | `ephemeral-reused`   |
+| 16  | a derivation step throws (the pair is released again)                                                             | `crypto-failure`     |
+
+So `bad-own` and `own-hello-mismatch` can come from rows 1, 9 to 11 (the key reads), not only from the
+id and hello rows; an off-curve peer static point is `bad-peer-key` (row 14) and an off-curve peer
+ephemeral point is `bad-point` (row 13), and when both are bad the answer is `bad-point`.
 
 ### Key derivation
 
@@ -1080,6 +1115,14 @@ twice is one reader. Steps:
 1. Sign (below), make a fresh ephemeral ECDH key `E` (WebCrypto), draw 32 random bytes as the **content
    key** `CK`, 12 as `iv`, 48 for every padding slot and 4 per slot for the shuffle (all from the
    `random(n)` the caller passes; sealing itself uses no clock and draws nothing else except `E`).
+   **Draw order** (each draw is one call `random(n)` and must return a `Uint8Array` of exactly `n`
+   bytes): `random(32)` for `CK`, `random(12)` for `iv`, then one `random(48)` per padding slot in slot
+   order (`fans - readers` calls, none when the readers fill the slots), then one `random(4 * fans)`
+   for the shuffle, where `fans` is the number of readers (after removing duplicates) rounded up to the
+   next multiple of 8. All draws happen before the signature and before `E` is made.
+   **Slot order before the shuffle:** the readers in the order of the `recipients` argument with a
+   repeated point dropped (the first occurrence stays), then the padding slots in draw order. The
+   shuffle (step 4) is applied to this list.
 2. Header text: `<appId>-envelope:3|header|<n>:<day>|<n>:<eph>` (the same text for every reader).
 3. For every reader with agreement point `dh`: `secret = ECDH(E, dh)` (the 32-byte X coordinate), key
    encryption key `KEK = HKDF-SHA-256(ikm = secret, salt = SHA-256(header text), info =
@@ -1097,7 +1140,25 @@ Making is refused with a code, changing nothing: `bad-author` (device id unusabl
 `bad-channel`, `bad-day`, `bad-input` (the content is not bytes), `bad-random` (the source is not a
 function, throws or gives the wrong number of bytes), `no-recipients`, `too-many-recipients` (more than
 `maxFans` readers listed), `bad-recipient` (not a point, or not on the curve), `too-large` (the content or
-the finished text is over the limit), `crypto-failure`. An invalid app id is an exception (programming error).
+the finished text is over the limit), `crypto-failure`.
+
+**Order of the checks** (the first that fails is the code): (1) `bad-author` (device id unusable, key not
+an ECDSA private key with `sign`), (2) `bad-channel`, (3) `bad-day`, (4) `bad-input`, (5) `bad-random`
+when `random` is not a function, (6) `no-recipients` (not an array, or empty), (7) `too-many-recipients`
+(the length of the list as passed, duplicates counted, over `maxFans`), (8) `bad-recipient` for the
+shape of every listed entry (not a string, or not 65 bytes starting with 0x04), (9) `too-large` when the
+**content** is longer than `floor(maxEnvelopeBytes * 3 / 4)` bytes (8250 at the default
+`maxEnvelopeBytes` of 11000), (10) `bad-recipient` again when a point is not on the curve, (11)
+`bad-random` when a draw throws or returns the wrong type or length (the draws of the order above),
+(12) only now the signature, the ephemeral key and the encryption (`crypto-failure` if they throw), and
+last (13) `too-large` when the finished text is longer than `maxEnvelopeBytes` characters. Check (9) is
+only the cheap first bound; the real ceiling is (13): the text holds the content as base64url inside the
+inside text, then encrypted and encoded again (about 16/9 characters per content byte) plus the fixed
+parts and 64 characters (plus 3) per slot. At the defaults, with the author id `device-author`, the
+channel `chan-1` and 1 to 8 readers (8 slots), the longest content that fits is 5618 bytes (5619 gives
+`too-large`; `tests/vectors/envelope-random.json` has both cases); longer ids, or 9 or more readers
+(16 slots), lower it. So `bad-random` is
+decided before any signing, and a bad `random` never costs a signature. An invalid app id is an exception (programming error).
 
 ### Inside and signature
 
@@ -1409,6 +1470,11 @@ collection, id, kind, check[, prev]}`, a `redacted` change counting as `set`; `p
 - Check code of a device: `check-code.json`.
 - `verification.json` holds one public key (a throw-away made for that file) and one signed change
   that every implementation must accept, with the variants it must refuse.
+  Schema of `refused`: each entry is `{name, change, appId?, dataSet?}`. `change` is judged exactly as
+  written: members that `valid` does not have (`extra`, `prev`) are part of the case (an unknown member is
+  refused; `prev` on a first change is refused). An entry with `appId` or `dataSet` keeps the valid change
+  and verifies it under that other app id or data set instead of the top-level one, which must fail.
+  Every entry must be refused.
 - `chain.json` holds a second throw-away key and the hash chain: three signed changes (the second with `prev`),
   their links, the signed erased version of the second, a `stand` with `tips`, a stand with a changed tip,
   two signed versions of one number (a double signature: what `proveEquivocation` proves) and the
@@ -1421,6 +1487,16 @@ collection, id, kind, check[, prev]}`, a `redacted` change counting as `set`; `p
   both hellos, the transcript text, the four secrets, the salt, the two keys and four messages; `file.json`
   holds one file with the header text, the salt, the secret input and the key. A port derives the keys
   from the JWKs and must reproduce every hex value and decrypt every message.
+- Extra vectors (each verified against an independent `node:crypto` derivation in `tests/vectors/extra.test.ts`):
+  `check-code.json` also has `groupCases` (`groups` 5, 6, 8, 10; a multibyte id; a 250-unit id, which the
+  check code accepts and the end-to-end layers refuse) and `refusedGroups`; `session-multibyte.json`: a
+  session between ids that sort differently in UTF-8 and UTF-16 (`d-` + U+FF5E and `d-` + U+1F600),
+  `helloRefusals` (texts `parseHello` must refuse) and `openCases` (inputs of `openSession` with the exact
+  reason, following the precedence table above); `file.json` also has `mustRefuse` (opener, claimed
+  sender and the reason for a wrong recipient, a changed header member, a changed ciphertext, another app
+  id); `envelope-random.json`: an envelope made from a fixed stream of `random` bytes (`drawLengths`,
+  `drawsHex`, `slotOrder`) and `refusalCases` for the order of the checks; `push-extra.json`: VAPID tokens
+  of this package and Web Push bodies with `rs` other than 4096 (see `docs/push.md`).
 - Envelope and mailbox (`envelope.json`, `mailbox.json`): every text is the exact JSON spelling documented
   in "Wire format: envelope and mailbox"; every variable field of a hashed, derived or signed text is
   length-prefixed by its UTF-8 byte length; the fan slots are AES-GCM with a zero nonce under a key from

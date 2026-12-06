@@ -2,8 +2,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { base64url, fromBase64url } from '../../src/core/index.ts';
 import {
   INVITATION_MS,
-  checkReply,
+  checkReply as checkReplyRaw,
   createInvitation,
+  invitationId,
+  type InvitationLedger,
   invitationLink,
   invitationProof,
   parseInvitation,
@@ -35,6 +37,17 @@ const decodeLink = (link: string) =>
   JSON.parse(new TextDecoder().decode(fromBase64url(link.split('#join=')[1] as string)));
 const linkOf = (o: unknown, page = PAGE) =>
   `${page}#join=${base64url(new TextEncoder().encode(JSON.stringify(o)))}`;
+
+// The inviter's entry defaults to a current admin; tests that look at the inviter pass their own.
+const checkReply = (
+  o: Parameters<typeof checkReplyRaw>[0],
+  op: OpenInvitation | undefined,
+  own: string,
+  r: Reply,
+  now: number,
+  inviter: DeviceEntry = entryOf(a, 'admin'),
+  used?: InvitationLedger,
+) => checkReplyRaw(o, op, own, r, now, inviter, used);
 
 let a: Dev;
 let n: Dev;
@@ -430,6 +443,53 @@ describe('the answer and its proof', () => {
       }
       expect(taken).toBe(0);
     });
+  });
+});
+
+describe('checkReply: the inviter and the ledger are not optional', () => {
+  it('footgun: a missing inviter is refused, not silently skipped', async () => {
+    const lost = entryOf(a, 'member');
+    expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, lost)).toEqual({
+      ok: false,
+      reason: 'not-allowed',
+    });
+    // JavaScript callers (or `as any`) that leave the inviter out used to pass; now a code
+    const bare = checkReplyRaw as unknown as (...a: unknown[]) => ReturnType<typeof checkReplyRaw>;
+    expect(await bare(PV, open, a.id, reply, NOW + 1)).toEqual({ ok: false, reason: 'no-inviter' });
+    expect(await bare({ appId: APP }, open, a.id, reply, NOW + 1, entryOf(a, 'admin'))).toEqual({
+      ok: false,
+      reason: 'no-inviter',
+    });
+  });
+
+  it('single use: without a ledger a second device with the same code passes, with one it does not', async () => {
+    const second = await dev('Second S');
+    const reply2: Reply = {
+      to: a.id,
+      introduction: second.intro,
+      proof: await invitationProof(APP, invitation, second.intro),
+    };
+    const inviter = entryOf(a, 'admin');
+    // stateless: both pass (this is why the app needs a ledger)
+    expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter)).toEqual({ ok: true });
+    expect(await checkReplyRaw(PV, open, a.id, reply2, NOW + 1, inviter)).toEqual({ ok: true });
+    const usedIds = new Set<string>();
+    const ledger: InvitationLedger = { has: (id) => usedIds.has(id) };
+    expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter, ledger)).toEqual({
+      ok: true,
+    });
+    usedIds.add(await invitationId(open));
+    for (const r of [reply, reply2]) {
+      expect(await checkReplyRaw(PV, open, a.id, r, NOW + 1, inviter, ledger)).toEqual({
+        ok: false,
+        reason: 'already-used',
+      });
+    }
+    // a different invitation has a different id; the id does not contain the code
+    const other = createInvitation(PV, inviter, 'member', new Uint8Array(16).fill(9), NOW);
+    if (!other.ok) throw new Error(other.reason);
+    expect(await invitationId(other.open)).not.toBe(await invitationId(open));
+    expect(await invitationId(open)).not.toContain(open.code);
   });
 });
 

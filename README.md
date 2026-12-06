@@ -96,6 +96,50 @@ while (toA.length > 0 || toB.length > 0) {
 console.log(fingerprint(a) === fingerprint(b)); // true: both hold both notes
 ```
 
+## Inviting a device
+
+An invitation is a link with a one-time code. `checkReply` checks the new device's answer; it keeps **no
+state**, so the app has two duties: pass the inviter's _current_ entry (the voucher's `mayInvite` is asked
+again; a missing entry is refused as `no-inviter`) and keep a ledger of used invitations (`invitationId`),
+otherwise a second device that has the code passes too. A leaked link is valid until the app drops the
+`OpenInvitation` it keeps or the invitation expires (24 h). The example below runs as
+`tests/trust/invitation-example.test.ts`.
+
+```ts
+const options = { appId: 'notesapp', voucher: vouchRoles(['admin']) };
+
+// Inviter: make the invitation; keep `made.open` (store it), send `link` to the new device.
+const made = createInvitation(options, adminEntry, 'member', random16Bytes, now);
+if (!made.ok) throw new Error(made.reason);
+const link = invitationLink('notesapp', 'https://example.org/app', made.invitation);
+
+// New device: read the link, answer with a proof.
+const invitation = parseInvitation({ appId: 'notesapp' }, link);
+const proof = await invitationProof('notesapp', invitation, myIntroduction);
+const text = replyText('notesapp', {
+  to: invitation.from.device,
+  introduction: myIntroduction,
+  proof,
+});
+
+// Inviter: check the answer with its current entry and the app's ledger.
+const used = new Set<string>(); // persisted by the app
+const ledger = { has: (id: string) => used.has(id) };
+const check = await checkReply(
+  options,
+  made.open,
+  myId,
+  parseReply(options, text)!,
+  now,
+  adminEntry,
+  ledger,
+);
+if (check.ok) {
+  // addDevice(...), then mark the invitation used in the same step:
+  used.add(await invitationId(made.open));
+}
+```
+
 ## Install and test
 
 ```bash

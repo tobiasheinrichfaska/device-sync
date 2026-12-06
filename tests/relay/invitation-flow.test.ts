@@ -297,7 +297,14 @@ describe('the whole way of a new device: link, enrolment with the e2, reply thro
     const reply = parseReply(OPTIONS, taken.replies[0]!.text);
     expect(reply).toBeDefined();
     const open = { role: 'member:art', code: made.open.code, until: NOW + 1000 };
-    expect(await checkReply({ ...OPTIONS, voucher: VOUCHER }, open, a.id, reply!, NOW)).toEqual({
+    expect(
+      await checkReply({ ...OPTIONS, voucher: VOUCHER }, open, a.id, reply!, NOW, {
+        ...a.intro,
+        role: 'admin',
+        removed: false,
+        private: false,
+      }),
+    ).toEqual({
       ok: true,
     });
     // a forged reply from another device does not pass the proof; the relay only carried it

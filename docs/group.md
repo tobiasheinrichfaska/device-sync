@@ -30,8 +30,9 @@ HKDF-derived key. An independent `node:crypto` derivation (`tests/group/referenc
 - **One key per epoch and author.** An epoch is a number (1 to 4 294 967 295). A key is 32 random bytes
   made by one device (`random(32)`), valid for one data set of one app. A device that holds keys keeps a
   `GroupState`: `dataSet`, `floor` and the keys (sorted by epoch, then author in UTF-8 byte order).
-- **Key id** (`kid`): 16 bytes (22 characters) HKDF-expanded from the key, so it identifies the key
-  without revealing it and binds app, data set and epoch.
+- **Key id** (`kid`): 16 bytes HKDF-expanded from the key, so it identifies the key without revealing
+  it and binds app, data set and epoch. On the wire and everywhere a text is built from it, the `kid` is
+  its 22-character unpadded base64url text (never the raw bytes).
 - **Distribution.** A grant is an encrypted file (core `sealFile`) for ONE named device: sender and
   recipient ids and both static agreement keys are in the key derivation and the authenticated data of
   the file, so only the named device opens it. The payload is **signed by the issuing device's signing
@@ -161,7 +162,7 @@ Derivations (`H` = HKDF-SHA-256, `S` = SHA-256):
 ```
 <appId>-group:2|<n>:<set>                       hashed with S: the HKDF salt of the key id
 kid  = H(ikm = key, salt = S(<appId>-group:2|<n>:<set>), info = "<appId>-group:2|kid|<epoch>", 16 bytes)
-info = <appId>-gdata:2|<n>:<set>|<epoch>|<kid>
+info = <appId>-gdata:2|<n>:<set>|<epoch>|<kid>      (<kid> = the 22-character base64url text of the 16 bytes, as it is in the message and in the signed texts)
 mkey = H(ikm = key, salt = <message salt>, info = info, 32 bytes)       AES-256-GCM key of one message
 AAD  = <info>|<n>:<context>                                              nonce = 12 zero bytes
 ```

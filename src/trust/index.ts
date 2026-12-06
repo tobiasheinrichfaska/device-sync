@@ -63,6 +63,7 @@ export {
   INVITATION_MS,
   checkReply,
   createInvitation,
+  invitationId,
   invitationLink,
   invitationProof,
   parseInvitation,
@@ -72,6 +73,7 @@ export {
   replyText,
 } from './invitation.ts';
 export type {
+  InvitationLedger,
   Creation,
   Invitation,
   InviteError,

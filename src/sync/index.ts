@@ -38,6 +38,7 @@ export type { RotateAfterRemovalParams, RotationOutcome, RotationStatus } from '
 export {
   EMPTY_STANDS,
   fileMark,
+  isDivergenceRefusal,
   makeExchangeFile,
   readExchangePayload,
   readStandMemory,
@@ -45,6 +46,7 @@ export {
   takeExchangeFile,
 } from './file.ts';
 export type {
+  Divergence,
   ExchangeFileConfig,
   ExchangeFileRefusal,
   MakeFileResult,

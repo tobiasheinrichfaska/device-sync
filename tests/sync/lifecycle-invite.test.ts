@@ -69,6 +69,7 @@ const linkOf = (o: unknown) =>
 describe('three devices come into trust the real way', () => {
   let w: World;
   let a: Member, b: Member, c: Member;
+  const INVITER = () => ({ ...a.intro, role: 'admin', removed: false, private: false });
   let intruder: Dev;
   const random = freshRandom(31);
   const last = (m: Member) => m.reports[m.reports.length - 1]!;
@@ -283,7 +284,7 @@ describe('three devices come into trust the real way', () => {
   it('7. tampered invitations and replies are refused: role, code, inviter, proof, spelling', async () => {
     const raw = decodeLink(linkB);
     const checker = (reply: Reply, now = w.now()) =>
-      checkReply({ ...PV, voucher: TRUST.voucher }, openB, a.id, reply, now);
+      checkReply({ ...PV, voucher: TRUST.voucher }, openB, a.id, reply, now, INVITER());
     const answer = async (inv: Invitation, who = b): Promise<Reply> => ({
       to: inv.from.device,
       introduction: who.intro,
@@ -349,7 +350,14 @@ describe('three devices come into trust the real way', () => {
     expect(await checker(replyB, inviteB.until - 1)).toEqual({ ok: true });
     expect(await checker(replyB, inviteB.until)).toEqual({ ok: false, reason: 'expired' });
     expect(
-      await checkReply({ ...PV, voucher: TRUST.voucher }, undefined, a.id, replyB, w.now()),
+      await checkReply(
+        { ...PV, voucher: TRUST.voucher },
+        undefined,
+        a.id,
+        replyB,
+        w.now(),
+        INVITER(),
+      ),
     ).toEqual({ ok: false, reason: 'no-invitation' });
     // the inviter lost the right to invite meanwhile
     expect(
@@ -475,7 +483,7 @@ describe('three devices come into trust the real way', () => {
   it('11. a used code: the package keeps no ledger, the entry and the relay inbox are what protect', async () => {
     const pv = { ...PV, voucher: TRUST.voucher };
     // the same reply again is still a valid proof (the app marks the invitation as used)
-    expect(await checkReply(pv, openB, a.id, replyB, w.now())).toEqual({ ok: true });
+    expect(await checkReply(pv, openB, a.id, replyB, w.now(), INVITER())).toEqual({ ok: true });
     // entering the same device again changes nothing
     const again = addDevice(
       a.replica,
@@ -505,7 +513,7 @@ describe('three devices come into trust the real way', () => {
       introduction: intruder.intro,
       proof: await invitationProof(APP, inviteB, intruder.intro),
     };
-    expect(await checkReply(pv, openB, a.id, stolen, w.now())).toEqual({ ok: true });
+    expect(await checkReply(pv, openB, a.id, stolen, w.now(), INVITER())).toEqual({ ok: true });
     // other limits of the inbox: five different texts per sender and window are taken, the sixth is not
     let box: ReplyInbox = { taken: [] };
     const texts: string[] = [];

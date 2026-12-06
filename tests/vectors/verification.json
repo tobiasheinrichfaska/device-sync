@@ -1,5 +1,5 @@
 {
-  "about": "THROW-AWAY KEY: generated once for this file and never used anywhere else; its private half was discarded. Any implementation must accept \"valid\" (check value matches the content, signature verifies over the signed text under appId and dataSet) and refuse every entry of \"refused\". All signatures are low-s.",
+  "about": "THROW-AWAY KEY: generated once for this file and never used anywhere else; its private half was discarded. Any implementation must accept \"valid\" (check value matches the content, signature verifies over the signed text under appId and dataSet) and refuse every entry of \"refused\". All signatures are low-s. SCHEMA of \"refused\": each entry is {name, change, appId?, dataSet?}. \"change\" is the wire object judged exactly as written (members not in \"valid\", such as \"extra\" or \"prev\", are part of the case: an unknown member is refused, and \"prev\" on a first change is refused); when an entry has \"appId\" or \"dataSet\" it replaces the top-level value for the verification of that entry only (the change itself is the valid one, unchanged), so the signature, made under the top-level appId and dataSet, must fail. Every entry must be refused.",
   "appId": "demo",
   "dataSet": "main",
   "publicKey": "BC3j0J6K9g7Fr5P-REdbseBv5WGhaWMhW1tjU7uzZCZO7fqpTPcNJagOpE7Jx2EyMmCuhzBIi3ecOJWjxxE6Of4",

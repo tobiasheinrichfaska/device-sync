@@ -50,6 +50,13 @@ every intermediate value; the code reproduces it byte for byte, and an implement
 `node:crypto` alone (`tests/push/reference.ts`) agrees with the code on 300 seeded random messages in both
 directions.
 
+The header's `rs` field is the record size that was **requested**; the record itself is not filled up to
+it: it is exactly plaintext + the delimiter + `padding` zero octets + the 16-octet tag, which must not be
+longer than `rs` (otherwise `too-long`; an `rs` below 18 or above 4096 is `record-size`, a `padding` above
+4096 is `padding`). So a body is always 86 + plaintext + 1 + `padding` + 16 octets, whatever `rs` says.
+`tests/vectors/push-extra.json` has bodies for `rs` 18, 100 (padding 20; and a record that fills `rs`
+exactly) and 4096 (padding 3900), made from a fixed sender key, salt and auth secret, and the refusals.
+
 `rs` is 4096 by default and 18 to 4096 on request; this package reads no larger one. A message that is
 longer than one record is refused (`multiple-records`) rather than read in part. The relay takes at most
 4096 octets of encrypted push (RFC 8291 section 4), so a ring has room for 3993 octets of padding: plaintext plus
@@ -64,6 +71,13 @@ of the endpoint (`https://host`, default port left out). `exp` is `nowS + lifeti
 signature with the public key it was given, so a private key that does not belong to it is `key-mismatch`
 instead of a token the push service refuses with 403. The RFC 8292 section 2.4 token is in the vectors; its
 signature verifies with the published key.
+
+The header the builder writes is `vapid t=<jwt>, k=<public point>` with exactly one space after the comma
+(`vapid` in lower case, `t` before `k`). The JWT header text is `{"typ":"JWT","alg":"ES256"}`; the claims
+text is compact JSON in the order `aud`, `exp`, `sub` (`sub` only when given); `aud` is the origin of the
+endpoint (host in lower case, a port other than 443 kept). The signature is randomised, so a token is
+verified, not reproduced: `tests/vectors/push-extra.json` has four tokens and thirteen refused headers with
+their reason codes (`header`, `token`, `claims`, `signature`).
 
 `checkVapid` is stricter than RFC 8292 on purpose (one spelling, `t` before `k`, only the claims above, the
 JWT header exactly as written). A push service may be more liberal; a token built here passes both.
