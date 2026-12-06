@@ -209,7 +209,12 @@ bounds.
 **What it does not do.** A tab paused for longer than the bounds (for example a background tab whose timers
 the browser throttles to one a minute) can lose the lead and win it back later: safe, but the app sees
 `onLose` and `onGain`. Tabs with wrong clocks or a delay beyond `delayMs` break the assumptions; two tabs with
-the same id break the order of claims. Prefer Web Locks; this is the fallback. A new tab does not ask "is
+the same id break the order of claims. A clock that **steps back** is handled only
+where it can be seen: a leader whose lease starts after `now` has no valid lease (`isLeader()` is false), steps
+down at its next tick or message before it answers anything, and a candidate whose claim lies in the future drops
+it, a follower counts silence from `min(lastSeen, now)`; so a stale leader (a clock one day back) never overlaps a
+new tab and no timer is set a day ahead. A step back that leaves the lease start at or before `now` is not seen (the machine keeps no
+earlier clock reading): that lease is believed for up to the size of the step longer than `timeoutMs`. Prefer Web Locks; this is the fallback. A new tab does not ask "is
 there a leader": a paused leader would not answer while its lease still ran.
 
 ## Camera and audio

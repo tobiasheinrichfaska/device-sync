@@ -34,6 +34,13 @@ export interface FramingLimits {
   readonly maxBufferedBytesPerSender: number;
   /** An incomplete transfer is dropped this long after its first part came. */
   readonly holdMs: number;
+  /**
+   * A clock that goes back by at most this much (NTP slew, a non-monotonic `Date.now`) is jitter: nothing is
+   * dropped for it, and expiry is counted from the latest time seen so it is neither delayed nor refreshed.
+   * A larger step back counts as "age unknown, expired" for every transfer that began after the new time.
+   * Held at most a quarter of `holdMs`.
+   */
+  readonly clockStepBackMs: number;
 }
 
 export const FRAMING_LIMITS: FramingLimits = {
@@ -45,6 +52,7 @@ export const FRAMING_LIMITS: FramingLimits = {
   maxBufferedBytes: 16_777_216,
   maxBufferedBytesPerSender: 8_388_608,
   holdMs: 120_000,
+  clockStepBackMs: 5_000,
 };
 
 /**
@@ -205,6 +213,9 @@ export class FrameAssembler {
   /** The latest start time of a held transfer: a clock before it was set back. */
   private latestStartMs = -Infinity;
 
+  /** The latest time seen since the last step back; expiry is counted from it, so jitter changes nothing. */
+  private maxSeenMs = -Infinity;
+
   private readonly limits: FramingLimits;
 
   constructor(
@@ -232,17 +243,39 @@ export class FrameAssembler {
     return n;
   }
 
+  private get tolerance(): number {
+    return Math.min(this.limits.clockStepBackMs, Math.floor(this.limits.holdMs / 4));
+  }
+
+  /** Notes the time; true when the clock stepped back by more than the tolerance (not jitter). */
+  private observe(nowMs: number): boolean {
+    if (nowMs < this.maxSeenMs - this.tolerance) {
+      this.maxSeenMs = nowMs;
+      return true;
+    }
+    if (nowMs > this.maxSeenMs) this.maxSeenMs = nowMs;
+    return false;
+  }
+
   /** Drops the transfers whose first part came `holdMs` ago or longer; returns who and which. */
   sweep(nowMs: number): { readonly from: string; readonly id: string }[] {
+    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) return [];
+    this.observe(nowMs);
+    return this.sweepAt(nowMs);
+  }
+
+  private sweepAt(nowMs: number): { readonly from: string; readonly id: string }[] {
     const gone: { from: string; id: string }[] = [];
-    if (!Number.isFinite(nowMs)) return gone;
+    const ref = this.maxSeenMs;
+    const tol = this.tolerance;
     let next = Infinity;
     let latest = -Infinity;
     for (const [from, transfers] of this.senders) {
       for (const [id, t] of transfers) {
-        // a clock set back (nowMs before the start) counts as expired: the age is unknown, and a start in the
-        // future of the clock must not pin the transfer for the length of the step-back
-        if (nowMs < t.startedMs || nowMs - t.startedMs >= this.limits.holdMs) {
+        // a clock set back by more than the jitter tolerance (a start after the clock) counts as expired: the
+        // age is unknown, and a start in the future of the clock must not pin the transfer for the length of the
+        // step-back. Smaller differences are jitter: age is counted from the latest time seen.
+        if (t.startedMs - nowMs > tol || ref - t.startedMs >= this.limits.holdMs) {
           this.held -= t.bytes;
           transfers.delete(id);
           gone.push({ from, id });
@@ -266,7 +299,13 @@ export class FrameAssembler {
     if (!f) return refused('malformed');
     // Time may also run backwards (a later frame with an earlier time): then the bound still holds,
     // because it only ever moves down when a transfer starts.
-    if (nowMs >= this.nextExpiryMs || nowMs < this.latestStartMs) this.sweep(nowMs);
+    const steppedBack = this.observe(nowMs);
+    if (
+      steppedBack ||
+      this.maxSeenMs >= this.nextExpiryMs ||
+      this.latestStartMs - nowMs > this.tolerance
+    )
+      this.sweep(nowMs);
     const transfers = this.senders.get(from);
     const known = transfers?.get(f.id);
     if (known) {
@@ -346,12 +385,12 @@ export class FrameAssembler {
       count: f.count,
       parts: new Map([[f.index, f.data]]),
       bytes: f.data.length,
-      startedMs: nowMs,
+      startedMs: this.maxSeenMs,
       order: (this.counter += 1),
     };
     this.held += f.data.length;
-    this.nextExpiryMs = Math.min(this.nextExpiryMs, nowMs + this.limits.holdMs);
-    this.latestStartMs = Math.max(this.latestStartMs, nowMs);
+    this.nextExpiryMs = Math.min(this.nextExpiryMs, t.startedMs + this.limits.holdMs);
+    this.latestStartMs = Math.max(this.latestStartMs, t.startedMs);
     const mine = transfers ?? new Map<string, Transfer>();
     mine.set(f.id, t);
     this.senders.set(from, mine);

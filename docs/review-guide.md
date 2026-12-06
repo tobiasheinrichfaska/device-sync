@@ -1,7 +1,8 @@
 # Review guide for a human security reviewer
 
-**Status of this package: not security-reviewed by a human.** Four adversarial review rounds were run by
-AI; they found real problems (section 5), which is a reason to expect more, not a sign of safety. Nothing
+**Status of this package: not security-reviewed by a human.** Five adversarial AI review rounds were run
+(four on core primitives, log and trust; a fifth pass on session, file, envelope, post, relay, push,
+transfer and browser; section 8 lists what is covered); they found real problems (section 5), which is a reason to expect more, not a sign of safety. Nothing
 here is an approval. This guide is written for a cryptographer or application-security engineer who has
 never seen the code. It says where to look first, what the code claims, which tests guard each claim, and
 what is known to be missing. Every path in backticks was checked to exist (`tests/review-guide.test.ts`
@@ -252,7 +253,8 @@ to the code (`tests/docs.test.ts`, `tests/core/docs-session.test.ts`, `tests/pos
 - **Tests.** `tests/browser/keystore.test.ts`, `tests/browser/fake-idb.test.ts`, `tests/browser/leader.test.ts`
   (with seeded simulations in `tests/browser/leader-sim.ts`), `tests/relay/client.test.ts`,
   `tests/relay/conformance.test.ts` with `tests/relay/conformance/cases.json` and the in-memory
-  `tests/relay/reference-server.ts`.
+  `tests/relay/reference-server.ts` (these test files exist in the repository checkout only; the package
+  ships the case files and the runner).
 - **Look hardest at.** The browser tests use an in-memory IndexedDB written for this repository; none of
   this ran in a real browser. The relay's own token formats (`z1`, `e1`, `n1`) are server concerns,
   specified for implementers in `docs/relay-protocol.md`, not verified against the real servers.
@@ -282,7 +284,8 @@ the attacker:
 - `tests/core/envelope-reference.ts`: envelope making and opening, forged insides.
 - `tests/push/reference.ts`: RFC 8291 / 8188 encryption and VAPID checking.
 - `tests/trust/reference.test.ts`: a naive re-implementation of the trust rules (differential test).
-- `tests/relay/reference-server.ts`: an in-memory relay server written from the protocol document, with
+- `tests/relay/reference-server.ts` (repository checkout only, not in the npm tarball): an in-memory relay
+  server written from the protocol document, with
   deliberate defect switches so the conformance runner can be shown to notice faults.
 
 Caveat on independence: they were written in the same project, by the same author, from the same texts.

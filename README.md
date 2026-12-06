@@ -5,7 +5,7 @@ device, end-to-end encrypted transfer (files, envelopes, sessions), device trust
 client for a simple message relay, and Web Push helpers. The package is app-independent: record
 shapes, merge rules on a business level, rights, texts and UI belong to your app.
 
-> **Not security-reviewed by a human — do not use for real data.** Four adversarial AI review rounds have been run; the latest still found high-severity availability and consistency issues, which are being fixed. The end-to-end session, the encrypted file, the envelope and the mailbox are new and have had no review round yet.
+> **Not security-reviewed by a human — do not use for real data.** Five adversarial AI review rounds have been run (core primitives, log and trust in rounds 1 to 4; session, file, envelope, mailbox, relay, push, transfer and browser in one pass in round 5); every round still found issues. The group, lock, sync, channel, snapshot and review layers have had no review round. See [docs/review-guide.md](docs/review-guide.md), section 8.
 
 **Status: work in progress (0.0.0), not published to npm.** Layers (see
 [docs/architecture.md](docs/architecture.md)):
@@ -26,7 +26,7 @@ shapes, merge rules on a business level, rights, texts and UI belong to your app
 ## Quick start
 
 Two devices write, sign and exchange their change logs (this exact code runs in
-[tests/readme-example.test.ts](tests/readme-example.test.ts)). Which public key belongs to which
+[tests/readme-example.test.ts](https://github.com/tobiasheinrichfaska/device-sync/blob/main/tests/readme-example.test.ts) (in the repository only)). Which public key belongs to which
 device is the job of the `trust` layer; here the key source is a plain lookup.
 
 ```ts
@@ -96,51 +96,30 @@ while (toA.length > 0 || toB.length > 0) {
 console.log(fingerprint(a) === fingerprint(b)); // true: both hold both notes
 ```
 
-## Inviting a device
+## Three devices, invitation and sync
 
-An invitation is a link with a one-time code. `checkReply` checks the new device's answer; it keeps **no
-state**, so the app has two duties: pass the inviter's _current_ entry (the voucher's `mayInvite` is asked
-again; a missing entry is refused as `no-inviter`) and keep a ledger of used invitations (`invitationId`),
-otherwise a second device that has the code passes too. A leaked link is valid until the app drops the
-`OpenInvitation` it keeps or the invitation expires (24 h). The example below runs as
-`tests/trust/invitation-example.test.ts`.
+The complete path (imports, three devices, an invitation with `checkReply`, the inviter's current entry and a ledger of
+used invitations, `addDevice`, and `syncOnce` over a relay) is a runnable program in
+[docs/getting-started.md](docs/getting-started.md). Its code blocks are executed by
+[tests/getting-started.test.ts](https://github.com/tobiasheinrichfaska/device-sync/blob/main/tests/getting-started.test.ts) in the repository checkout. `checkReply` keeps
+**no state**: pass the inviter's _current_ entry and a ledger of used invitations (`invitationId`), otherwise a second
+device that has the code passes too.
 
-```ts
-const options = { appId: 'notesapp', voucher: vouchRoles(['admin']) };
+## Install
 
-// Inviter: make the invitation; keep `made.open` (store it), send `link` to the new device.
-const made = createInvitation(options, adminEntry, 'member', random16Bytes, now);
-if (!made.ok) throw new Error(made.reason);
-const link = invitationLink('notesapp', 'https://example.org/app', made.invitation);
+The package is **private and not published to npm** (`"private": true`), so `npm install device-sync` does
+not work. Use one of:
 
-// New device: read the link, answer with a proof.
-const invitation = parseInvitation({ appId: 'notesapp' }, link);
-const proof = await invitationProof('notesapp', invitation, myIntroduction);
-const text = replyText('notesapp', {
-  to: invitation.from.device,
-  introduction: myIntroduction,
-  proof,
-});
+- **Tarball:** in a checkout run `npm install && npm pack`, then `npm install ./device-sync-0.0.0.tgz` in your
+  app. The build runs on `prepare`, so the tarball holds `dist/`, the documents in `docs/`, the conformance case
+  files and this repository's top-level documents.
+- **Git checkout:** `npm install github:tobiasheinrichfaska/device-sync` (or a local path) builds it on install.
 
-// Inviter: check the answer with its current entry and the app's ledger.
-const used = new Set<string>(); // persisted by the app
-const ledger = { has: (id: string) => used.has(id) };
-const check = await checkReply(
-  options,
-  made.open,
-  myId,
-  parseReply(options, text)!,
-  now,
-  adminEntry,
-  ledger,
-);
-if (check.ok) {
-  // addDevice(...), then mark the invitation used in the same step:
-  used.add(await invitationId(made.open));
-}
-```
+The tarball does not contain the tests, so `tests/relay/reference-server.ts` (the in-memory relay the tests and the
+getting-started example stand in for) is in the repository checkout only. `device-sync/conformance` ships the runner
+and the case files to test your own relay server.
 
-## Install and test
+## Develop and test (repository checkout)
 
 ```bash
 npm install
@@ -148,9 +127,11 @@ npm test
 npm run typecheck
 ```
 
+`npm test` and the files it runs exist in the checkout, not in the package.
+
 Security reviewers: start with [docs/review-guide.md](docs/review-guide.md) (threat model, claims mapped to code and tests, known limits, open questions).
 
-Security reports: see [SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+Security reports: see [SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). (All three ship in the package; the GitHub copies are the current ones.)
 
 Bug reports and ideas: [GitHub Issues](https://github.com/tobiasheinrichfaska/device-sync/issues).
 

@@ -11,6 +11,12 @@
 //    that has not heard the latest beat has already heard one less than heartbeatMs older and so waits
 //    until that beat's lease is over: leases never overlap.
 //  - Claims are ordered by (time, id); a candidate that hears a better claim, or a beat, becomes a follower.
+//  - A clock that steps back is outside the assumption of one steady clock, but it is handled without
+//    ever believing a lease that starts in the future: a leader whose leaseFrom lies after now has no valid
+//    lease (isLeaseValid) and steps down at its next tick or message, before it answers anything; a
+//    candidate whose claim lies in the future drops it; a follower counts silence from min(lastSeen, now).
+//    A step back that leaves leaseFrom <= now is not noticed (the machine keeps no earlier reading of the
+//    clock): such a lease is believed for up to the size of the step longer than timeoutMs.
 //  - A new peer waits a full timeoutMs of silence before it claims; a leader answers a claim with a beat.
 import { isName } from './limits.ts';
 
@@ -126,6 +132,10 @@ export function leaderStart(cfg: LeaderConfig, now: number): LeaderStep {
 export const isLeaseValid = (cfg: LeaderConfig, s: LeaderState, now: number): boolean =>
   s.role === 'leader' && now >= s.leaseFrom && now < s.leaseFrom + cfg.timeoutMs;
 
+/** A leader whose lease is over, or does not yet exist (it starts after `now`: the clock went back). */
+const leaseGone = (cfg: LeaderConfig, s: LeaderState, now: number): boolean =>
+  s.role === 'leader' && (now < s.leaseFrom || now >= s.leaseFrom + cfg.timeoutMs);
+
 const beat = (cfg: LeaderConfig, s: LeaderState, now: number): LeaderStep =>
   step({ ...s, leaseFrom: now }, [{ t: 'beat', id: cfg.id }], now + cfg.heartbeatMs);
 
@@ -134,13 +144,14 @@ export function leaderTick(cfg: LeaderConfig, s: LeaderState, now: number): Lead
     case 'released':
       return step(s, [], undefined);
     case 'follower':
-      if (now >= s.lastSeen + cfg.timeoutMs) {
+      // A reading in the future (the clock went back) counts as now.
+      if (now >= Math.min(s.lastSeen, now) + cfg.timeoutMs) {
         const c: LeaderState = { ...s, role: 'candidate', claimAt: now, leaderId: undefined };
         return step(c, [{ t: 'claim', id: cfg.id, at: now }], now + cfg.delayMs);
       }
-      return step(s, [], s.lastSeen + cfg.timeoutMs);
+      return step(s, [], Math.min(s.lastSeen, now) + cfg.timeoutMs);
     case 'candidate':
-      if (now > s.claimAt + cfg.delayMs + cfg.lateMs) {
+      if (now < s.claimAt || now > s.claimAt + cfg.delayMs + cfg.lateMs) {
         // The timer ran far later than it may (a paused tab): what was heard meanwhile is not known to
         // have been taken into account, so the claim is dropped.
         return step(follower(now, undefined), [], now + cfg.timeoutMs);
@@ -151,8 +162,9 @@ export function leaderTick(cfg: LeaderConfig, s: LeaderState, now: number): Lead
       }
       return step(s, [], s.claimAt + cfg.delayMs);
     case 'leader':
-      // A timer that ran late: the lease is over, so this peer is no leader any more and does not beat.
-      if (now >= s.leaseFrom + cfg.timeoutMs) {
+      // A timer that ran late, or a clock that went back: no valid lease, so this peer is no leader any
+      // more and does not beat.
+      if (leaseGone(cfg, s, now)) {
         const f = follower(now, undefined);
         return step(f, [], now + cfg.timeoutMs, false, true);
       }
@@ -171,8 +183,8 @@ export function leaderMessage(
   now: number,
 ): LeaderStep {
   if (m.id === cfg.id || s.role === 'released') return step(s, [], wakeOf(cfg, s));
-  if (s.role === 'leader' && now >= s.leaseFrom + cfg.timeoutMs) {
-    // A leader whose lease ran out (a paused tab) is a follower before it reads anything: a beat of the
+  if (leaseGone(cfg, s, now)) {
+    // A leader whose lease ran out (or lies in the future) (a paused tab) is a follower before it reads anything: a beat of the
     // new leader must not renew a lease that is already over.
     const d = leaderTick(cfg, s, now);
     const r = leaderMessage(cfg, d.state, m, now);

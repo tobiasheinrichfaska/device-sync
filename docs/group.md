@@ -27,9 +27,9 @@ HKDF-derived key. An independent `node:crypto` derivation (`tests/group/referenc
 
 ## Model
 
-- **One key per epoch and author.** An epoch is a number (1 to 4 294 967 295). A key is 32 random bytes
+- **Keys per epoch.** An epoch is a number (1 to 4 294 967 295). A key is 32 random bytes
   made by one device (`random(32)`), valid for one data set of one app. A device that holds keys keeps a
-  `GroupState`: `dataSet`, `floor` and the keys (sorted by epoch, then author in UTF-8 byte order).
+  `GroupState`: `dataSet`, `floor` and the keys (sorted by epoch, then author in UTF-8 byte order, then key text; one author can hold several keys of one epoch).
 - **Key id** (`kid`): 16 bytes HKDF-expanded from the key, so it identifies the key without revealing
   it and binds app, data set and epoch. On the wire and everywhere a text is built from it, the `kid` is
   its 22-character unpadded base64url text (never the raw bytes).
@@ -82,7 +82,15 @@ function of the keys a device holds:
 2. **No candidate is ever thrown away.** A device decrypts with the key the message names (epoch and key
    id), so data under the losing key stays readable by everyone who holds it. The rule only decides which
    key NEW data uses, and devices that hold the same keys choose the same key whatever the order the
-   grants came in (`tests/group/convergence.test.ts`, 200 shuffled orders, and the simulations).
+   grants came in (`tests/group/convergence.test.ts`, 200 shuffled orders, and the simulations). One key
+   is identified by (epoch, key id), whoever claims to be its author; a copy under another author only
+   lowers the author label and unites the audiences. Keys of one epoch are ordered by author, then by key
+   text, and **two different keys by the same author for one epoch are both kept**: an author that calls
+   `rotateGroup` twice from the same state (a crash before the state was saved) makes two keys, and the
+   state is a function of the set of accepted keys, whatever the arrival order
+   (`tests/group/samekey.test.ts`, shuffled hostile mixes). Only the bounds (`maxPerEpoch`, `maxKeys`,
+   the epoch ceilings) can make arrival order matter, by refusing a key that arrives after the bound was
+   reached; a refused key is repaired by a later grant, or by the next rotation.
 3. A device that was not given the winning key cannot read data under it until a holder passes it on
    (`decryptGroup` answers `unknown-key` with the epoch and key id; `issueGrants` repairs it).
 4. A removal that one device has seen and another has not can produce a winning key whose audience still
@@ -98,7 +106,8 @@ written under it. The defence is not the order but the repair: `needsRotation` s
 `removedHolders` from the audience, a higher epoch always beats a lower id, and a device that keeps
 doing this is removed through the trust layer. An attacker who keeps a rotation war going costs the group
 work and availability, never the secrecy of data it could not read anyway. A trusted device can also
-raise the epoch (up to `maxEpochJump` above what a device holds); that too is availability only.
+raise the epoch (up to `maxEpochJump` above what a device holds, or `maxFirstEpoch` above the floor for a
+device that holds no key yet); that too is availability only.
 
 ## Retention of old epochs
 
@@ -172,7 +181,7 @@ signature covers the key and an opened grant is checked by deriving the id again
 
 `<n>:` is the UTF-8 byte length of the field after it (as everywhere in the package). A state read
 checks the key ids by deriving them again. Strictness: the audience is strictly increasing in UTF-8
-order and holds the author; keys are strictly increasing by (epoch, author); epochs are at least the
+order and holds the author; keys are strictly increasing by (epoch, author, key text); epochs are at least the
 floor; there are at most `maxPerEpoch` keys per epoch and `maxKeys` in all.
 
 ## The state at rest
@@ -236,13 +245,14 @@ storage only.
 
 ## Limits
 
-| Limit               | Default (`GROUP_LIMITS`) | Meaning                                                                          |
-| ------------------- | ------------------------ | -------------------------------------------------------------------------------- |
-| `maxKeys`           | 64                       | keys in one state                                                                |
-| `maxPerEpoch`       | 8                        | concurrent keys (different authors) of one epoch                                 |
-| `maxAudience`       | 128                      | devices in the audience of one key; a rotation to more is refused                |
-| `maxEpochJump`      | 1000                     | a grant more than this above the highest epoch held is refused (state not empty) |
-| `maxPlaintextBytes` | 1 048 576                | the largest plaintext of `encryptGroup`                                          |
+| Limit               | Default (`GROUP_LIMITS`) | Meaning                                                                              |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
+| `maxKeys`           | 64                       | keys in one state                                                                    |
+| `maxPerEpoch`       | 8                        | concurrent keys of one epoch (also several by one author)                            |
+| `maxAudience`       | 128                      | devices in the audience of one key; a rotation to more is refused                    |
+| `maxEpochJump`      | 1000                     | a grant more than this above the highest epoch held is refused (state not empty)     |
+| `maxFirstEpoch`     | 1 048 576                | a first grant into a state without keys: the highest epoch accepted, above its floor |
+| `maxPlaintextBytes` | 1 048 576                | the largest plaintext of `encryptGroup`                                              |
 
 A grant file is read only up to `3 * maxGrantChars` payload bytes (about 160 kB at the defaults; a
 request payload at most 1900 characters), a
@@ -260,29 +270,29 @@ device (a grant meant for another device is `wrong-recipient`, one that names an
 signature is verified with the signing key `Trust.trusted` lists for it (one key import, one
 verification): nothing is decided or stored before this passes (`bad-signature`); (8) the payload is for
 this data set; (9) the author is not removed; (10) author, sender and this device are in the audience;
-(11) the state's own rules apply (floor, epoch jump, one key per author and epoch, caps). A replayed grant of a held key changes nothing
+(11) the state's own rules apply (floor, epoch jump, caps). A replayed grant of a held key changes nothing
 (`change: 'same'`). `tests/group/bounded.test.ts` counts WebCrypto calls.
 
 ## Refusal codes
 
-| Code                                                                                           | Meaning                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bad-input`, `bad-own`, `bad-random`, `bad-recipient`                                          | a parameter is unusable (random must return exactly `n` bytes)                                                                                   |
-| `self-removed`                                                                                 | this device is removed: it makes no rotation and passes nothing on                                                                               |
-| `epoch-exhausted`                                                                              | the next epoch would exceed 4 294 967 295                                                                                                        |
-| `too-many-devices`                                                                             | the audience would exceed `maxAudience`                                                                                                          |
-| `no-key`                                                                                       | nothing to pass on or encrypt with                                                                                                               |
-| `not-a-grant`, `not-a-request`                                                                 | the bytes are not a file of this app within the bound                                                                                            |
-| `wrong-recipient`                                                                              | the file (or the signed payload) is for another device                                                                                           |
-| `sender-not-trusted`                                                                           | the sender is not trusted or is removed                                                                                                          |
-| `cannot-open`                                                                                  | the file does not open (damaged, wrong key, wrong app)                                                                                           |
-| `bad-signature`                                                                                | the issuer's signature does not verify (wrong, forged or no key)                                                                                 |
-| `bad-payload`                                                                                  | the opened payload is not exactly a grant (or request)                                                                                           |
-| `wrong-data-set`                                                                               | it is for another data set                                                                                                                       |
-| `author-removed`                                                                               | the key's author is removed                                                                                                                      |
-| `not-in-audience`                                                                              | author, sender or this device is missing from the audience                                                                                       |
-| `below-floor`, `epoch-jump`, `author-conflict`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention); `author-conflict` also: the lower author of a copy already holds another key of that epoch |
-| `prune-first`                                                                                  | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing is evicted, call `pruneGroup` and rotate again                        |
+| Code                                                                        | Meaning                                                                                                                   |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `bad-input`, `bad-own`, `bad-random`, `bad-recipient`                       | a parameter is unusable (random must return exactly `n` bytes)                                                            |
+| `self-removed`                                                              | this device is removed: it makes no rotation and passes nothing on                                                        |
+| `epoch-exhausted`                                                           | the next epoch would exceed 4 294 967 295                                                                                 |
+| `too-many-devices`                                                          | the audience would exceed `maxAudience`                                                                                   |
+| `no-key`                                                                    | nothing to pass on or encrypt with                                                                                        |
+| `not-a-grant`, `not-a-request`                                              | the bytes are not a file of this app within the bound                                                                     |
+| `wrong-recipient`                                                           | the file (or the signed payload) is for another device                                                                    |
+| `sender-not-trusted`                                                        | the sender is not trusted or is removed                                                                                   |
+| `cannot-open`                                                               | the file does not open (damaged, wrong key, wrong app)                                                                    |
+| `bad-signature`                                                             | the issuer's signature does not verify (wrong, forged or no key)                                                          |
+| `bad-payload`                                                               | the opened payload is not exactly a grant (or request)                                                                    |
+| `wrong-data-set`                                                            | it is for another data set                                                                                                |
+| `author-removed`                                                            | the key's author is removed                                                                                               |
+| `not-in-audience`                                                           | author, sender or this device is missing from the audience                                                                |
+| `below-floor`, `epoch-jump`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention)                                                                      |
+| `prune-first`                                                               | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing is evicted, call `pruneGroup` and rotate again |
 
 `decryptGroup` answers `not-group-data`, `wrong-data-set`, `unknown-key` (with `epoch` and `kid`),
 `cannot-open` and `bad-input`; `encryptGroup` answers `no-key`, `bad-input`, `too-large`, `bad-random`
@@ -328,7 +338,7 @@ and `crypto-failure`.
   again to the same recipient (a replayed grant of a held key changes nothing; a repeated request only
   asks again). The signature is checked against the signing key the trust layer lists; a wrong entry
   there is the trust layer's failure.
-- A trusted device can make the group spend work (rotations, epoch jumps up to `maxEpochJump`, a full
+- A trusted device can make the group spend work (rotations, epoch jumps up to `maxEpochJump` (`maxFirstEpoch` for an empty state), a full
   state): availability, not secrecy; remove it through the trust layer.
 - Never run against a real browser or a real relay; tests use real WebCrypto, the real trust layer and an
   independent `node:crypto` derivation.

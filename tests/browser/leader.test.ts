@@ -10,11 +10,13 @@ import {
   readLeaderMessage,
   writeLeaderMessage,
   type LeaderConfig,
+  type LeaderState,
 } from '../../src/browser/index.ts';
-import { Sim, scenario } from './leader-sim.ts';
+import { Sim, rng, scenario } from './leader-sim.ts';
 
 const BASE = { heartbeatMs: 1000, delayMs: 500, lateMs: 500, timeoutMs: 2500 } as const;
 const cfg: LeaderConfig = { id: 'b', ...BASE };
+const follower0 = (): LeaderState => leaderStart(cfg, 0).state;
 
 describe('configuration', () => {
   it('the defaults are valid', () => {
@@ -261,6 +263,40 @@ describe('simulation: targeted', () => {
         expect(sim.violations, `seed ${seed} timersFirst=${timersFirst}`).toEqual([]);
         expect(sim.validLeaders().length).toBe(1);
       }
+    }
+  });
+});
+
+describe('a clock that steps back', () => {
+  const DAY = 86_400_000;
+  it('a leader whose lease starts in the future is no leader, steps down at its next tick or message', () => {
+    const cfg = { id: 'b', ...BASE };
+    const lead: LeaderState = { ...follower0(), role: 'leader', leaseFrom: 1_000_000 };
+    const now = 1_000_000 - DAY;
+    expect(isLeaseValid(cfg, lead, now)).toBe(false);
+    const t = leaderTick(cfg, lead, now);
+    expect(t.state.role).toBe('follower');
+    expect(t.lost).toBe(true);
+    expect(t.send).toEqual([]);
+    expect(t.wake).toBe(now + cfg.timeoutMs);
+    const m = leaderMessage(cfg, lead, { t: 'claim', id: 'a', at: now }, now);
+    expect(m.state.role).toBe('follower');
+    expect(m.send.some((x) => x.t === 'beat')).toBe(false);
+  });
+  it('seeded: a leader stepped back (a minute to a day) never overlaps a new tab and a leader is back', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const r = rng(seed);
+      const sim = new Sim({ seed, cfg: BASE });
+      sim.join('b', 0);
+      sim.run(8_000);
+      const [lead] = sim.validLeaders();
+      expect(lead).toBe('b');
+      const by = -(60_000 + Math.floor(r() * DAY));
+      sim.skew('b', 8_000, by);
+      sim.join('a', 8_000 + Math.floor(r() * 6_000));
+      sim.run(60_000);
+      expect(sim.violations, `seed ${seed}`).toEqual([]);
+      expect(sim.validLeaders().length, `seed ${seed}`).toBe(1);
     }
   });
 });

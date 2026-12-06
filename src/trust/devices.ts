@@ -193,7 +193,9 @@ export function setDevicePrivate(
  * the app stops exchanging with it, restricts it with `mayWrite`, treats what it wrote as untrusted
  * (`deviceStatus`) and rotates its group keys. Writes `removed: true`. Nothing is written when this
  * device's own word is already "removed" (what the device itself or a non-voucher wrote into the
- * entry counts for nothing, so it does not make the removal unnecessary).
+ * entry counts for nothing, so it does not make the removal unnecessary). A device id with no entry
+ * in this replica answers `not-entered` (never a silent ok: a removal ordered before the entry
+ * arrived would be lost; the app repeats it once the entry is here).
  */
 export function removeDevice(
   replica: Replica,
@@ -202,7 +204,7 @@ export function removeDevice(
   origin: Origin,
 ): DeviceResult {
   const old = findRecord(replica, collectionOf(o), device);
-  if (!old || old.deleted) return { ok: true, replica };
+  if (!old || old.deleted || isHidden(old)) return { ok: false, reason: 'not-entered' };
   const mine = entryIndex(replica, collectionOf(o))
     .targets.get(device)
     ?.get('removed')

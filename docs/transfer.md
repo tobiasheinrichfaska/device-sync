@@ -55,7 +55,12 @@ with `payload()`: a finished payload that nobody has read yet is never discarded
 after the payload is zero**; on a failure it throws everything away and starts again (`check-failed`, counted in
 `checkFailures`): one bad frame that passed its own check does not stop the transfer for good. Memory is
 bounded by the limits (at most 1024 rows of at most 2048 octets plus their bit sets); the work per frame is
-the reduction against the stored rows, at most about 1024 row operations.
+the reduction against the stored rows, at most about 1024 row operations. The work is bounded by three
+budgets that belong to one transfer and are NOT reset by a failed check (only a new transfer or `reset()` does it):
+`framesMax` frames looked at, `uselessMax` frames that brought nothing new, `checkFailuresMax` failed payload
+checks. When the useless budget is spent the next frame is refused (`too-many-useless-frames`) BEFORE any work, also
+one that would have been useful; after `checkFailuresMax` failed checks every frame is refused
+(`too-many-check-failures`) until `reset()`.
 
 ### Tones
 
@@ -145,6 +150,7 @@ still waits there.
 | `frameCharsMax`    | 2_762      | Largest frame as base64url text                                             |
 | `framesMax`        | 100_000    | Frames one receiver looks at per transfer before it refuses more            |
 | `uselessMax`       | 4_096      | Frames per transfer that bring nothing new before the receiver refuses more |
+| `checkFailuresMax` | 8          | Failed payload checks per transfer before the receiver refuses more         |
 | `seenMax`          | 16_384     | Sequence numbers one receiver remembers                                     |
 | `toneMessageMax`   | 16         | Tone message: most payload octets                                           |
 | `toneCheckBytes`   | 2          | Tone message: octets of check value                                         |
@@ -164,21 +170,21 @@ still waits there.
 
 ## Codes
 
-| Where                    | Codes                                                                                                                                                      |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createFountainSender`   | `bad-app-id`, `bad-payload`, `too-large`, `bad-transfer-id`, `bad-block-size`; `frame(seq)`: `bad-seq`                                                     |
-| `parseFrame`, `add`      | `too-short`, `too-long`, `bad-version`, `bad-check` (also another app), `bad-blocks`, `bad-text` (text form), `too-many-frames`, `too-many-useless-frames` |
-| `createFountainReceiver` | `bad-app-id`, `bad-config`                                                                                                                                 |
-| `payload()`              | `incomplete`                                                                                                                                               |
-| `add` outcomes           | `new`, `redundant`, `repeat`, `other-transfer`, `done`, `check-failed` (these are values, not failures)                                                    |
-| tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples`, `not-found`                                                                            |
-| direct texts             | `bad-app-id`, `not-text`, `too-long`, `bad-marker`, `bad-format`, `bad-role`, `bad-session`, `bad-sdp`                                                     |
-| handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`                                                                                                 |
-| handshake failures       | `offer-timeout`, `gather-timeout`, `answer-timeout`, `connect-timeout`, `ice-failed`, `channel-closed`, `setup-failed`                                     |
-| `createDirect`           | `bad-app-id`, `bad-config`, `bad-session`, `bad-stun`                                                                                                      |
-| `DirectConnection`       | `bad-state`, `no-candidates`, `closed`, `timeout` (a read that waited too long), `not-open`, `send-failed`, `send-timeout`                                 |
-| chunks                   | `bad-message`, `bad-id`, `too-large`, `bad-chunk`, `out-of-order`, `mismatch`                                                                              |
-| `closeReason()`          | `cancelled`, `protocol`, `overflow`, `peer-closed`                                                                                                         |
+| Where                    | Codes                                                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createFountainSender`   | `bad-app-id`, `bad-payload`, `too-large`, `bad-transfer-id`, `bad-block-size`; `frame(seq)`: `bad-seq`                                                                                |
+| `parseFrame`, `add`      | `too-short`, `too-long`, `bad-version`, `bad-check` (also another app), `bad-blocks`, `bad-text` (text form), `too-many-frames`, `too-many-useless-frames`, `too-many-check-failures` |
+| `createFountainReceiver` | `bad-app-id`, `bad-config`                                                                                                                                                            |
+| `payload()`              | `incomplete`                                                                                                                                                                          |
+| `add` outcomes           | `new`, `redundant`, `repeat`, `other-transfer`, `done`, `check-failed` (these are values, not failures)                                                                               |
+| tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples`, `not-found`                                                                                                       |
+| direct texts             | `bad-app-id`, `not-text`, `too-long`, `bad-marker`, `bad-format`, `bad-role`, `bad-session`, `bad-sdp`                                                                                |
+| handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`                                                                                                                            |
+| handshake failures       | `offer-timeout`, `gather-timeout`, `answer-timeout`, `connect-timeout`, `ice-failed`, `channel-closed`, `setup-failed`                                                                |
+| `createDirect`           | `bad-app-id`, `bad-config`, `bad-session`, `bad-stun`                                                                                                                                 |
+| `DirectConnection`       | `bad-state`, `no-candidates`, `closed`, `timeout` (a read that waited too long), `not-open`, `send-failed`, `send-timeout`                                                            |
+| chunks                   | `bad-message`, `bad-id`, `too-large`, `bad-chunk`, `out-of-order`, `mismatch`                                                                                                         |
+| `closeReason()`          | `cancelled`, `protocol`, `overflow`, `peer-closed`                                                                                                                                    |
 
 ## What was not done
 

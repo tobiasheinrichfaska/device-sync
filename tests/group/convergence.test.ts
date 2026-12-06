@@ -135,10 +135,10 @@ describe('concurrent rotations', () => {
 });
 
 describe('caps and refusals of the state', () => {
-  it('a second key by the same author and epoch, a full epoch, a full state, audiences', () => {
+  it('a second key by the same author and epoch is kept, a full epoch, a full state, audiences', () => {
     let s = emptyGroupState('main');
     s = (addGroupKey(s, key(1, 'a')) as { state: GroupState }).state;
-    expect(addGroupKey(s, key(1, 'a', 2))).toEqual({ ok: false, reason: 'author-conflict' });
+    expect(addGroupKey(s, key(1, 'a', 2))).toMatchObject({ ok: true, change: 'added' });
     expect(addGroupKey(s, key(1, 'a'))).toMatchObject({ ok: true, change: 'same' });
     expect(addGroupKey(s, { ...key(1, 'a'), audience: ['a', 'b'] })).toMatchObject({
       ok: true,

@@ -11,8 +11,10 @@ export interface GroupLimits {
   readonly maxPerEpoch: number;
   /** Device ids in the audience of one key (who was given it); a rotation to more devices is refused. */
   readonly maxAudience: number;
-  /** A grant more than this many epochs above the highest one held is refused (once a state holds any). */
+  /** A grant more than this many epochs above the highest one held is refused (once a state holds any; an empty state: see `maxFirstEpoch`). */
   readonly maxEpochJump: number;
+  /** The highest epoch a first grant into a state without keys may carry, counted above its floor (a joining device). */
+  readonly maxFirstEpoch: number;
   /** The largest plaintext `encryptGroup` accepts and `decryptGroup` can return. */
   readonly maxPlaintextBytes: number;
 }
@@ -22,6 +24,7 @@ export const GROUP_LIMITS: GroupLimits = Object.freeze({
   maxPerEpoch: 8,
   maxAudience: 128,
   maxEpochJump: 1000,
+  maxFirstEpoch: 1_048_576,
   maxPlaintextBytes: 1_048_576,
 });
 
@@ -34,6 +37,7 @@ export function resolveGroupLimits(override?: Partial<GroupLimits>): GroupLimits
     maxPerEpoch: atLeastOne(o.maxPerEpoch),
     maxAudience: atLeastOne(o.maxAudience),
     maxEpochJump: atLeastOne(o.maxEpochJump),
+    maxFirstEpoch: atLeastOne(o.maxFirstEpoch),
     maxPlaintextBytes: o.maxPlaintextBytes,
   };
 }

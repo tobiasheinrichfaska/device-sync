@@ -466,6 +466,36 @@ describe('the sweep is amortized', () => {
   });
 });
 
+describe('framing: clock jitter', () => {
+  it('a 1 ms step back between frames drops nothing and the transfer completes', () => {
+    const a = new FrameAssembler('alpha', small);
+    const fs = frames(payload(25), ID, small);
+    expect(a.accept(SENDER, fs[0]!, 1000).kind).toBe('pending');
+    expect(a.accept(SENDER, fs[1]!, 999).kind).toBe('pending');
+    expect(a.transferCount).toBe(1);
+    expect(a.accept(SENDER, fs[2]!, 1000).kind).toBe('complete');
+  });
+
+  it('jitter neither delays nor refreshes expiry (counted from the latest time seen)', () => {
+    const lim = { ...small, holdMs: 1000 }; // tolerance is min(5000, 250)
+    const fs = frames(payload(25), ID, lim);
+    const a = new FrameAssembler('alpha', lim);
+    a.accept(SENDER, fs[0]!, 5000);
+    a.accept(SENDER, fs[1]!, 5100);
+    expect(a.sweep(5099)).toEqual([]); // jitter: still held
+    expect(a.sweep(5999)).toEqual([]);
+    expect(a.sweep(6000)).toEqual([{ from: SENDER, id: ID }]);
+  });
+
+  it('a step back beyond the tolerance still drops a transfer that began after the new time', () => {
+    const lim = { ...small, holdMs: 1000 };
+    const fs = frames(payload(25), ID, lim);
+    const a = new FrameAssembler('alpha', lim);
+    a.accept(SENDER, fs[0]!, 5000);
+    expect(a.sweep(5000 - 251)).toEqual([{ from: SENDER, id: ID }]);
+  });
+});
+
 describe('framing: clock set back', () => {
   it('a transfer that began in the future of the clock is dropped, not pinned for the step-back', () => {
     const a = new FrameAssembler('alpha');
@@ -477,7 +507,8 @@ describe('framing: clock set back', () => {
     a.accept(SENDER, frames(payload(25, 2), ID2, small)[0]!, T - 3_600_000);
     const bytes = a.bufferedBytes;
     expect(bytes).toBe(10);
-    const gone = a.sweep(T - 3_600_000 - 1);
+    expect(a.sweep(T - 3_600_000 - 1)).toEqual([]); // 1 ms of jitter drops nothing
+    const gone = a.sweep(T - 3_600_000 - 6000); // beyond the tolerance (5 s): age unknown, expired
     expect(gone.length).toBe(1);
     expect(a.bufferedBytes).toBe(0);
   });

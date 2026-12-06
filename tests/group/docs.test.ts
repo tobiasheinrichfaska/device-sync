@@ -40,7 +40,6 @@ const REFUSALS: Record<GroupRefusal, true> = {
   'no-key': true,
   'below-floor': true,
   'epoch-jump': true,
-  'author-conflict': true,
   'epoch-full': true,
   'too-many-keys': true,
   'audience-full': true,
@@ -49,7 +48,6 @@ const REFUSALS: Record<GroupRefusal, true> = {
 const ADD: Record<GroupAddRefusal, true> = {
   'below-floor': true,
   'epoch-jump': true,
-  'author-conflict': true,
   'epoch-full': true,
   'too-many-keys': true,
   'audience-full': true,
@@ -131,12 +129,14 @@ describe('docs/group.md', () => {
       maxPerEpoch: 8,
       maxAudience: 128,
       maxEpochJump: 1000,
+      maxFirstEpoch: 1_048_576,
       maxPlaintextBytes: 1_048_576,
     });
     expect(DOC).toContain('| `maxKeys`           | 64 ');
     expect(DOC).toContain('| `maxPerEpoch`       | 8 ');
     expect(DOC).toContain('| `maxAudience`       | 128 ');
     expect(DOC).toContain('| `maxEpochJump`      | 1000 ');
+    expect(DOC).toContain('| `maxFirstEpoch`     | 1 048 576 ');
     expect(DOC).toContain(`| ${spaced(GROUP_LIMITS.maxPlaintextBytes)} `);
     expect(DOC).toContain('4 294 967 295');
     expect(maxGrantChars(GROUP_LIMITS) * 3).toBeLessThan(200_000);

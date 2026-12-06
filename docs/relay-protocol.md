@@ -901,16 +901,17 @@ two others have filled the buffer; a lone 8 MiB payload still completes. Parts o
 evicted for a part of another one. Colluding senders can still churn each other's payloads: a pushed-out payload
 must be sent again.
 
-| Name                        | Value      | Meaning                                                                                        |
-| --------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
-| `partBytes`                 | 40_000     | payload bytes in one frame (base64url and the head stay under 65 536)                          |
-| `maxParts`                  | 210        | most parts of one payload                                                                      |
-| `maxPayloadBytes`           | 8_388_608  | most payload bytes of one payload                                                              |
-| `maxTransfersPerSender`     | 4          | incomplete payloads kept per sender                                                            |
-| `maxSenders`                | 64         | senders with an incomplete payload                                                             |
-| `maxBufferedBytes`          | 16_777_216 | payload bytes held for all incomplete payloads together                                        |
-| `maxBufferedBytesPerSender` | 8_388_608  | payload bytes one sender may hold in incomplete payloads (its share; refused as `sender-full`) |
-| `holdMs`                    | 120_000    | an incomplete payload is dropped this long after its first part                                |
+| Name                        | Value      | Meaning                                                                                                                                                 |
+| --------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `partBytes`                 | 40_000     | payload bytes in one frame (base64url and the head stay under 65 536)                                                                                   |
+| `maxParts`                  | 210        | most parts of one payload                                                                                                                               |
+| `maxPayloadBytes`           | 8_388_608  | most payload bytes of one payload                                                                                                                       |
+| `maxTransfersPerSender`     | 4          | incomplete payloads kept per sender                                                                                                                     |
+| `maxSenders`                | 64         | senders with an incomplete payload                                                                                                                      |
+| `maxBufferedBytes`          | 16_777_216 | payload bytes held for all incomplete payloads together                                                                                                 |
+| `maxBufferedBytesPerSender` | 8_388_608  | payload bytes one sender may hold in incomplete payloads (its share; refused as `sender-full`)                                                          |
+| `holdMs`                    | 120_000    | an incomplete payload is dropped this long after its first part                                                                                         |
+| `clockStepBackMs`           | 5_000      | a clock step back up to this (at most a quarter of `holdMs`) is jitter and drops nothing; a larger one drops the payloads that began after the new time |
 
 ## Test interface (optional for servers)
 
@@ -988,7 +989,9 @@ header). The runner needs nothing from the server for any of it.
 `runConformance(baseUrl, fetch, { cases, control?, now?, only?, timeoutMs? })` returns per case `pass`,
 `fail` (with reasons) or `skip`. It is exported from `device-sync/conformance`. In this repository CI runs
 it against the in-memory reference server in `tests/relay/reference-server.ts`, which implements exactly
-this document and nothing hidden, and shows that the runner fails against twelve deliberately broken
+this document and nothing hidden. That server is **not shipped in the package**: it lives in the
+repository checkout only (the package ships the runner and the case files), so an implementer clones the
+repository to run it. CI also shows that the runner fails against twelve deliberately broken
 variants of it. Opt-in, outside CI, `npm run test:relay-real` runs the same
 cases and the client against the real Node relay server (see "Verification against the existing relay").
 

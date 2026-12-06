@@ -24,7 +24,8 @@ export type FrameReason =
   | 'bad-blocks'
   | 'bad-text'
   | 'too-many-frames'
-  | 'too-many-useless-frames';
+  | 'too-many-useless-frames'
+  | 'too-many-check-failures';
 
 export interface FountainFrame {
   readonly transferId: number;
@@ -296,11 +297,17 @@ export class FountainReceiver {
     this.transferId = undefined;
     this.blocks = this.length = this.payloadCheck = this.blockBytes = 0;
     this.clear();
+    this.clearBudgets();
     this.checkFailures = 0;
   }
 
+  /** Starts a transfer's budgets over: only a new transfer or `reset()` does it, never a failed check. */
+  private clearBudgets(): void {
+    this.looked = this.wasted = 0;
+  }
+
   private clear(): void {
-    this.rank = this.redundant = this.repeats = this.looked = this.wasted = 0;
+    this.rank = this.redundant = this.repeats = 0;
     this.pivots = new Array<Row | undefined>(this.blocks);
     this.seen = new Set();
     this.result = undefined;
@@ -334,8 +341,12 @@ export class FountainReceiver {
       this.payloadCheck = f.payloadCheck;
       this.blockBytes = f.data.length;
       this.clear();
+      this.clearBudgets();
       this.checkFailures = 0;
     }
+    // Budgets are per transfer and survive failed checks; refused before any work is done.
+    if (!this.result && this.checkFailures >= L.checkFailuresMax)
+      return fail('too-many-check-failures');
     if (this.seen.has(f.seq)) {
       this.repeats++;
       return pass('repeat');
@@ -345,14 +356,18 @@ export class FountainReceiver {
       this.redundant++;
       return pass('redundant');
     }
-    if (++this.looked > this.framesMax) return fail('too-many-frames');
+    if (this.looked >= this.framesMax) return fail('too-many-frames');
+    // The useless budget is spent: refuse BEFORE the elimination (a frame that would have been useful is
+    // refused too: the budget is per transfer, so a stream this wasteful is not worth more work).
+    if (this.wasted >= L.uselessMax) return fail('too-many-useless-frames');
+    this.looked++;
     const mix = mixOf(f.transferId, f.seq, f.blocks);
     const words = new Uint32Array(Math.ceil(this.blockBytes / 4));
     new Uint8Array(words.buffer).set(f.data);
     if (!this.insert(mix, words)) {
       this.redundant++;
       // Every such frame cost a full elimination: a forged stream (the check is CRC-32) is bounded here.
-      if (++this.wasted > L.uselessMax) return fail('too-many-useless-frames');
+      this.wasted++;
       return pass('redundant');
     }
     this.rank++;

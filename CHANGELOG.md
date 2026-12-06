@@ -18,4 +18,38 @@ device-to-device sync technology. Layers:
 - `browser`: IndexedDB key store, credential store, one listener per tab, camera and audio interfaces
 - `group`, `lock`, `sync`, `channel`: group keys, device lock, sync driver over the relay, channel glue
 
+### Behaviour and format changes since the first extraction (still 0.0.0, nothing released)
+
+Anything built against an earlier checkout must be checked against these.
+
+- **Invitations:** `checkReply` now requires the inviter's current entry and a voucher (`no-inviter`) and
+  takes an `InvitationLedger` of used invitations (`already-used`, `invitationId`); it keeps no state.
+- **Hash chain:** the link behind `prev` and the `stand` tips is a hash of the whole signed head (was the
+  content check value); the signed text is unchanged; `tests/vectors/chain.json` was extended.
+- **Envelope format version 3:** key commitment `kc` in the id, 128-bit day check values, new header and
+  slot info texts; version-2 envelopes and earlier implementations' bytes are not readable
+  (`key-mismatch` for a slot with another key).
+- **Group format version 3:** grants and rotation requests are signed (`gkey`, `greq`); same-key entries
+  merge (lowest author, united audience); `usable` predicate.
+- **Divergence:** `diverged` is reported by exchange-file take and by `SyncReport` (`Divergence`,
+  `isDivergenceRefusal`); removing a device does not heal it, rebuilding the replica from the admin's log
+  does (`docs/sync.md`). No check was weakened.
+- **Lock:** `lockStart` takes `opFloor` so an old operator order cannot be replayed after a restart; new
+  codes `created-in-future` and `counter-ahead`; the contact deadline lives only in the lock layer.
+- **Push:** VAPID tokens are low-s only (`buildVapid` normalises, `checkVapid` refuses high-s); push body
+  cap 4096.
+- **Clock:** rate-limit and snapshot windows and the framing sweep survive a clock step back
+  (`elapsed()`); the direct handshake still needs a clock that does not jump back.
+- **Relay:** kinds `superseded` and `block-rate-limited` added; a redirected answer is refused;
+  `storeIfStill` so a renewal never overwrites a newer credential state.
+- **Sync driver:** snapshot catch-up (`SyncConfig.snapshot`, `snapshotCadenceMs`,
+  `snapshotBackoffMaxMs`, code `snapshot-blocked`); a removal in the middle of a step is no longer
+  served; removed devices get one removal notice; `unknown-set` for unregistered sets.
+- **Other:** channel names without prototype, fountain `too-many-useless-frames`, `seal-failed`, trust
+  removal derivation near-linear for equal-rank targets, new vectors (`session-multibyte`,
+  `envelope-random`, `push-extra`), `SECURITY.md`, this file, an API-surface test and a consumer smoke test
+  of the packed tarball in CI. `docs/getting-started.md` is a runnable three-device walk-through.
+- **Packaging:** `SECURITY.md`, `CHANGELOG.md` and `CONTRIBUTING.md` are in the package; the tests and
+  the reference relay server are not (they live in the repository checkout).
+
 Known gaps are listed in `CLAUDE.md` ("Known Limitations") and the documents in `docs/`.

@@ -52,12 +52,7 @@ export const findKey = (state: GroupState, epoch: number, kid: string): GroupKey
   state.keys.find((k) => k.epoch === epoch && k.kid === kid);
 
 export type AddRefusal =
-  | 'below-floor'
-  | 'epoch-jump'
-  | 'author-conflict'
-  | 'epoch-full'
-  | 'too-many-keys'
-  | 'audience-full';
+  'below-floor' | 'epoch-jump' | 'epoch-full' | 'too-many-keys' | 'audience-full';
 
 export type AddResult =
   | {
@@ -72,38 +67,21 @@ const mergeIds = (a: readonly string[], b: readonly string[]): string[] =>
   [...new Set([...a, ...b])].sort(compareUtf8);
 
 /**
- * Adds a key. The same key (epoch, key id) again, under whatever author, only merges the audience (a union: it can
- * only grow) and keeps the lowest author, so devices that saw the same grants in any order agree. A second, different key by the same author
- * for one epoch is refused. Pure: no signature or trust is looked at here.
+ * Adds a key. One key (epoch, key id) is one entry, whoever claims to be its author (the author is a
+ * claim of the forwarder): the same key again only unites the audience (it can only grow) and keeps the
+ * LOWEST author in UTF-8 order, so devices that saw the same grants in any order hold the same entry.
+ * Different keys of one epoch are all kept, also two by the same author (a rotation repeated from the
+ * same state, e.g. after a crash, makes two): entries are ordered by epoch, author, then key text, so
+ * the state is a function of the set of accepted keys. Only the bounds (`maxPerEpoch`, `maxKeys`,
+ * `maxEpochJump`/`maxFirstEpoch`) can make arrival order matter, by refusing a key that arrives late.
+ * Pure: no signature or trust is looked at here.
  */
 export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupLimits>): AddResult {
   const lim = resolveGroupLimits(limits);
   if (key.epoch < state.floor) return { ok: false, reason: 'below-floor' };
-  const held = state.keys.find((k) => k.epoch === key.epoch && k.author === key.author);
-  if (held) {
-    if (held.kid !== key.kid) return { ok: false, reason: 'author-conflict' };
-    const audience = mergeIds(held.audience, key.audience);
-    if (audience.length === held.audience.length) return { ok: true, state, change: 'same' };
-    if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
-    return {
-      ok: true,
-      change: 'audience',
-      state: { ...state, keys: state.keys.map((k) => (k === held ? { ...k, audience } : k)) },
-    };
-  }
-  // One key (epoch, kid) is one entry, whoever claims to be its author (the author is a claim of the
-  // forwarder): the label becomes the lowest author in UTF-8 order and the audiences are united, so
-  // devices that saw the same grants in another order hold the same entry, and invented authors cannot
-  // fill an epoch (no second entry is made).
   const same = state.keys.find((k) => k.epoch === key.epoch && k.kid === key.kid);
   if (same) {
     const author = compareUtf8(key.author, same.author) < 0 ? key.author : same.author;
-    if (
-      author !== same.author &&
-      state.keys.some((k) => k !== same && k.epoch === key.epoch && k.author === author)
-    ) {
-      return { ok: false, reason: 'author-conflict' };
-    }
     const audience = mergeIds(same.audience, key.audience);
     if (author === same.author && audience.length === same.audience.length) {
       return { ok: true, state, change: 'same' };
@@ -120,11 +98,13 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
       },
     };
   }
-  if (highestEpoch(state) > 0 || state.keys.length > 0) {
-    if (key.epoch > highestEpoch(state) + lim.maxEpochJump) {
-      return { ok: false, reason: 'epoch-jump' };
-    }
-  }
+  // The jump is measured from the highest epoch held; a state without a key (new device, or a floor
+  // only) is bounded by an absolute ceiling above its floor, so a first grant cannot sit at the top.
+  const ceiling =
+    state.keys.length > 0
+      ? highestEpoch(state) + lim.maxEpochJump
+      : state.floor + lim.maxFirstEpoch;
+  if (key.epoch > ceiling) return { ok: false, reason: 'epoch-jump' };
   if (state.keys.length >= lim.maxKeys) return { ok: false, reason: 'too-many-keys' };
   if (state.keys.filter((k) => k.epoch === key.epoch).length >= lim.maxPerEpoch) {
     return { ok: false, reason: 'epoch-full' };

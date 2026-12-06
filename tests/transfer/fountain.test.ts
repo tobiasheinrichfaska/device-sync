@@ -457,6 +457,53 @@ describe('boundaries and limits', () => {
     expect(refused).toBe(L.uselessMax + 1);
   });
 
+  it('once the useless budget is spent every further frame is refused without work, even a useful one', () => {
+    const s = sender(bytes(4, 5), 1);
+    const first = mixOf(ID, 0, 4);
+    const r = receiver();
+    r.add(frame(s, 0));
+    let n = 0;
+    for (let seq = 1; n < L.uselessMax && seq < L.seqMax; seq++) {
+      const m = mixOf(ID, seq, 4);
+      if (m.length === first.length && m.every((w, i) => w === first[i])) {
+        expect(r.add(frame(s, seq))).toEqual({ ok: true, value: 'redundant' });
+        n++;
+      }
+    }
+    expect(r.status().redundant).toBe(L.uselessMax);
+    const rank = r.status().rank;
+    for (let seq = 900_000; seq < 900_040; seq++) {
+      const out = r.add(frame(s, seq));
+      expect(out).toEqual({ ok: false, reason: 'too-many-useless-frames' });
+    }
+    expect(r.status().rank).toBe(rank);
+    r.reset();
+    r.add(frame(s, 0));
+    expect(r.status().rank).toBe(1);
+  });
+
+  it('check failures count across rounds of one transfer and end in a refusal; reset starts over', () => {
+    const s = sender(PAYLOAD, BLOCK);
+    const bad = frame(s, 2);
+    bad[L.frameHeaderBytes + 5] = (bad[L.frameHeaderBytes + 5] as number) ^ 1;
+    const forged = recheck(bad, bad.length - L.frameCheckBytes);
+    const rx = receiver();
+    let framesAdded = 0;
+    for (let round = 0; round < L.checkFailuresMax; round++) {
+      for (let seq = 0; seq < K; seq++) {
+        framesAdded++;
+        rx.add(seq === 2 ? forged : frame(s, seq));
+      }
+    }
+    expect(rx.status().checkFailures).toBe(L.checkFailuresMax);
+    expect(rx.add(frame(s, 0))).toEqual({ ok: false, reason: 'too-many-check-failures' });
+    expect(rx.add(forged)).toEqual({ ok: false, reason: 'too-many-check-failures' });
+    expect(framesAdded).toBeLessThan(L.framesMax);
+    rx.reset();
+    feed(rx, s, from(0));
+    expect(rx.payload()).toEqual({ ok: true, value: PAYLOAD });
+  });
+
   it('the receiver refuses frames beyond its frame budget', () => {
     const s = sender(bytes(400, 9), 1);
     const r = createFountainReceiver({ appId: APP, framesMax: 50 });

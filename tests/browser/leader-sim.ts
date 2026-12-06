@@ -39,6 +39,8 @@ interface Peer {
   alive: boolean;
   pausedUntil: number;
   epoch: number;
+  /** Local clock minus the simulation clock (a stepped clock). */
+  offset: number;
 }
 
 export interface SimOptions {
@@ -96,8 +98,12 @@ export class Sim {
       alive: true,
       pausedUntil: 0,
       epoch: 0,
+      offset: 0,
     });
-    this.push(at, 'act', id, () => this.apply(id, leaderStart(this.peers.get(id)!.cfg, this.now)));
+    this.push(at, 'act', id, () => {
+      const p = this.peers.get(id)!;
+      this.apply(id, leaderStart(p.cfg, this.now + p.offset));
+    });
   }
   crash(id: string, at: number): void {
     this.push(at, 'act', id, () => {
@@ -110,6 +116,12 @@ export class Sim {
     this.push(at, 'act', id, () => {
       const p = this.peers.get(id)!;
       if (p.alive && p.state) this.apply(id, leaderRelease(p.cfg, p.state));
+    });
+  }
+  /** The tab's clock steps by `by` ms (negative: back) at `at`; the others keep theirs. */
+  skew(id: string, at: number, by: number): void {
+    this.push(at, 'act', id, () => {
+      this.peers.get(id)!.offset += by;
     });
   }
   /** The tab does nothing between `from` and `until` (its events wait); its clock reading does not stop. */
@@ -132,10 +144,10 @@ export class Sim {
     if (step.wake !== undefined) {
       const epoch = p.epoch;
       // Lateness is counted from the time the timer was due, not from the time it was set.
-      const at = Math.max(this.now, step.wake + this.late());
+      const at = Math.max(this.now, step.wake - p.offset + this.late());
       this.push(at, 'timer', id, () => {
         if (p.epoch !== epoch || !p.alive || !p.state) return;
-        this.apply(id, leaderTick(p.cfg, p.state, this.now));
+        this.apply(id, leaderTick(p.cfg, p.state, this.now + p.offset));
       });
     }
   }
@@ -149,14 +161,14 @@ export class Sim {
       this.push(t, 'msg', q.id, () => {
         if (!q.alive || !q.state) return;
         this.trace.push(`${this.now} ${q.id} <- ${m.t} from ${m.id}`);
-        this.apply(q.id, leaderMessage(q.cfg, q.state, m, this.now));
+        this.apply(q.id, leaderMessage(q.cfg, q.state, m, this.now + q.offset));
       });
     }
   }
 
   validLeaders(t = this.now): string[] {
     return [...this.peers.values()]
-      .filter((p) => p.alive && p.state && isLeaseValid(p.cfg, p.state, t))
+      .filter((p) => p.alive && p.state && isLeaseValid(p.cfg, p.state, t + p.offset))
       .map((p) => p.id);
   }
 

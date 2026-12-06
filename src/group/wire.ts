@@ -192,12 +192,16 @@ export interface GroupState {
   readonly dataSet: string;
   /** Epochs below this were pruned and are refused when they come again (0: nothing pruned). */
   readonly floor: number;
-  /** Sorted by epoch, then author in UTF-8 order. */
+  /** Sorted by epoch, then author in UTF-8 order, then key text (two keys of one author and epoch). */
   readonly keys: readonly GroupKey[];
 }
 
 export const compareKeys = (a: GroupKey, b: GroupKey): number =>
-  a.epoch !== b.epoch ? (a.epoch < b.epoch ? -1 : 1) : compareUtf8(a.author, b.author);
+  a.epoch !== b.epoch
+    ? a.epoch < b.epoch
+      ? -1
+      : 1
+    : compareUtf8(a.author, b.author) || compareUtf8(a.key, b.key);
 
 export function stateText(appId: string, s: GroupState): string {
   const keys = s.keys

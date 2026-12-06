@@ -1,4 +1,5 @@
-// The README section "Inviting a device", verbatim in spirit: if this test changes, change the README too.
+// The invitation flow of docs/getting-started.md in a longer form (with a second use refused): if this
+// test changes, check the document too.
 import { expect, it } from 'vitest';
 import { generateDeviceKeys, publicKeys } from '../../src/core/index.ts';
 import {

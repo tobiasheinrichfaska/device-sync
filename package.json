@@ -63,6 +63,10 @@
     "tests/relay/conformance/cases.json",
     "tests/relay/conformance/cases-r2.json",
     "docs/*.md",
+    "README.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
     "LICENSE",
     "LICENSE_COMMERCIAL.md"
   ],

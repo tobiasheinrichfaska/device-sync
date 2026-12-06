@@ -40,7 +40,7 @@ By submitting code you confirm that you have read and accepted these terms.
   derivations, test vectors, tamper and fuzz cases). A format change updates the vectors in
   `tests/vectors/` on purpose and the matching document in `docs/`.
 - Public API changes update `tests/api-surface.test.ts` (the list of exported names) and, where it
-  applies, the README quick start (`tests/readme-example.test.ts`).
+  applies, the README quick start (`tests/readme-example.test.ts`) and `docs/getting-started.md` (`tests/getting-started.test.ts`).
 - Commit only throw-away test keys, never real keys or data.
 - Security problems: do not open a public issue, see [SECURITY.md](SECURITY.md).
 

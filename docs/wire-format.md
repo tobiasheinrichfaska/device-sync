@@ -667,6 +667,7 @@ Reasons (`deviceStatus(replica, id, { ...options, direct })`: `{ trusted, checka
 reasons }`): `key-conflict`, `key-mismatch`, `relay-conflict`, `removed`, `not-vouched`.
 `listDevices` is only a display of the raw entries (what some device wrote last, whoever it was, a
 device writing its own role included): never use it for authorization. `addDevice` and `removeDevice`
+(`removeDevice` of an id with no entry here answers `not-entered`, never a silent ok: repeat it once the entry has arrived)
 decide against the derived state, not against the raw entry. `deviceKeySource` gives the key of every
 checkable device (rule 5: not only T), derives once per replica state, and lists the device
 collection in `neverErase`.
