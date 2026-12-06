@@ -289,6 +289,8 @@ describe('framing: reassembly', () => {
   it('caller limits are laid over the defaults: a missing or invalid per-sender cap does not disable it', () => {
     const sender = `geraet-${'1'.padStart(32, '0')}`;
     const id = (n: number): string => n.toString(16).padStart(16, '0');
+    // the two payloads are cut once, not once per bad value (this made the test take 30 s on a slow runner)
+    const cut = [1, 2].map((n) => frames(new Uint8Array(190 * FRAMING_LIMITS.partBytes), id(n)));
     for (const bad of [undefined, Number.NaN, -1, 0, Infinity, '9' as unknown as number]) {
       const given = { maxBufferedBytesPerSender: bad } as Partial<FramingLimits>;
       expect(resolveFramingLimits(given)).toEqual(FRAMING_LIMITS);
@@ -296,7 +298,7 @@ describe('framing: reassembly', () => {
       const a = new FrameAssembler('alpha', given);
       let refused = 0;
       for (let n = 1; n <= 2; n += 1) {
-        const fs = frames(new Uint8Array(190 * FRAMING_LIMITS.partBytes), id(n));
+        const fs = cut[n - 1] as Uint8Array[];
         for (const f of fs.slice(0, 150)) {
           const r = a.accept(sender, f, 0);
           if (r.kind === 'refused') refused += 1;
@@ -307,7 +309,7 @@ describe('framing: reassembly', () => {
     }
     expect(resolveFramingLimits({ holdMs: 5 }).holdMs).toBe(5);
     expect(resolveFramingLimits({ holdMs: 5 }).maxParts).toBe(FRAMING_LIMITS.maxParts);
-  });
+  }, 120_000);
 
   it('one sender cannot fill the whole buffer: its share is refused as sender-full, others still fit', () => {
     const lim: FramingLimits = {
