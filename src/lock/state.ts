@@ -95,6 +95,11 @@ export interface LockConfig {
   readonly distinct?: boolean;
   /** Default 0 (not checked); at most 30 days. */
   readonly skewMs?: number;
+  /**
+   * The highest order counter this device has already seen (default 0). A new start must pass the old
+   * state's `opN` (or more), otherwise an order recorded earlier would count as new again. 0 to 2^53-1.
+   */
+  readonly opFloor?: number;
 }
 
 const isTime = (n: unknown): n is number =>
@@ -121,6 +126,7 @@ export function lockStart(config: LockConfig, at: number, local: number = at): L
     config.warnDays > config.maxDays ||
     (config.slackMs !== undefined && !isSlack(config.slackMs)) ||
     (config.skewMs !== undefined && !isSkew(config.skewMs)) ||
+    (config.opFloor !== undefined && !isTime(config.opFloor)) ||
     (config.distinct !== undefined && typeof config.distinct !== 'boolean') ||
     (config.revive !== undefined && typeof config.revive !== 'boolean') ||
     (config.wipeOn !== undefined && config.wipeOn !== 'locked' && config.wipeOn !== 'contact')
@@ -151,7 +157,7 @@ export function lockStart(config: LockConfig, at: number, local: number = at): L
       created: null,
       held: false,
       by: null,
-      opN: 0,
+      opN: config.opFloor ?? 0,
       wiped: false,
       others: [],
     },

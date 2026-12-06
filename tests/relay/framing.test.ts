@@ -212,8 +212,8 @@ describe('framing: reassembly', () => {
     expect(a.bufferedBytes).toBe(0);
     // the late last part starts a fresh incomplete transfer, it does not complete the old one
     expect(a.accept(SENDER, fs[2] as Uint8Array, 6500).kind).toBe('pending');
-    // a clock that goes back drops nothing
-    expect(a.sweep(0)).toEqual([]);
+    // a clock set back ends the wait (the age is unknown): the transfer is dropped, not pinned
+    expect(a.sweep(0)).toEqual([{ from: SENDER, id: ID }]);
   });
 
   it('time passing inside accept drops an expired transfer first', () => {
@@ -463,5 +463,22 @@ describe('the sweep is amortized', () => {
     a.accept(senders[0] as string, fr[0] as Uint8Array, 1000 + hold);
     expect(sweeps).toBe(1);
     expect(a.transferCount).toBe(59); // the first expired; the new one is complete at once
+  });
+});
+
+describe('framing: clock set back', () => {
+  it('a transfer that began in the future of the clock is dropped, not pinned for the step-back', () => {
+    const a = new FrameAssembler('alpha');
+    const fs = frames(payload(25), ID, small);
+    const T = 10_000_000;
+    expect(a.accept(SENDER, fs[0]!, T).kind).toBe('pending');
+    expect(a.bufferedBytes).toBeGreaterThan(0);
+    // an hour back: the first transfer cannot be told apart from an expired one
+    a.accept(SENDER, frames(payload(25, 2), ID2, small)[0]!, T - 3_600_000);
+    const bytes = a.bufferedBytes;
+    expect(bytes).toBe(10);
+    const gone = a.sweep(T - 3_600_000 - 1);
+    expect(gone.length).toBe(1);
+    expect(a.bufferedBytes).toBe(0);
   });
 });

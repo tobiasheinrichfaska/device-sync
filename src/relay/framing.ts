@@ -202,6 +202,9 @@ export class FrameAssembler {
   /** A lower bound of the time at which anything held expires; no sweep before it. */
   private nextExpiryMs = Infinity;
 
+  /** The latest start time of a held transfer: a clock before it was set back. */
+  private latestStartMs = -Infinity;
+
   private readonly limits: FramingLimits;
 
   constructor(
@@ -234,17 +237,24 @@ export class FrameAssembler {
     const gone: { from: string; id: string }[] = [];
     if (!Number.isFinite(nowMs)) return gone;
     let next = Infinity;
+    let latest = -Infinity;
     for (const [from, transfers] of this.senders) {
       for (const [id, t] of transfers) {
-        if (nowMs - t.startedMs >= this.limits.holdMs) {
+        // a clock set back (nowMs before the start) counts as expired: the age is unknown, and a start in the
+        // future of the clock must not pin the transfer for the length of the step-back
+        if (nowMs < t.startedMs || nowMs - t.startedMs >= this.limits.holdMs) {
           this.held -= t.bytes;
           transfers.delete(id);
           gone.push({ from, id });
-        } else next = Math.min(next, t.startedMs + this.limits.holdMs);
+        } else {
+          next = Math.min(next, t.startedMs + this.limits.holdMs);
+          latest = Math.max(latest, t.startedMs);
+        }
       }
       if (transfers.size === 0) this.senders.delete(from);
     }
     this.nextExpiryMs = next;
+    this.latestStartMs = latest;
     return gone;
   }
 
@@ -256,7 +266,7 @@ export class FrameAssembler {
     if (!f) return refused('malformed');
     // Time may also run backwards (a later frame with an earlier time): then the bound still holds,
     // because it only ever moves down when a transfer starts.
-    if (nowMs >= this.nextExpiryMs) this.sweep(nowMs);
+    if (nowMs >= this.nextExpiryMs || nowMs < this.latestStartMs) this.sweep(nowMs);
     const transfers = this.senders.get(from);
     const known = transfers?.get(f.id);
     if (known) {
@@ -341,6 +351,7 @@ export class FrameAssembler {
     };
     this.held += f.data.length;
     this.nextExpiryMs = Math.min(this.nextExpiryMs, nowMs + this.limits.holdMs);
+    this.latestStartMs = Math.max(this.latestStartMs, nowMs);
     const mine = transfers ?? new Map<string, Transfer>();
     mine.set(f.id, t);
     this.senders.set(from, mine);

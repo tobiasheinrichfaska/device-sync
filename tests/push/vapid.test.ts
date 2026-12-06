@@ -22,6 +22,7 @@ const s = (k: string): string => V[k] as string;
 
 const NOW = 1_453_500_000;
 const ENDPOINT = 'https://push.example.net/p/abc';
+const ORDER_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const textOf = (seg: string): string => unb64(seg).toString('utf8');
 
 describe('the RFC 8292 example token', () => {
@@ -35,7 +36,21 @@ describe('the RFC 8292 example token', () => {
   });
 
   it('checkVapid accepts it when it is written in the one spelling, with the RFC time', async () => {
-    const header = `vapid t=${s('jwt')}, k=${s('publicKey')}`;
+    // The RFC's own signature happens to be high-s, which this package refuses (one spelling); its low-s twin
+    // (s replaced by n - s) verifies for the same text and is what is checked here.
+    const raw = s('jwt').split('.');
+    const sig = unb64(raw[2] as string);
+    expect(BigInt(`0x${sig.subarray(32).toString('hex')}`) > ORDER_N / 2n).toBe(true);
+    const flipped = (ORDER_N - BigInt(`0x${sig.subarray(32).toString('hex')}`)).toString(16);
+    const lowJwt = `${raw[0]}.${raw[1]}.${b64(Buffer.concat([sig.subarray(0, 32), Buffer.from(flipped.padStart(64, '0'), 'hex')]))}`;
+    const rfcHeader = `vapid t=${s('jwt')}, k=${s('publicKey')}`;
+    expect(
+      await checkVapid({ header: rfcHeader, endpoint: s('endpoint'), nowS: 1_453_520_168 }),
+    ).toEqual({
+      ok: false,
+      reason: 'signature',
+    });
+    const header = `vapid t=${lowJwt}, k=${s('publicKey')}`;
     const ok = await checkVapid({ header, endpoint: s('endpoint'), nowS: 1_453_523_768 - 3600 });
     expect(ok).toEqual({
       ok: true,
@@ -48,7 +63,11 @@ describe('the RFC 8292 example token', () => {
   });
 
   it('is refused for a token one second after exp, and for another audience', async () => {
-    const header = `vapid t=${s('jwt')}, k=${s('publicKey')}`;
+    const raw = s('jwt').split('.');
+    const sig = unb64(raw[2] as string);
+    const flipped = (ORDER_N - BigInt(`0x${sig.subarray(32).toString('hex')}`)).toString(16);
+    const lowJwt = `${raw[0]}.${raw[1]}.${b64(Buffer.concat([sig.subarray(0, 32), Buffer.from(flipped.padStart(64, '0'), 'hex')]))}`;
+    const header = `vapid t=${lowJwt}, k=${s('publicKey')}`;
     const late = await checkVapid({ header, endpoint: s('endpoint'), nowS: 1_453_523_769 });
     expect(late).toEqual({ ok: false, reason: 'expired' });
     const edge = await checkVapid({ header, endpoint: s('endpoint'), nowS: 1_453_523_768 });
@@ -236,6 +255,9 @@ describe('checkVapid refusals', () => {
           Buffer.from(input),
         ),
       );
+      const sv = BigInt(`0x${Buffer.from(sig.subarray(32)).toString('hex')}`);
+      if (sv > ORDER_N / 2n)
+        sig.set(Buffer.from((ORDER_N - sv).toString(16).padStart(64, '0'), 'hex'), 32);
       return `vapid t=${input}.${b64(sig)}, k=${keys.publicKey}`;
     };
     const aud = 'https://push.example.net';
@@ -324,5 +346,55 @@ describe('helpers', () => {
       null,
     ])
       expect(isSubject(bad), String(bad)).toBe(false);
+  });
+});
+
+describe('low-s only', () => {
+  const ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+  const sOfToken = (header: string): bigint => {
+    const sig = unb64(
+      header
+        .slice(header.indexOf('t=') + 2)
+        .split(',')[0]!
+        .split('.')[2]!,
+    );
+    return BigInt(`0x${sig.subarray(32).toString('hex')}`);
+  };
+  const twin = (header: string): string => {
+    const [t, rest] = [header.slice(0, header.lastIndexOf('.') + 1), header];
+    const sig = unb64(
+      rest
+        .slice(rest.indexOf('t=') + 2)
+        .split(',')[0]!
+        .split('.')[2]!,
+    );
+    const low = (ORDER - BigInt(`0x${sig.subarray(32).toString('hex')}`)).toString(16);
+    const out = Buffer.concat([sig.subarray(0, 32), Buffer.from(low.padStart(64, '0'), 'hex')]);
+    return `${t}${b64(out)}${rest.slice(rest.indexOf(', k='))}`;
+  };
+
+  it('buildVapid always writes low-s, checkVapid refuses the high-s twin as signature', async () => {
+    const keys = await generateVapidKeys();
+    for (let i = 0; i < 40; i += 1) {
+      const r = await buildVapid({
+        endpoint: ENDPOINT,
+        nowS: NOW,
+        publicKey: keys.publicKey,
+        privateKey: keys.privateKey,
+      });
+      if (!r.ok) throw new Error('build');
+      expect(sOfToken(r.value.header) <= ORDER / 2n).toBe(true);
+      expect((await checkVapid({ header: r.value.header, endpoint: ENDPOINT, nowS: NOW })).ok).toBe(
+        true,
+      );
+      const high = twin(r.value.header);
+      expect(refVerifyJwt(high.slice(high.indexOf('t=') + 2).split(',')[0]!, keys.publicKey)).toBe(
+        true,
+      );
+      expect(await checkVapid({ header: high, endpoint: ENDPOINT, nowS: NOW })).toEqual({
+        ok: false,
+        reason: 'signature',
+      });
+    }
   });
 });

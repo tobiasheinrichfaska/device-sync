@@ -79,6 +79,10 @@ endpoint (host in lower case, a port other than 443 kept). The signature is rand
 verified, not reproduced: `tests/vectors/push-extra.json` has four tokens and thirteen refused headers with
 their reason codes (`header`, `token`, `claims`, `signature`).
 
+The signature is low-s only (s at most n/2, as in the core layer): `buildVapid` turns a high-s result into its low-s twin
+before the self-check, and `checkVapid` refuses the high-s twin (`s` replaced by `n - s`, which verifies for any
+verifier that does not look) with the code `signature`.
+
 `checkVapid` is stricter than RFC 8292 on purpose (one spelling, `t` before `k`, only the claims above, the
 JWT header exactly as written). A push service may be more liberal; a token built here passes both.
 

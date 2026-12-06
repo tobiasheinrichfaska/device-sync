@@ -738,7 +738,7 @@ async function run(
   ): Promise<void> {
     const ps = setPeer(state, peer.device, ctx.name);
     if (ps.answered.includes(roundId)) return note('duplicate-ask', peer.device);
-    ps.asks = ps.asks.filter((t) => now - t < lim.askWindowMs);
+    ps.asks = ps.asks.filter((t) => !elapsed(now, t, lim.askWindowMs));
     if (ps.asks.length >= lim.maxAsksPerWindow) return note('ask-rate-limited', peer.device);
     ps.asks.push(now);
     ps.answered.push(roundId);
@@ -805,12 +805,12 @@ async function run(
     if (!cfg.snapshot) return note('snapshot-disabled', peer.device);
     const ps = setPeer(state, peer.device, ctx.name);
     if (ps.answered.includes(roundId)) return note('duplicate-ask', peer.device);
-    if (ps.snapMadeMs !== undefined && now - ps.snapMadeMs < lim.snapshotWindowMs) {
+    if (ps.snapMadeMs !== undefined && !elapsed(now, ps.snapMadeMs, lim.snapshotWindowMs)) {
       return note('snapshot-rate-limited', peer.device);
     }
     // a failed attempt (signing costs O(retained)) is charged a short window, not the full one: a peer that
     // sends a fresh `want` every step while the answer cannot be queued must not make us sign every step
-    if (ps.snapTriedMs !== undefined && now - ps.snapTriedMs < lim.askWindowMs) {
+    if (ps.snapTriedMs !== undefined && !elapsed(now, ps.snapTriedMs, lim.askWindowMs)) {
       return note('snapshot-rate-limited', peer.device, 'retry');
     }
     if (needsSnapshot(ctx.replica, vector).length === 0) {
@@ -877,7 +877,12 @@ async function run(
         // the same snapshot would be refused again until the app decides: back off, growing, capped
         const strikes = Math.min((ps.snapBlock?.strikes ?? 0) + 1, 32);
         const delay = Math.min(lim.snapshotWindowMs * 2 ** (strikes - 1), lim.snapshotBackoffMaxMs);
-        ps.snapBlock = { strikes, untilMs: now + delay, key: approvalKey(ctx.replica) };
+        ps.snapBlock = {
+          strikes,
+          sinceMs: now,
+          untilMs: now + delay,
+          key: approvalKey(ctx.replica),
+        };
         note('snapshot-blocked', peer.device, result.reason);
       }
       return;
@@ -925,7 +930,7 @@ async function run(
       if (message.t !== 'days') return note('stale-round', peer.device);
       if (pp.answered.includes(roundId)) return note('duplicate-ask', peer.device);
       if (round && roundId > round.id) return note('stale-round', peer.device);
-      pp.asks = pp.asks.filter((t) => now - t < lim.askWindowMs);
+      pp.asks = pp.asks.filter((t) => !elapsed(now, t, lim.askWindowMs));
       if (pp.asks.length >= lim.maxAsksPerWindow) return note('ask-rate-limited', peer.device);
       pp.asks.push(now);
       pp.answered.push(roundId);
@@ -1174,9 +1179,16 @@ async function run(
         if (cfg.snapshot && ps.wantSnapshot && !ps.snapWait) {
           ps.wantSnapshot = false;
           const block = ps.snapBlock;
-          if (block && now < block.untilMs && block.key === approvalKey(ctx.replica)) {
+          if (
+            block &&
+            !elapsed(now, block.sinceMs, block.untilMs - block.sinceMs) &&
+            block.key === approvalKey(ctx.replica)
+          ) {
             note('snapshot-blocked', peer.device, 'approval');
-          } else if (ps.snapAskedMs === undefined || now - ps.snapAskedMs >= lim.snapshotWindowMs) {
+          } else if (
+            ps.snapAskedMs === undefined ||
+            elapsed(now, ps.snapAskedMs, lim.snapshotWindowMs)
+          ) {
             const wantId = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join(
               '',
             );

@@ -51,6 +51,15 @@ is the caller's check (trust layer: `deviceStatus`); it only passes a contact it
 `lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock; without it
 only a new `lockStart` does (the server variant: a locked device is wiped at its next contact).
 
+## Starting again after a final lock
+
+`lockStart` begins with `opN` 0 unless `LockConfig.opFloor` is given. A device that starts again after a final lock
+(`removed`, or an expiry without `revive`) must pass the old state's `opN` as `opFloor` (the state is still
+readable: store it, do not delete it); otherwise an operator order recorded earlier (a lock with a high counter)
+would be applied again and lock the new start. The floor is not lowered by anything; an `opFloor` that is not a
+time is `bad-config`. The stored-state format is unchanged (`opN` was always stored). With a counter taken from the
+operator's millisecond clock, `opFloor: Date.now()` at the start is also safe.
+
 ## Changing the limit
 
 `lockSetDays(state, maxDays, warnDays, now?)` changes this device's own limit. A longer limit set before the app

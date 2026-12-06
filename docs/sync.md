@@ -349,10 +349,15 @@ The app should show it and act on it. Recipe:
 2. Prove it, only with signed changes in hand: take `changeAt(replica, device, seq)` from the device that
    holds each version (ask it to send that one change), then `proveEquivocation(a, b, publicKey, appId,
 dataSet)` with the culprit's signing key from the trust layer. Only a `true` answer may be acted on.
-3. Heal: the culprit device id is removed (`removeDevice`, signed by a trusted device). A restored device
-   re-enrols with a NEW device id (a removed id stays removed). Once the removal counts, the transport drops
-   the culprit's changes, and B and C no longer exchange its versions.
-4. Until then B and C can be cut off from each other for that set. Data still flows between each of them and
+3. Removing the culprit (`removeDevice`, signed by a trusted device; a restored device re-enrols with a NEW
+   device id, a removed id stays removed) does NOT heal the cut-off. A removed device stays checkable and its
+   signed changes stay in both logs, so both versions stay held and the exchange between B and C is still
+   refused and still reported as `diverged` (`tests/sync/diverged.test.ts`). The removal only stops new
+   exchange with the culprit and is what rotation and the lock react to.
+4. What does heal, verified: one of the two devices (C, say) drops its replica, keeps the
+   device list (a merge of a trusted device's log) and is rebuilt from the other device's log, which holds
+   one version only. Writes only that device held are lost. Until then B and C stay cut off from each other
+   for that set. Data still flows between each of them and
    any device that holds neither version. Nothing is repaired automatically: that would mean trusting an
    unproven tip.
 
@@ -426,7 +431,7 @@ changes behind a gap and the next round fills it. `tests/sync/fullstack.test.ts`
 with losses, duplicates, reordering, lost collect answers, forged `from` and clock jumps past 30 s, and
 asserts that the three devices converge, with no refusals.
 
-A clock set back ends a wait instead of stalling it: a round, a snapshot wait, an idle pause and the
+A clock set back ends a wait instead of stalling it: an ask window (`askWindowMs`), a snapshot window or approval backoff (`snapshotWindowMs`, `snapBlock`), a framing transfer (`holdMs`), a round, a snapshot wait, an idle pause and the
 `retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`), and so
 does a queued frame whose queue time lies in the future of the clock (it expires as `outbox-expired`, so
 it does not count against the outbox bound for ever). The

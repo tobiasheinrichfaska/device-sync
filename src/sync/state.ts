@@ -50,7 +50,13 @@ export interface SetPeerState {
   snapTriedMs?: number;
   /** A snapshot was refused for an approval reason: no new `want` until the approval state changes or `untilMs`. */
   snapBlock?:
-    { readonly strikes: number; readonly untilMs: number; readonly key: string } | undefined;
+    | {
+        readonly strikes: number;
+        readonly sinceMs: number;
+        readonly untilMs: number;
+        readonly key: string;
+      }
+    | undefined;
 }
 
 /** A mailbox exchange with one peer (`postStart` / `postStep`), over the exchange's own view of the mailbox. */

@@ -260,6 +260,31 @@ describe('vectors: session between ids that sort differently in UTF-8 and UTF-16
     }
   });
 
+  it('the code opens a session from the vector keys, opens every message and seals the very same texts', async () => {
+    const open = async (s: Dev, peer: Dev) => {
+      const r = await openSession({
+        appId: v.appId,
+        own: { device: s.device, agreement: await pairFromJwk(s.staticPrivateJwk) },
+        peer: { device: peer.device, dh: peer.staticPoint },
+        ephemeral: await pairFromJwk(s.ephemeralPrivateJwk),
+        ownHello: { device: s.device, eph: jwkToPoint(s.ephemeralPrivateJwk) },
+        peerHello: { device: peer.device, eph: jwkToPoint(peer.ephemeralPrivateJwk) },
+      });
+      if (!r.ok) throw new Error(r.reason);
+      return r.session;
+    };
+    const sessions = { a: await open(a, b), b: await open(b, a) };
+    expect(v.messages.length).toBeGreaterThan(0);
+    for (const m of v.messages) {
+      const sender = sessions[m.from];
+      const receiver = sessions[m.from === 'a' ? 'b' : 'a'];
+      const sealed = await sender.seal(Buffer.from(m.plaintextHex, 'hex'));
+      expect(sealed.ok && sealed.text, `seal ${m.from}${m.n}`).toBe(m.wire);
+      const opened = await receiver.open(m.wire);
+      expect(opened.ok && hex(opened.plaintext), `open ${m.from}${m.n}`).toBe(m.plaintextHex);
+    }
+  });
+
   /** An independent hello reader written from the document. */
   const helloOk = (text: string): boolean => {
     let o: unknown;

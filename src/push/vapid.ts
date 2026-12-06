@@ -61,6 +61,12 @@ export const isSubject = (v: unknown): v is string =>
 const claimsText = (aud: string, exp: number, sub: string | undefined): string =>
   JSON.stringify(sub === undefined ? { aud, exp } : { aud, exp, sub });
 
+/** Order n of the P-256 group: (r, s) and (r, n - s) both verify, so only the low-s form (s <= n/2) is ours. */
+const ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const HALF_ORDER = ORDER / 2n;
+const sOf = (sig: Uint8Array): bigint =>
+  BigInt(`0x${Array.from(sig.slice(32), (b) => b.toString(16).padStart(2, '0')).join('')}`);
+
 /** Builds and signs the authorisation of one push request. */
 export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, VapidRefusal>> {
   try {
@@ -87,6 +93,11 @@ export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, Vapi
       await crypto.subtle.sign(ES256, p.privateKey, utf8.encode(input)),
     );
     if (signature.length !== 64) return fail('crypto');
+    const s = sOf(signature);
+    if (s > HALF_ORDER) {
+      const low = (ORDER - s).toString(16).padStart(64, '0');
+      for (let i = 0; i < 32; i += 1) signature[32 + i] = parseInt(low.slice(2 * i, 2 * i + 2), 16);
+    }
     // A private key that does not belong to the public one would give a token the push service refuses.
     if (!(await crypto.subtle.verify(ES256, publicKey, signature, utf8.encode(input))))
       return fail('key-mismatch');
@@ -151,6 +162,7 @@ export async function checkVapid(
     if (aud !== vapidAudience(p.endpoint)) return fail('audience');
     if (p.nowS > exp) return fail('expired');
     if (exp - p.nowS > PUSH_LIMITS.vapidLifetimeMaxS) return fail('lifetime');
+    if (sOf(signature) > HALF_ORDER) return fail('signature');
     const key = await importPublicKey(parts.key, 'sig');
     if (!key) return fail('key');
     const input = utf8.encode(`${parts.header}.${parts.claims}`);
