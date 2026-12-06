@@ -388,7 +388,6 @@ const NONE: ReadonlySet<string> = new Set();
  */
 function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
   const adjacent = new Map<string, string[]>();
-  const reaches = new Map<string, Set<string>>();
   const vouches = (id: string): boolean => id === ctx.own || members.get(id)?.voucher === true;
   const wroteBy = function* (u: string, write: Write): Gen<boolean> {
     return u === ctx.own || (yield* verifiedBy(ctx, write, members.get(u)?.keys ?? NONE));
@@ -422,12 +421,12 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
     (id) => members.has(id) || id === ctx.own,
   );
 
-  /** Everything reachable from the roots without passing through `avoid`, and (for no `avoid`) the distances. */
-  function* walk(avoid: string | undefined): Gen<Map<string, number>> {
+  /** The distances (rank) of everything reachable from the roots (met devices and this device: 0). */
+  function* walk(): Gen<Map<string, number>> {
     const rank = new Map<string, number>();
     const queue: string[] = [];
     for (const id of roots) {
-      if (id !== avoid && !rank.has(id)) {
+      if (!rank.has(id)) {
         rank.set(id, 0);
         queue.push(id);
       }
@@ -436,7 +435,7 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
       const u = queue[i] as string;
       if (!vouches(u)) continue;
       for (const w of yield* edges(u)) {
-        if (w !== avoid && !rank.has(w)) {
+        if (!rank.has(w)) {
           rank.set(w, (rank.get(u) as number) + 1);
           queue.push(w);
         }
@@ -444,12 +443,131 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
     }
     return rank;
   }
-  function* reachAvoiding(avoid: string): Gen<Set<string>> {
-    const known = reaches.get(avoid);
-    if (known) return known;
-    const set = new Set((yield* walk(avoid)).keys());
-    reaches.set(avoid, set);
-    return set;
+
+  /**
+   * "Is `r` still reachable from the roots without passing through `t`?" for any pair, from ONE
+   * dominator tree of the vouching graph (Lengauer-Tarjan, near-linear): `r` is reachable avoiding `t`
+   * exactly when `t` does not dominate `r`. Built on first use.
+   */
+  let dominance: ((t: string, r: string) => boolean) | undefined;
+  function* dominates(): Gen<(t: string, r: string) => boolean> {
+    if (dominance) return dominance;
+    const ids = [...rankOf.keys()];
+    const n = ids.length + 1; // node 0 is a virtual root above all roots
+    const index = new Map<string, number>(ids.map((id, i) => [id, i + 1]));
+    const succ: number[][] = Array.from({ length: n }, () => []);
+    const pred: number[][] = Array.from({ length: n }, () => []);
+    const link = (from: number, to: number): void => {
+      (succ[from] as number[]).push(to);
+      (pred[to] as number[]).push(from);
+    };
+    for (const id of roots) link(0, index.get(id) as number);
+    for (const id of ids) {
+      if (!vouches(id)) continue;
+      for (const w of yield* edges(id)) {
+        const to = index.get(w);
+        if (to !== undefined) link(index.get(id) as number, to);
+      }
+    }
+    // Depth-first numbering (iterative).
+    const dfn = new Int32Array(n).fill(-1);
+    const vertex: number[] = [];
+    const parent = new Int32Array(n).fill(-1);
+    const next = new Int32Array(n);
+    const stack = [0];
+    dfn[0] = 0;
+    vertex.push(0);
+    while (stack.length > 0) {
+      const v = stack[stack.length - 1] as number;
+      const out = succ[v] as number[];
+      if ((next[v] as number) < out.length) {
+        const w = out[next[v] as number] as number;
+        next[v] = (next[v] as number) + 1;
+        if ((dfn[w] as number) < 0) {
+          dfn[w] = vertex.length;
+          vertex.push(w);
+          parent[w] = v;
+          stack.push(w);
+        }
+      } else stack.pop();
+    }
+    const semi = Int32Array.from(dfn);
+    const ancestor = new Int32Array(n).fill(-1);
+    const label = Int32Array.from({ length: n }, (_, i) => i);
+    const idom = new Int32Array(n).fill(-1);
+    const bucket: number[][] = Array.from({ length: n }, () => []);
+    const evaluate = (v: number): number => {
+      if ((ancestor[v] as number) < 0) return v;
+      const path: number[] = [];
+      let x = v;
+      while ((ancestor[ancestor[x] as number] as number) >= 0) {
+        path.push(x);
+        x = ancestor[x] as number;
+      }
+      for (let i = path.length - 1; i >= 0; i -= 1) {
+        const y = path[i] as number;
+        const a = ancestor[y] as number;
+        if ((semi[label[a] as number] as number) < (semi[label[y] as number] as number)) {
+          label[y] = label[a] as number;
+        }
+        ancestor[y] = ancestor[a] as number;
+      }
+      return label[v] as number;
+    };
+    for (let i = vertex.length - 1; i >= 1; i -= 1) {
+      const w = vertex[i] as number;
+      for (const v of pred[w] as number[]) {
+        if ((dfn[v] as number) < 0) continue;
+        const u = evaluate(v);
+        if ((semi[u] as number) < (semi[w] as number)) semi[w] = semi[u] as number;
+      }
+      (bucket[vertex[semi[w] as number] as number] as number[]).push(w);
+      const p = parent[w] as number;
+      ancestor[w] = p;
+      for (const v of bucket[p] as number[]) {
+        const u = evaluate(v);
+        idom[v] = (semi[u] as number) < (semi[v] as number) ? u : p;
+      }
+      bucket[p] = [];
+    }
+    for (let i = 1; i < vertex.length; i += 1) {
+      const w = vertex[i] as number;
+      if (idom[w] !== (vertex[semi[w] as number] as number)) {
+        idom[w] = idom[idom[w] as number] as number;
+      }
+    }
+    // Entry and exit numbers of the dominator tree.
+    const kids: number[][] = Array.from({ length: n }, () => []);
+    for (let i = 1; i < vertex.length; i += 1) {
+      const w = vertex[i] as number;
+      (kids[idom[w] as number] as number[]).push(w);
+    }
+    const tin = new Int32Array(n);
+    const tout = new Int32Array(n);
+    let clock = 0;
+    const walkStack: number[] = [0];
+    const at = new Int32Array(n);
+    tin[0] = clock++;
+    while (walkStack.length > 0) {
+      const v = walkStack[walkStack.length - 1] as number;
+      const list = kids[v] as number[];
+      if ((at[v] as number) < list.length) {
+        const w = list[at[v] as number] as number;
+        at[v] = (at[v] as number) + 1;
+        tin[w] = clock++;
+        walkStack.push(w);
+      } else {
+        tout[v] = clock++;
+        walkStack.pop();
+      }
+    }
+    dominance = (t, r) => {
+      const a = index.get(t);
+      const b = index.get(r);
+      if (a === undefined || b === undefined || a === b) return false;
+      return (tin[a] as number) <= (tin[b] as number) && (tout[b] as number) <= (tout[a] as number);
+    };
+    return dominance;
   }
 
   // The `removed: true` writes per writer and target (a write by the target itself counts for nothing).
@@ -467,7 +585,7 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
 
   const removed = new Set<string>();
   const byRank = new Map<number, string[]>();
-  const rankOf = yield* walk(undefined);
+  const rankOf = yield* walk();
   for (const [id, rank] of rankOf) {
     const list = byRank.get(rank);
     if (list) list.push(id);
@@ -491,8 +609,9 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
           }
         }
         // A shortest chain to r only passes devices of a lower rank than r, so a target of rank
-        // >= r's can never be on it: no walk is needed (keeps one voucher removing N devices linear).
-        if (said && ((rankOf.get(t) ?? Infinity) >= level || (yield* reachAvoiding(t)).has(r))) {
+        // >= r's can never be on it. For a lower-rank target the removal counts unless the target
+        // dominates r (is on every chain to r): one dominator tree answers every such question.
+        if (said && ((rankOf.get(t) ?? Infinity) >= level || !(yield* dominates())(t, r))) {
           effective.push(t);
         }
       }

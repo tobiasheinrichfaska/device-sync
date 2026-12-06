@@ -51,4 +51,59 @@ describe('removal scale', () => {
     // quadratic code needs ~2 s here (3.4 s at 4000); linear needs well under 0.3 s
     expect(ms).toBeLessThan(1200);
   }, 120_000);
+
+  it(`one remover of higher rank removing ${N} lower-rank devices is derived in near-linear time`, () => {
+    const entry = (i: number, role: string) => ({
+      name: `D${i}`,
+      sig: point(i, 1),
+      dh: point(i, 2),
+      role,
+    });
+    const R = N + 1;
+    // boss (met, rank 0) enters N admins (rank 1); each of them enters the remover (rank 2), so no
+    // single admin is on every chain to the remover; the remover then removes all N of them.
+    let boss = emptyReplica(id(0));
+    for (let i = 1; i <= N; i += 1) {
+      const w = write(boss, DEVICE_COLLECTION, id(i), entry(i, 'admin'), {});
+      if (!w.ok) throw new Error(w.reason);
+      boss = w.replica;
+    }
+    const logs = [...boss.log];
+    for (let i = 1; i <= N; i += 1) {
+      const w = write(emptyReplica(id(i)), DEVICE_COLLECTION, id(R), entry(R, 'admin'), {});
+      if (!w.ok) throw new Error(w.reason);
+      logs.push(...w.replica.log);
+    }
+    let remover = emptyReplica(id(R));
+    for (let i = 1; i <= N; i += 1) {
+      const w = write(
+        remover,
+        DEVICE_COLLECTION,
+        id(i),
+        { ...entry(i, 'admin'), removed: true },
+        {},
+      );
+      if (!w.ok) throw new Error(w.reason);
+      remover = w.replica;
+    }
+    logs.push(...remover.log);
+    const view = merge(emptyReplica(VIEWER), logs).replica;
+    const first = {
+      device: id(0),
+      name: 'D0',
+      sig: point(0, 1),
+      dh: point(0, 2),
+      role: 'admin',
+      since: '2026-11-10',
+      checkCode: '1111 2222 3333 4444 5555',
+    };
+    const start = performance.now();
+    const t = deriveSync(view, [first], opts(vouchRoles(['admin']))).trust;
+    const ms = performance.now() - start;
+    process.stderr.write(
+      `\nderiveSync(${N} lower-rank removals by one remover): ${ms.toFixed(0)} ms\n`,
+    );
+    expect(t.trusted.map((d) => d.device)).toEqual([id(0)]);
+    expect(ms).toBeLessThan(1200);
+  }, 120_000);
 });
