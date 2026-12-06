@@ -357,3 +357,72 @@ describe('snapshot audit findings', () => {
     expect(totals(s.d.state)['bad-packet'] ?? 0).toBe(0);
   });
 });
+
+describe('snapshot audit findings: approval backoff and queue priority', () => {
+  it('a snapshot refused for approval is not asked for again every window, and says so', async () => {
+    const s = await scenario();
+    s.d.config = { ...s.d.config, approval: { hook: () => 'hold' } };
+    let refused = 0;
+    let blocked = 0;
+    for (let i = 0; i < 240; i += 1) {
+      await step(s.w, s.c);
+      await step(s.w, s.d);
+      s.w.advance(10_000);
+      const ev = s.d.reports.at(-1)!.events;
+      refused += ev.filter((e) => e.code === 'snapshot-refused').length;
+      blocked += ev.filter((e) => e.code === 'snapshot-blocked').length;
+    }
+    // 2400 s: one refusal per 300 s window before the fix (about 8), now 300, 600, 1200 ... apart
+    expect(refused).toBeGreaterThan(0);
+    expect(refused).toBeLessThanOrEqual(4);
+    expect(blocked).toBeGreaterThan(refused);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+  });
+
+  it('a changed approval state, or the passing delay, allows a new ask', async () => {
+    const s = await scenario();
+    s.d.config = { ...s.d.config, approval: { hook: () => 'hold' } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    const ps = setPeer(s.d.state, s.c.id, SET);
+    expect(ps.snapBlock).toBeDefined();
+    delete (ps as { snapAskedMs?: number }).snapAskedMs;
+    ps.wantSnapshot = true;
+    await step(s.w, s.d);
+    expect(ps.snapWait).toBeUndefined();
+    ps.snapBlock = { ...ps.snapBlock!, key: 'changed' };
+    ps.wantSnapshot = true;
+    await step(s.w, s.d);
+    expect(ps.snapWait).toBeDefined();
+  });
+
+  it('a small answer overtakes a snapshot in flight and keeps its own deadline', async () => {
+    const s = await scenario({ bulk: { count: 200, chars: 1_800 } });
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: { maxDropsPerStep: 2 } };
+    const queue = () => s.c.state.outbox.get(s.d.id) ?? [];
+    for (let i = 0; i < 30; i += 1) {
+      await step(s.w, s.c);
+      await step(s.w, s.d);
+      s.w.advance(10_000);
+      const q = queue()[0];
+      if (q && q.next > 0 && q.next < q.frames.length) break;
+    }
+    const big = queue()[0]!;
+    expect(big.next).toBeGreaterThan(0);
+    const mid = big.next;
+    await craft(s, {} as Snapshot, ROUND);
+    const small = queue()[1]!;
+    expect(small.bulk).toBeUndefined();
+    await step(s.w, s.c);
+    // the small message went out at once; the snapshot only used the rest and stays in order
+    expect(queue()).not.toContain(small);
+    expect(queue()[0]).toBe(big);
+    expect(big.next).toBeGreaterThanOrEqual(mid);
+    // the snapshot still completes
+    for (let i = 0; i < 60 && notesOf(s.d) !== s.expected; i += 1) {
+      await step(s.w, s.c);
+      await step(s.w, s.d);
+      s.w.advance(10_000);
+    }
+    expect(notesOf(s.d)).toBe(s.expected);
+  });
+});

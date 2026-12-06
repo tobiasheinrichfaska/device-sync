@@ -549,7 +549,7 @@ async function run(
     }
   }
   for (const [device, list] of state.outbox) {
-    const keep = list.filter((q) => now - q.queuedMs < (q.ttlMs ?? lim.outboxMs));
+    const keep = list.filter((q) => now - q.queuedMs < expiryOf(q, lim));
     for (let i = keep.length; i < list.length; i += 1) note('outbox-expired', device);
     if (keep.length === 0) state.outbox.delete(device);
     else state.outbox.set(device, keep);
@@ -839,7 +839,18 @@ async function run(
       trustProducer: cfg.snapshot.trustProducer,
       ...(hook ? { approval: hook } : {}),
     });
-    if (!result.ok) return note('snapshot-refused', peer.device, result.reason);
+    if (!result.ok) {
+      note('snapshot-refused', peer.device, result.reason);
+      if (result.reason === 'not-approved' || result.reason === 'held-change') {
+        // the same snapshot would be refused again until the app decides: back off, growing, capped
+        const strikes = Math.min((ps.snapBlock?.strikes ?? 0) + 1, 32);
+        const delay = Math.min(lim.snapshotWindowMs * 2 ** (strikes - 1), lim.snapshotBackoffMaxMs);
+        ps.snapBlock = { strikes, untilMs: now + delay, key: approvalKey(ctx.replica) };
+        note('snapshot-blocked', peer.device, result.reason);
+      }
+      return;
+    }
+    ps.snapBlock = undefined;
     ctx.replica = result.replica;
     applied += result.added;
     caughtUp.push({ set: ctx.name, from: peer.device, added: result.added });
@@ -1102,7 +1113,8 @@ async function run(
       note('outbox-full', peer.device);
       return false;
     }
-    const stamped = ttlMs === undefined ? queued : queued.map((q) => ({ ...q, ttlMs }));
+    const stamped =
+      ttlMs === undefined ? queued : queued.map((q) => ({ ...q, ttlMs, bulk: true as const }));
     state.outbox.set(peer.device, [...(state.outbox.get(peer.device) ?? []), ...stamped]);
     return true;
   }
@@ -1117,7 +1129,10 @@ async function run(
         if (ps.round) continue;
         if (cfg.snapshot && ps.wantSnapshot && !ps.snapWait) {
           ps.wantSnapshot = false;
-          if (ps.snapAskedMs === undefined || now - ps.snapAskedMs >= lim.snapshotWindowMs) {
+          const block = ps.snapBlock;
+          if (block && now < block.untilMs && block.key === approvalKey(ctx.replica)) {
+            note('snapshot-blocked', peer.device, 'approval');
+          } else if (ps.snapAskedMs === undefined || now - ps.snapAskedMs >= lim.snapshotWindowMs) {
             const wantId = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join(
               '',
             );
@@ -1174,8 +1189,12 @@ async function run(
       for (const [device, list] of state.outbox) {
         const peer = roster.peers.get(device) ?? state.noticeTargets.get(device);
         if (!peer) continue;
-        const q = list[0];
+        // a small message overtakes a queued snapshot (bulk); within each kind the order is first in, first out
+        const q = list.find((x) => !x.bulk) ?? list[0];
         if (!q) continue;
+        // a snapshot passed over in this call is owed the time: its expiry grows (see `expiryOf`)
+        const owed = q.bulk ? undefined : list.find((x) => x.bulk);
+        if (owed) owed.passed = (owed.passed ?? 0) + 1;
         const content = q.frames[q.next];
         if (content) batch.push({ device, content, q });
         if (batch.length >= 50) break;
@@ -1208,9 +1227,7 @@ async function run(
             rememberTold(state, b.device, now, lim.rememberedNotices);
             told.push(b.device);
           }
-          const list = state.outbox.get(b.device) ?? [];
-          list.shift();
-          if (list.length === 0) state.outbox.delete(b.device);
+          removeQueued(b.device, b.q);
         }
       }
     }
@@ -1219,13 +1236,43 @@ async function run(
   /** A frame the relay did not take: the rest of that message is useless (a gap), so it goes. */
   function discard(device: string, code: SyncCode, detail: string): void {
     note(code, device, detail);
+    const q =
+      (state.outbox.get(device) ?? []).find((x) => !x.bulk) ?? state.outbox.get(device)?.[0];
+    if (q) removeQueued(device, q);
+  }
+
+  function removeQueued(device: string, q: Queued): void {
     const list = state.outbox.get(device) ?? [];
-    list.shift();
+    const at = list.indexOf(q);
+    if (at >= 0) list.splice(at, 1);
     if (list.length === 0) state.outbox.delete(device);
   }
 }
 
 export type { PeerState, Roster, RelayFailure };
+
+/**
+ * How long a queued message may wait. A snapshot (`bulk`) is owed the calls in which smaller messages went
+ * first: its expiry grows by one cadence per `maxDropsPerStep` calls passed over, never beyond the framing's
+ * `holdMs` (the receiver drops an unfinished transfer then anyway).
+ */
+function expiryOf(q: Queued, lim: SyncLimits): number {
+  const base = q.ttlMs ?? lim.outboxMs;
+  if (!q.bulk || !q.passed) return base;
+  const owed = Math.ceil(q.passed / Math.max(1, lim.maxDropsPerStep)) * lim.snapshotCadenceMs;
+  return Math.max(base, Math.min(base + owed, FRAMING_LIMITS.holdMs));
+}
+
+/** A short value of the replica's approval state: it changes when a change is held, decided or leaves. */
+function approvalKey(replica: Replica): string {
+  let h = 2166136261;
+  for (const e of replica.approval?.entries ?? []) {
+    for (const ch of `${e.change.device}:${e.change.seq}:${e.decision};`) {
+      h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    }
+  }
+  return `${replica.approval?.entries.length ?? 0}:${h}`;
+}
 
 /** Peers of this replica, as a step would see them (diagnostics and UI: who gets content). */
 export async function currentRoster(

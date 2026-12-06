@@ -46,6 +46,9 @@ export interface SetPeerState {
   snapAskedMs?: number;
   /** When this device last made a snapshot of this set for this peer. */
   snapMadeMs?: number;
+  /** A snapshot was refused for an approval reason: no new `want` until the approval state changes or `untilMs`. */
+  snapBlock?:
+    { readonly strikes: number; readonly untilMs: number; readonly key: string } | undefined;
 }
 
 /** A mailbox exchange with one peer (`postStart` / `postStep`), over the exchange's own view of the mailbox. */
@@ -81,6 +84,10 @@ export interface Queued {
   readonly queuedMs: number;
   /** How long this message may wait for the relay (default `outboxMs`; a snapshot waits longer). */
   readonly ttlMs?: number;
+  /** A snapshot: small messages overtake it in the peer's queue (its own frames stay in order). */
+  readonly bulk?: true;
+  /** For a snapshot: calls in which a smaller message of the peer went first (extends its expiry). */
+  passed?: number;
   next: number;
 }
 

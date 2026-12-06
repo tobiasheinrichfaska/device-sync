@@ -55,6 +55,8 @@ export interface SyncLimits {
   readonly snapshotCadenceMs: number;
   /** One snapshot per peer and data set per window, made or asked for (a refused one is not asked for again sooner). */
   readonly snapshotWindowMs: number;
+  /** After a snapshot is refused for an approval reason (`not-approved`, `held-change`) the next ask waits the window, then twice, four times ... this long at most, unless the replica's approval state changes. */
+  readonly snapshotBackoffMaxMs: number;
   /** Snapshots judged per step over all peers together (each costs one signature check per retained change); more are dropped. */
   readonly maxSnapshotsPerStep: number;
   /** Events listed in one report. */
@@ -103,6 +105,7 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   maxSnapshotFrames: 144,
   snapshotCadenceMs: 10_000,
   snapshotWindowMs: 300_000,
+  snapshotBackoffMaxMs: 3_600_000,
   maxSnapshotsPerStep: 1,
   maxEvents: 50,
   busyHoldMs: 30_000,
@@ -150,6 +153,7 @@ export const SYNC_CODES = [
   'snapshot-refused',
   'snapshot-rate-limited',
   'snapshot-too-large',
+  'snapshot-blocked',
   // rounds and answers
   'round-timeout',
   'round-overflow',
