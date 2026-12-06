@@ -9,7 +9,7 @@
 // round trip and both devices online within 30 seconds of each other. A file is one way, asynchronous
 // and carrier-free, and a device that remembers the other's last stand (`StandMemory`) sends only what
 // is missing.
-import { hasDuplicateKeys } from '../core/json.ts';
+import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import {
   envelopeFromValue,
   openFile,
@@ -114,6 +114,17 @@ export function readStandMemory(
   raw: unknown,
   options: { readonly maxPeers?: number; readonly maxSets?: number } = {},
 ): StandMemory | undefined {
+  try {
+    return readMemory(raw, options);
+  } catch {
+    return undefined; // a null or throwing options object, a throwing getter: refused, never thrown
+  }
+}
+
+function readMemory(
+  raw: unknown,
+  options: { readonly maxPeers?: number; readonly maxSets?: number },
+): StandMemory | undefined {
   const lim = resolveSyncLimits();
   const maxPeers = options.maxPeers ?? lim.maxRememberedPeers;
   const maxSets = options.maxSets ?? lim.maxSets + 1;
@@ -181,6 +192,20 @@ export function readExchangePayload(
   cfg: Pick<SyncConfig, 'log' | 'limits' | 'post'>,
   deviceId: (id: string) => boolean,
 ): FilePayload | undefined {
+  try {
+    return readPayload(appId, bytes, cfg, deviceId);
+  } catch {
+    return undefined; // null or wrong-typed arguments, a throwing getter: refused, never thrown
+  }
+}
+
+function readPayload(
+  appId: string,
+  bytes: Uint8Array,
+  cfg: Pick<SyncConfig, 'log' | 'limits' | 'post'>,
+  deviceId: (id: string) => boolean,
+): FilePayload | undefined {
+  if (!(bytes instanceof Uint8Array)) return undefined;
   const lim = resolveSyncLimits(cfg.limits);
   if (bytes.length === 0 || bytes.length > lim.maxExchangeFileBytes) return undefined;
   const text = decodeUtf8(bytes);
@@ -190,6 +215,7 @@ export function readExchangePayload(
   try {
     if (hasDuplicateKeys(text)) return undefined;
     const raw = parseJson(text);
+    if (!isCompactJson(text, raw)) return undefined;
     if (!isPlain(raw) || !hasMembers(raw, ['m', 'sets', 'post', 'notice'])) return undefined;
     if (raw.m !== fileMark(appId) || !isPlain(raw.sets) || !Array.isArray(raw.post)) {
       return undefined;

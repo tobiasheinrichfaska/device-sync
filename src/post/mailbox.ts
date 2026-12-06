@@ -263,6 +263,14 @@ export async function storeMailbox(
   write: (mailbox: Mailbox) => Promise<void> | void,
   mailbox: Mailbox,
 ): Promise<StoreMailboxResult> {
+  if (
+    typeof write !== 'function' ||
+    mailbox === null ||
+    typeof mailbox !== 'object' ||
+    !Array.isArray(mailbox.items)
+  ) {
+    return { ok: false, kept: 0, dropped: 0 };
+  }
   let candidate = mailbox;
   for (let attempt = 0; attempt < STORE_ATTEMPTS; attempt += 1) {
     try {

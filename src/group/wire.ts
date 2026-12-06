@@ -41,6 +41,12 @@ export interface GroupKey {
   readonly key: string;
   /** Devices that were given the key (sorted by UTF-8 order, unique; includes the author). */
   readonly audience: readonly string[];
+  /**
+   * Devices whose signed grant (or own rotation) delivered this key to this state: the one identity
+   * the state can trust (the author is only a claim). Sorted, unique; absent = none known (a state
+   * written before signers were kept). Bookkeeping for the per-signer cap; never used to choose a key.
+   */
+  readonly signers?: readonly string[];
 }
 
 /**
@@ -207,7 +213,9 @@ export function stateText(appId: string, s: GroupState): string {
   const keys = s.keys
     .map(
       (k) =>
-        `{"epoch":${k.epoch},"author":${q(k.author)},"key":${q(k.key)},"audience":${ids(k.audience)}}`,
+        `{"epoch":${k.epoch},"author":${q(k.author)},"key":${q(k.key)},"audience":${ids(k.audience)}${
+          k.signers && k.signers.length > 0 ? `,"signers":${ids(k.signers)}` : ''
+        }}`,
     )
     .join(',');
   return `{"m":${q(marker(appId, 'gstate', FORMAT_VERSION))},"set":${q(s.dataSet)},"floor":${s.floor},"keys":[${keys}]}`;
@@ -228,23 +236,43 @@ export function parseStateShape(
   if (!Array.isArray(keys) || keys.length > lim.maxKeys) return undefined;
   const out: Omit<GroupKey, 'kid'>[] = [];
   const perEpoch = new Map<number, number>();
-  const perAuthor = new Map<string, number>();
+  const perSigner = new Map<string, number>();
   const seen = new Set<string>();
   for (const k of keys as unknown[]) {
-    if (!isPlain(k) || !hasMembers(k, ['epoch', 'author', 'key', 'audience'])) return undefined;
+    const withSigners = isPlain(k) && 'signers' in k;
+    if (
+      !isPlain(k) ||
+      !hasMembers(
+        k,
+        withSigners
+          ? ['epoch', 'author', 'key', 'audience', 'signers']
+          : ['epoch', 'author', 'key', 'audience'],
+      )
+    ) {
+      return undefined;
+    }
     if (!isEpoch(k.epoch, Math.max(floor, 1)) || !isDeviceText(k.author)) return undefined;
     if (readBytes(k.key, KEY_BYTES, KEY_BYTES) === undefined) return undefined;
     if (!isIdList(k.audience, lim.maxAudience) || !k.audience.includes(k.author)) return undefined;
-    const entry = { epoch: k.epoch, author: k.author, key: k.key as string, audience: k.audience };
+    if (withSigners && !isIdList(k.signers, lim.maxPerEpoch)) return undefined;
+    const entry: Omit<GroupKey, 'kid'> = {
+      epoch: k.epoch,
+      author: k.author,
+      key: k.key as string,
+      audience: k.audience,
+      ...(withSigners ? { signers: k.signers as string[] } : {}),
+    };
     const last = out[out.length - 1];
     if (last && compareKeys({ ...last, kid: '' }, { ...entry, kid: '' }) >= 0) return undefined;
     const n = (perEpoch.get(entry.epoch) ?? 0) + 1;
     if (n > lim.maxPerEpoch) return undefined;
     perEpoch.set(entry.epoch, n);
-    const ak = `${entry.epoch}\u0000${entry.author}`;
-    const na = (perAuthor.get(ak) ?? 0) + 1;
-    if (na > lim.maxPerAuthor) return undefined;
-    perAuthor.set(ak, na);
+    for (const sg of entry.signers ?? []) {
+      const sk = `${entry.epoch}\u0000${sg}`;
+      const ns = (perSigner.get(sk) ?? 0) + 1;
+      if (ns > lim.maxPerSigner) return undefined;
+      perSigner.set(sk, ns);
+    }
     // One key is one entry (epoch and key text give the key id): a copy under another author is refused.
     const kk = `${entry.epoch}\u0000${entry.key}`;
     if (seen.has(kk)) return undefined;

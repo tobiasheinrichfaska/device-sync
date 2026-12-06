@@ -42,6 +42,14 @@ export interface Chunk {
 
 /** Strict reader of one chunk. */
 export function readChunk(bytes: unknown): TransferResult<Chunk, 'bad-chunk'> {
+  try {
+    return readChunkOf(bytes);
+  } catch {
+    return fail('bad-chunk'); // a hostile host object (throwing prototype lookup): refused
+  }
+}
+
+function readChunkOf(bytes: unknown): TransferResult<Chunk, 'bad-chunk'> {
   if (!(bytes instanceof Uint8Array)) return fail('bad-chunk');
   if (bytes.length < L.chunkHeaderBytes || bytes.length > L.chunkBytes || bytes[0] !== 1)
     return fail('bad-chunk');
@@ -57,7 +65,7 @@ export function readChunk(bytes: unknown): TransferResult<Chunk, 'bad-chunk'> {
     id: view.getUint32(1),
     index,
     count,
-    data: bytes.subarray(L.chunkHeaderBytes),
+    data: bytes.slice(L.chunkHeaderBytes),
   });
 }
 

@@ -175,7 +175,9 @@ export function parseInvitation(o: ProtocolOptions, text: string): Invitation | 
     if (typeof text !== 'string' || text.length > MAX_TEXT) return undefined;
     const at = text.lastIndexOf(FRAGMENT);
     if (at < 0) return undefined;
-    const payload = text.slice(at + FRAGMENT.length).trim();
+    // A pasted link may end in a line break or spaces (carrier, not content): only these four
+    // ASCII characters are cut, never a byte order mark or a Unicode space.
+    const payload = text.slice(at + FRAGMENT.length).replace(/[ \t\r\n]+$/, '');
     if (payload.length === 0 || payload.length > MAX_PAYLOAD) return undefined;
     if (!/^[A-Za-z0-9_-]+$/.test(payload)) return undefined;
     const json = decodeUtf8(fromBase64url(payload));
@@ -298,7 +300,8 @@ export function replyText(appId: string, r: Reply): string {
 export function parseReply(o: ProtocolOptions, text: string): Reply | undefined {
   try {
     if (typeof text !== 'string') return undefined;
-    const payload = text.trim();
+    // One spelling: the text is exactly the base64url of the reply (no white space, no byte order mark).
+    const payload = text;
     if (payload.length === 0 || payload.length > MAX_PAYLOAD) return undefined;
     if (!/^[A-Za-z0-9_-]+$/.test(payload)) return undefined;
     const json = decodeUtf8(fromBase64url(payload));

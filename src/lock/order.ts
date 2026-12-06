@@ -33,11 +33,15 @@ export type OrderRefusal =
   | 'unknown-key'
   | 'bad-signature'
   | 'replayed'
-  | 'counter-ahead';
+  | 'counter-ahead'
+  | 'not-a-state';
 
 /** Without a clock: no counter above 2^47 (about 4400 years of milliseconds). With `now`: at most a day ahead of it. */
 export const MAX_ORDER_COUNTER = 2 ** 47;
 export const ORDER_AHEAD_MS = 24 * 60 * 60 * 1000;
+
+const isUsableOpState = (s: unknown): s is LockState =>
+  typeof s === 'object' && s !== null && Number.isSafeInteger((s as LockState).opN);
 
 const isCounter = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 1;
@@ -126,7 +130,7 @@ export type ApplyOrderResult =
   | { readonly ok: false; readonly reason: OrderRefusal };
 
 /**
- * Reads, checks and applies one order. Cheap checks first, the signature last: wrong text, wrong target,
+ * Reads, checks and applies one order (`not-a-state` for a missing state). Cheap checks first, the signature last: wrong text, wrong target,
  * not allowed, replay (a counter at or below the highest applied), unknown key, signature. A lock sets
  * the operator lock; an unlock clears only that (an expired time needs a contact). The package cannot
  * stop a carrier from dropping or delaying an order.
@@ -137,6 +141,7 @@ export async function applyLockOrder(
   p: ApplyOrderParams,
 ): Promise<ApplyOrderResult> {
   try {
+    if (!isUsableOpState(state)) return { ok: false, reason: 'not-a-state' };
     if (
       !isDeviceText(p.self) ||
       typeof p.mayOperate !== 'function' ||
@@ -165,8 +170,8 @@ export async function applyLockOrder(
     if (!(await verifyText(key, signedText(p.appId, body), sig))) {
       return { ok: false, reason: 'bad-signature' };
     }
-    // The state may have moved while the key was awaited: check the counter again.
-    if (o.n <= state.opN) return { ok: false, reason: 'replayed' };
+    // No second counter check: `state` is an immutable parameter, it cannot move while the key is awaited.
+    // (An app that applies two orders at once must feed the second the state the first returned.)
     const next: LockState =
       o.op === 'lock'
         ? { ...state, held: true, by: o.from, opN: o.n }

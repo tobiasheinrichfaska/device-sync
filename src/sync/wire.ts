@@ -11,7 +11,7 @@
 //   "behind":[<device>,...]   answerer to asker, in the asked round: your stand is below my base
 //   "want":<version vector>   asker to answerer, a new round: send me a snapshot (my stand is this)
 //   "snap":<snapshot>         answerer to asker, in the round of `want`
-import { hasDuplicateKeys } from '../core/json.ts';
+import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
 import {
@@ -153,14 +153,29 @@ export function readPacket(
   /** Asked before the strict reading of a snapshot: false means nobody waits for it (`stale-snapshot`, not parsed). */
   expectSnapshot?: (set: string, round: string) => boolean,
 ): Packet | undefined {
+  try {
+    return readPacketUnguarded(appId, bytes, options, post, expectSnapshot);
+  } catch {
+    return undefined; // null or wrong-typed options, a throwing getter or hook: refused, never thrown
+  }
+}
+
+function readPacketUnguarded(
+  appId: string,
+  bytes: unknown,
+  options: ParseOptions,
+  post: Partial<PostLimits> | undefined,
+  expectSnapshot: ((set: string, round: string) => boolean) | undefined,
+): Packet | undefined {
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) return undefined;
   if (bytes.length > maxPacketBytes(options, post) || !looksLikePacket(appId, bytes)) {
     return undefined;
   }
   const text = decodeUtf8(bytes);
   if (text === undefined) return undefined;
+  if (hasDuplicateKeys(text)) return undefined;
   const raw = parseJson(text);
-  if (!isPlain(raw) || hasDuplicateKeys(text)) return undefined;
+  if (!isPlain(raw) || !isCompactJson(text, raw)) return undefined;
   if (raw.m !== syncMark(appId) || !isRoundId(raw.r)) return undefined;
   if (hasMembers(raw, ['m', 'r', 's', 'msg'])) {
     if (!isSetName(raw.s)) return undefined;

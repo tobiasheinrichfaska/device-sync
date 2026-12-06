@@ -35,7 +35,6 @@ import {
   EMPTY_MAILBOX,
   addEnvelopes,
   applyReceipts,
-  keepNewest,
   mailboxCheck,
   postDone,
   postStart,
@@ -911,11 +910,6 @@ async function run(
 
   // ── envelope traffic ────────────────────────────────────────────────────────────────────────
 
-  /** The bounded view the exchange works on: the newest envelopes only (frames of one answer are bounded). */
-  function viewOf(box: Mailbox): Mailbox {
-    return keepNewest(box, lim.maxExchangeEnvelopes);
-  }
-
   /** What a step of the exchange brought into the view goes into the full mailbox (quota counted once). */
   function intake(added: readonly Envelope[], from: string): void {
     if (added.length === 0) return;
@@ -949,7 +943,7 @@ async function run(
       pp.asks.push(now);
       pp.answered.push(roundId);
       if (pp.answered.length > lim.rememberedAsks) pp.answered.shift();
-      const begun = postStart({ appId, mailbox: viewOf(mailbox), today, limits: postLim });
+      const begun = postStart({ appId, mailbox, today, limits: postLim });
       if (!begun.ok) return note('post-refused', peer.device, begun.reason);
       round = {
         id: roundId,
@@ -978,6 +972,7 @@ async function run(
       today,
       from: peer.device,
       limits: postLim,
+      maxSend: lim.maxExchangeEnvelopes,
     });
     if (!step.ok) {
       pp.round = undefined;
@@ -1046,7 +1041,7 @@ async function run(
         pp.endedMs === undefined ||
         elapsed(now, pp.endedMs, lim.idleRoundMs);
       if (!due) continue;
-      const begun = postStart({ appId, mailbox: viewOf(mailbox), today, limits: postLim });
+      const begun = postStart({ appId, mailbox, today, limits: postLim });
       if (!begun.ok) continue;
       const id = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join('');
       const packets = begun.send.map((t) => writePostPacket(appId, id, t));

@@ -26,8 +26,16 @@ The state names the one `source` whose contacts move the deadline. A contact fro
 noted (`others`, at most 7 names, information only), so a server lock is never advanced by a time a peer
 claims. For kind `remote` the state keeps the server's time `at` next to the device clock reading `local` of
 that contact; elapsed time is always measured on the device clock from `local` (offline there is nothing
-else), and a server time lower than the last one is refused (`time-went-back`: an old answer replayed). For
-kind `device` the contact time is the device clock (`at` equals `local`).
+else), and a server time lower than the last one is refused (`time-went-back`: an old answer replayed). An
+answer whose server time EQUALS the last counted one is the same answer again: it is not refused but does not
+renew (`counted: false`, `old`), so replaying the last answer later buys no time (two genuine answers in one
+time unit lose nothing: the first already renewed). A server time that runs ahead of what the device clock
+measured since the last contact by more than a day (or `skewMs`, when larger) is refused (`time-ahead`):
+otherwise one answer a year ahead, from a hostile or confused time source, would be remembered as the last
+time and every later genuine answer would be `time-went-back`. The first contact is measured from the
+enrolment time passed to `lockStart`, which the app must take from a source it believes. A device clock set back by
+more than that allowance while offline sees its next genuine answer refused (it stays locked by time: the safe
+direction). For kind `device` the contact time is the device clock (`at` equals `local`).
 
 ## Clock guard
 
@@ -45,7 +53,7 @@ jumping forward locks early (the safe direction); a counted contact restores it.
 `recordLockContact(state, source, at, local, info)` answers `counted: false` with a reason `why`:
 `other-source`, `removed`, `locked` (expired or clock lock and no `revive`), `same-peer` (state `distinct`:
 the peer of the last counted contact again; two stolen devices cannot keep each other alive), `old` (`info.created`, the
-peer's clock when it made its file, is not newer than the last one), `clock-differs` (that clock differs from
+peer's clock when it made its file, is not newer than the last one; for a `remote` lock, a server time not newer than the last counted one), `clock-differs` (that clock differs from
 the device's by more than `skewMs`), `created-in-future` (that clock is more than 10 minutes, or `skewMs` when larger, ahead of the device clock: otherwise one peer could pin the memory far ahead and every honest file would be `old`). A contact without `created` keeps the remembered one. Whether the peer is trusted and whether the data show this device removed
 is the caller's check (trust layer: `deviceStatus`); it only passes a contact it accepts and calls
 `lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock; without it
@@ -93,7 +101,7 @@ One signed text per order, for one target device. Compact JSON, members in this 
 The signature (ECDSA P-256, low-s, `signText`) is over `<marker>|<len>:<to><len>:<from><op>|<n>` with byte
 lengths, so no field can shift into another. `applyLockOrder` checks, cheap first: text, target equals `self`,
 `from` is not `self` and `mayOperate(from)` (required, no default; use the trust layer's status and your
-roles), counter above `opN` (replay and reorder protection), the key from `keys(from)` (for example
+roles), counter above `opN` (replay and reorder protection, **only as far as `opN` is kept**: the check is against the state passed in, so an app that does not store the returned state, or starts again from a fresh `lockStart` without `opFloor`, accepts an old order again), the key from `keys(from)` (for example
 `deviceKeySource`), the signature. `n` must grow per target: use the operator's clock in ms. Pass `now` (the device clock): a counter more than a day ahead of it, or above 2^47 without `now`, is `counter-ahead`, because one such order would ratchet `opN` and make every later order `replayed`. A lock sets the
 operator lock (`held`, `by`), an unlock clears only that; it does not lift expiry (a contact does) and never
 `removed`. **Not protected:** a carrier can drop or delay an order (the device then locks only by time); two
@@ -110,7 +118,11 @@ operators whose counters collide see the second refused as `replayed`; the order
 
 `storeLockState` writes compact JSON with a fixed member order; `readLockState` accepts nothing else (one
 spelling, consistent values, bounded) and answers undefined otherwise, never throws. A caller that cannot
-read the stored state must treat the device as locked, never as open.
+read the stored state must treat the device as locked, never as open: `lockStatus`, `lockCheck` (and
+`lockObserve`) given `undefined` (what `readLockState` answers) or any unusable value never throw. `lockStatus` answers
+`locked` with the reason `unreadable`; `lockCheck` does the same with `state: undefined` (nothing to store) and hands
+the wipe instruction out only when `atContact` is true (a failed read alone must not erase, and there is no `wiped`
+mark to say it was done); `recordLockContact`, `lockSetDays` and `applyLockOrder` answer `not-a-state`.
 
 ## Limits
 
@@ -126,19 +138,21 @@ read the stored state must treat the device as locked, never as open.
 
 ## Codes
 
-| Code               | Meaning                                                                       |
-| ------------------ | ----------------------------------------------------------------------------- |
-| `bad-input`        | a value is not a time, a name or an id of the allowed shape                   |
-| `bad-config`       | days out of range, `warnDays` above `maxDays`, unknown kind or option         |
-| `time-went-back`   | a `remote` time lower than the last one                                       |
-| `too-many-sources` | an eighth source name                                                         |
-| `not-an-order`     | text is not exactly an order of this app                                      |
-| `wrong-device`     | the order is for another device                                               |
-| `not-allowed`      | `from` is this device or `mayOperate` said no                                 |
-| `unknown-key`      | `keys(from)` gave nothing or threw                                            |
-| `bad-signature`    | the signature does not check                                                  |
-| `replayed`         | counter not above the highest applied                                         |
-| `counter-ahead`    | counter above 2^47, or (with `now`) more than a day ahead of the device clock |
+| Code               | Meaning                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| `bad-input`        | a value is not a time, a name or an id of the allowed shape                            |
+| `bad-config`       | days out of range, `warnDays` above `maxDays`, unknown kind or option                  |
+| `time-went-back`   | a `remote` time lower than the last one                                                |
+| `time-ahead`       | a `remote` time more than a day (or `skewMs`) ahead of the device clock's elapsed time |
+| `too-many-sources` | an eighth source name                                                                  |
+| `not-an-order`     | text is not exactly an order of this app                                               |
+| `wrong-device`     | the order is for another device                                                        |
+| `not-allowed`      | `from` is this device or `mayOperate` said no                                          |
+| `unknown-key`      | `keys(from)` gave nothing or threw                                                     |
+| `bad-signature`    | the signature does not check                                                           |
+| `replayed`         | counter not above the highest applied                                                  |
+| `counter-ahead`    | counter above 2^47, or (with `now`) more than a day ahead of the device clock          |
+| `not-a-state`      | the state given is missing or unusable (what `readLockState` answers for a bad text)   |
 
-Status reasons: `removed`, `operator`, `clock`, `expired`. Not-counted reasons: `other-source`, `removed`,
+Status reasons: `removed`, `operator`, `clock`, `expired`, `unreadable`. Not-counted reasons: `other-source`, `removed`,
 `locked`, `same-peer`, `old`, `clock-differs`, `created-in-future`.

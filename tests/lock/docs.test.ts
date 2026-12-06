@@ -17,6 +17,7 @@ const REFUSALS: Record<LockRefusal | OrderRefusal, true> = {
   'bad-input': true,
   'bad-config': true,
   'time-went-back': true,
+  'time-ahead': true,
   'too-many-sources': true,
   'not-a-state': true,
   'not-an-order': true,
@@ -32,6 +33,7 @@ const REASONS: Record<LockReason, true> = {
   operator: true,
   clock: true,
   expired: true,
+  unreadable: true,
 };
 const NOT_COUNTED: Record<LockNotCounted, true> = {
   'other-source': true,
@@ -45,9 +47,7 @@ const NOT_COUNTED: Record<LockNotCounted, true> = {
 
 describe('docs/lock.md', () => {
   it('names every code', () => {
-    // `not-a-state` is reserved for callers; the reader answers undefined
     for (const c of Object.keys(REFUSALS)) {
-      if (c === 'not-a-state') continue;
       expect(DOC, c).toContain(`\`${c}\``);
     }
     for (const c of [...Object.keys(REASONS), ...Object.keys(NOT_COUNTED)]) {

@@ -75,7 +75,7 @@ describe('docs/group.md', () => {
       '{"m":"<appId>-greq:3","set":"<set>","epoch":<n>,"from":"<device>","to":"<device>","sig":"<64 bytes>"}',
       '{"m":"<appId>-greqsig:3","set":"<set>","epoch":<n>,"from":"<device>","to":"<device>"}',
       '{"m":"<appId>-gdata:2","set":"<set>","epoch":<n>,"kid":"<16 bytes>","salt":"<16 bytes>","ct":"<ciphertext || 16-byte tag>"}',
-      '{"m":"<appId>-gstate:2","set":"<set>","floor":<n>,"keys":[{"epoch":<n>,"author":"<device>","key":"<32 bytes>","audience":["<device>",...]},...]}',
+      '{"m":"<appId>-gstate:2","set":"<set>","floor":<n>,"keys":[{"epoch":<n>,"author":"<device>","key":"<32 bytes>","audience":["<device>",...][,"signers":["<device>",...]]},...]}',
       '<appId>-group:2|<n>:<set>',
       'info = "<appId>-group:2|kid|<epoch>"',
       'info = <appId>-gdata:2|<n>:<set>|<epoch>|<kid>',
@@ -110,7 +110,7 @@ describe('docs/group.md', () => {
     });
     if (!r.ok) throw new Error();
     expect(storeGroupState(APP, r.state)).toMatch(
-      /^\{"m":"syncdemo-gstate:2","set":"main","floor":0,"keys":\[\{"epoch":1,"author":"[^"]+","key":"[\w-]{43}","audience":\["[^"]+","[^"]+"\]\}\]\}$/,
+      /^\{"m":"syncdemo-gstate:2","set":"main","floor":0,"keys":\[\{"epoch":1,"author":"[^"]+","key":"[\w-]{43}","audience":\["[^"]+","[^"]+"\],"signers":\["[^"]+"\]\}\]\}$/,
     );
     const e = await encryptGroup({
       appId: APP,
@@ -127,7 +127,7 @@ describe('docs/group.md', () => {
     expect(GROUP_LIMITS).toEqual({
       maxKeys: 64,
       maxPerEpoch: 8,
-      maxPerAuthor: 2,
+      maxPerSigner: 2,
       maxAudience: 128,
       maxEpochJump: 1000,
       maxFirstEpoch: 1_048_576,
@@ -135,7 +135,7 @@ describe('docs/group.md', () => {
     });
     expect(DOC).toContain('| `maxKeys`           | 64 ');
     expect(DOC).toContain('| `maxPerEpoch`       | 8 ');
-    expect(DOC).toContain('| `maxPerAuthor`      | 2 ');
+    expect(DOC).toContain('| `maxPerSigner`      | 2 ');
     expect(DOC).toContain('| `maxAudience`       | 128 ');
     expect(DOC).toContain('| `maxEpochJump`      | 1000 ');
     expect(DOC).toContain('| `maxFirstEpoch`     | 1 048 576 ');

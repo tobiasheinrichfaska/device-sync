@@ -1,5 +1,5 @@
 import { base64url, canonical, marker, sha256Text, verifyText, signText } from '../core/index.ts';
-import { hasDuplicateKeys } from '../core/json.ts';
+import { hasDuplicateKeys, isCompactJson, membersInOrder } from '../core/json.ts';
 import { heldIn } from './chain.ts';
 import { changeLink } from './check.ts';
 import { resolveLimits, type Limits } from './limits.ts';
@@ -62,6 +62,8 @@ const MEMBERS: ReadonlySet<string> = new Set([
   'changes',
   'sig',
 ]);
+
+const MEMBER_ORDER = ['v', 'set', 'producer', 'clock', 'vector', 'fingerprint', 'changes', 'sig'];
 
 const byDeviceThenSeq = (a: Change, b: Change): number =>
   a.device < b.device ? -1 : a.device > b.device ? 1 : a.seq - b.seq;
@@ -287,8 +289,12 @@ export function parseSnapshotText(text: unknown, options: ParseOptions = {}): Sn
   try {
     if (typeof text !== 'string') return undefined;
     if (text.length > resolveLimits(options.limits).maxSnapshotChars * 2) return undefined;
-    const raw: unknown = JSON.parse(text);
     if (hasDuplicateKeys(text)) return undefined;
+    const raw: unknown = JSON.parse(text);
+    // one spelling of the whole text and of the outer member order (not of the members inside a change)
+    if (!isCompactJson(text, raw) || !isPlain(raw) || !membersInOrder(raw, MEMBER_ORDER)) {
+      return undefined;
+    }
     return readSnapshot(raw, options);
   } catch {
     return undefined;

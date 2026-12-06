@@ -9,8 +9,8 @@ export interface GroupLimits {
   readonly maxKeys: number;
   /** Concurrent candidate keys of one epoch (several authors) a state keeps. */
   readonly maxPerEpoch: number;
-  /** Different keys one author may hold in one epoch (two exist only after a rotation repeated from one saved state). */
-  readonly maxPerAuthor: number;
+  /** Keys of one epoch a state holds that one SIGNING device delivered (the signer of the grant, not the claimed author). */
+  readonly maxPerSigner: number;
   /** Device ids in the audience of one key (who was given it); a rotation to more devices is refused. */
   readonly maxAudience: number;
   /** A grant more than this many epochs above the highest one held is refused (once a state holds any; an empty state: see `maxFirstEpoch`). */
@@ -24,7 +24,7 @@ export interface GroupLimits {
 export const GROUP_LIMITS: GroupLimits = Object.freeze({
   maxKeys: 64,
   maxPerEpoch: 8,
-  maxPerAuthor: 2,
+  maxPerSigner: 2,
   maxAudience: 128,
   maxEpochJump: 1000,
   maxFirstEpoch: 1_048_576,
@@ -38,7 +38,7 @@ export function resolveGroupLimits(override?: Partial<GroupLimits>): GroupLimits
   return {
     maxKeys: atLeastOne(o.maxKeys),
     maxPerEpoch: atLeastOne(o.maxPerEpoch),
-    maxPerAuthor: atLeastOne(o.maxPerAuthor),
+    maxPerSigner: atLeastOne(o.maxPerSigner),
     maxAudience: atLeastOne(o.maxAudience),
     maxEpochJump: atLeastOne(o.maxEpochJump),
     maxFirstEpoch: atLeastOne(o.maxFirstEpoch),
@@ -55,7 +55,9 @@ export const maxGrantChars = (lim: GroupLimits): number =>
 
 /** The most characters of a stored state under these limits. */
 export const maxStateChars = (lim: GroupLimits): number =>
-  lim.maxKeys * (idsChars(lim.maxAudience) + 4 * MAX_DEVICE_ID + 200) + 4 * MAX_DEVICE_ID + 300;
+  lim.maxKeys * (idsChars(lim.maxAudience) + idsChars(lim.maxPerEpoch) + 4 * MAX_DEVICE_ID + 220) +
+  4 * MAX_DEVICE_ID +
+  300;
 
 /** The most characters of one encrypted message under these limits. */
 export const maxDataChars = (lim: GroupLimits): number =>

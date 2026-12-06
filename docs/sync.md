@@ -121,9 +121,14 @@ With `SyncConfig.post` the mailbox (`docs/wire-format.md`, "Mailbox") travels wi
   round id wins. A message out of order or over a limit ends the exchange (`post-refused`, nothing changes in
   the mailbox) and the next step starts a new one. A peer is asked again when the mailbox changed since the last
   ask, or after `idleRoundMs`; a settled mailbox costs nothing.
-- **Bounded**: an exchange offers and announces only the newest `maxExchangeEnvelopes` envelopes of the mailbox
-  (frames of one answer are bounded, the relay takes 65 536 bytes a frame). A larger difference moves over
-  several exchanges, newest first.
+- **Bounded**: an exchange announces the day check values and the ids of the whole (pruned) mailbox, so the view
+  slides past what the peer already holds, but SENDS at most `maxExchangeEnvelopes` (100) envelopes per exchange:
+  the newest of those the peer's ids showed it lacks (`postStep`'s `maxSend`, not a wire member). A hostile peer
+  that claims to miss everything gets 100 envelopes a round, no more. A larger difference moves over several
+  exchanges, newest first, until the peer holds everything (150 over 10 days and 2000 of one day are tested; the
+  receiver's quota `maxPerSupplier` of 400 a day from one device still applies, so a backlog of one day beyond
+  that moves over several days unless the app raises it). The ids announced are bounded by `maxTheirIds`
+  (4000) and `maxEnvelopes` (2000).
 - The quota of the mailbox applies to whoever brings an envelope (400 a day from one device, 256 devices a
   day): a flooding peer fills its own quota only.
 - `PostConfig.mayCarry(peer, trust)` limits who this device carries for (default every peer). Without

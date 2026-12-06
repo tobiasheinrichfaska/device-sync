@@ -298,7 +298,10 @@ describe('the answer and its proof', () => {
   it('the reply text round trips; strict reading', () => {
     const text = replyText(APP, reply);
     expect(parseReply(P, text)).toEqual(reply);
-    expect(parseReply(P, `  ${text}\n`)).toEqual(reply);
+    // one spelling: white space around the text and a byte order mark are refused
+    for (const bad of [`  ${text}\n`, `${text}\n`, `\uFEFF${text}`, `${text}\uFEFF`, ` ${text}`]) {
+      expect(parseReply(P, bad)).toBeUndefined();
+    }
     expect(parseReply({ appId: 'otherapp' }, text)).toBeUndefined();
     for (const bad of ['', 'x!', text + 'x', text.slice(0, -2), 'A'.repeat(2001)]) {
       expect(parseReply(P, bad)).toBeUndefined();

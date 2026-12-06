@@ -3,7 +3,7 @@
 // The channel itself and the author are not in the body: they are in the envelope, under its signature.
 // The reader is strict (one member list, but the members inside a change may come in any order; duplicate keys refused, every change read by the log's
 // parser, bounded before it parses) and never throws.
-import { hasDuplicateKeys } from '../core/json.ts';
+import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
 import {
   parseChange,
@@ -36,6 +36,14 @@ export function readChannelBody(
   bytes: unknown,
   options: ParseOptions = {},
 ): ChannelBody | undefined {
+  try {
+    return read(bytes, options);
+  } catch {
+    return undefined; // a null or throwing options object or bytes: refused, never thrown
+  }
+}
+
+function read(bytes: unknown, options: ParseOptions): ChannelBody | undefined {
   if (
     !(bytes instanceof Uint8Array) ||
     bytes.length === 0 ||
@@ -48,6 +56,7 @@ export function readChannelBody(
   try {
     if (hasDuplicateKeys(text)) return undefined;
     const raw = parseJson(text);
+    if (!isCompactJson(text, raw)) return undefined;
     if (!isPlain(raw) || !hasMembers(raw, ['v', 'stand', 'changes'])) return undefined;
     if (raw.v !== CHANNEL_BODY_VERSION || !Array.isArray(raw.changes)) return undefined;
     if (raw.changes.length > resolveLimits(options.limits).maxChanges) return undefined;

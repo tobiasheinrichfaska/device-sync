@@ -1,4 +1,4 @@
-import { hasDuplicateKeys } from '../core/json.ts';
+import { hasDuplicateKeys, isCompactJson, membersInOrder } from '../core/json.ts';
 import { resolveLimits, type Limits } from './limits.ts';
 import type { Change, ChangeKind, DeviceId, FieldRules, VersionVector } from './types.ts';
 import { FORBIDDEN_NAMES, checkFields, count, dict, isPlain, label, name } from './validate.ts';
@@ -182,6 +182,16 @@ function changeOf(raw: unknown, limits: Limits, deviceId: (id: string) => boolea
   return fields ? { ...base, fields } : undefined;
 }
 
+/** The member order of each message as the writers emit it (`more` only on `changes`). */
+const TEXT_ORDER: Readonly<Record<string, readonly string[]>> = Object.assign(
+  Object.create(null) as Record<string, readonly string[]>,
+  {
+    stand: ['t', 'vector', 'tips'],
+    done: ['t', 'vector', 'fingerprint'],
+    changes: ['t', 'changes', 'last', 'more'],
+  },
+);
+
 function messageOf(
   raw: unknown,
   limits: Limits,
@@ -306,9 +316,14 @@ export function parseSyncMessageText(
   return guarded(() => {
     if (typeof text !== 'string') return undefined;
     if (text.length > resolveLimits(options.limits).maxMessageChars * 2) return undefined;
-    const raw: unknown = JSON.parse(text);
     // JSON.parse keeps the last of two equal keys; other readers do not: refuse such a text
+    // (checked first: the scan is linear and refuses a depth bomb before the parser sees it)
     if (hasDuplicateKeys(text)) return undefined;
+    const raw: unknown = JSON.parse(text);
+    // one spelling of the whole text and of the outer member order (not of the members inside a change)
+    if (!isCompactJson(text, raw) || !isPlain(raw)) return undefined;
+    const order = TEXT_ORDER[String(raw.t)];
+    if (!order || !membersInOrder(raw, order)) return undefined;
     return parseSyncMessage(raw, options);
   });
 }

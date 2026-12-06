@@ -105,6 +105,14 @@ export function readReplica(raw: unknown, options: ReadReplicaOptions): ReadRepl
 
 /** Like `readReplica` for the stored text: bounded before it parses, duplicate keys refused. */
 export function readReplicaText(text: unknown, options: ReadReplicaOptions): ReadReplicaResult {
+  try {
+    return readText(text, options);
+  } catch {
+    return { ok: false, reason: 'not-an-object' };
+  }
+}
+
+function readText(text: unknown, options: ReadReplicaOptions): ReadReplicaResult {
   const max = options.maxChars ?? REPLICA_AT_REST.maxChars;
   if (typeof text !== 'string') return { ok: false, reason: 'not-an-object' };
   if (text.length > max) return { ok: false, reason: 'too-large' };

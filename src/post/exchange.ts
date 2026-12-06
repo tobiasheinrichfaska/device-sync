@@ -200,6 +200,11 @@ export function postStep(params: {
   readonly today: string;
   readonly from: string;
   readonly limits?: Partial<PostLimits>;
+  /**
+   * Most envelopes this step sends (the newest of those the other lacks; the rest waits for the
+   * next exchange, which finds it still lacking). Default: all of them. Not a wire member.
+   */
+  readonly maxSend?: number;
 }): PostStepResult {
   const { appId, session, mailbox, today, from } = params;
   const lim = resolvePostLimits(params.limits);
@@ -239,7 +244,12 @@ export function postStep(params: {
     if (!message.last) return { ok: true, session: next, mailbox, send: [], added: [] };
     const theirs = new Set<string>();
     for (let link = theirIds; link; link = link.prev) for (const id of link.ids) theirs.add(id);
-    const lacking = mailbox.items.filter((e) => session.differing?.has(e.day) && !theirs.has(e.id));
+    let lacking = mailbox.items.filter((e) => session.differing?.has(e.day) && !theirs.has(e.id));
+    const cap = params.maxSend;
+    if (cap !== undefined && Number.isSafeInteger(cap) && cap >= 0 && lacking.length > cap) {
+      // the mailbox is ordered oldest to newest: keep the newest `cap`
+      lacking = cap === 0 ? [] : lacking.slice(-cap);
+    }
     const pieces = cut(lacking, (e) => e.text.length, lim);
     return {
       ok: true,

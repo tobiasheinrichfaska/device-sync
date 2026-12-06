@@ -787,17 +787,32 @@ against the code AND against an independent derivation written from this text wi
 - **One spelling.** Every text is compact JSON with its members in exactly the documented order. A reader
   parses the text, rebuilds the text from the parsed values and accepts only an exact match, so a second
   spelling (spaces, other member order, escapes, a duplicate or unknown member, a `__proto__` member,
-  non-canonical base64url, a leading zero in a number, a byte order mark) is refused. Reading is bounded
+  non-canonical base64url, a leading zero in a number, a byte order mark) is refused. Pasted texts: `parseReply` takes exactly the base64url (an app trims what a user pasted before
+  it calls); `parseInvitation` takes a link or pasted text and cuts only trailing spaces, tabs and line breaks
+  after the fragment. A text the parser scans for duplicate keys may nest at most `MAX_JSON_DEPTH` (64)
+  arrays and objects (a deeper one is refused as if it had a duplicate key; one linear pass, so a depth bomb
+  ends after 64 brackets). Reading is bounded
   before parsing (the cap is a function of the limits) and answers `undefined`, never throws.
 - **Exception: members inside a change.** The log layer's JSON readers (`parseChange`, hence
   `parseSyncMessage(Text)`, exchange files and packets, the channel body, snapshots, stored replicas and
   the removal notice) read a change as an object: the order of its members is not checked, and where a
-  reader does not rebuild the text (channel body, packets, exchange files) neither is white space between
-  tokens. The outer frame is still exact (member list and order). This is safe because no id, check
+  reader does not rebuild the text, the members inside a change are not rebuilt either. The texts that
+  devices exchange (`parseSyncMessageText`, `parseSnapshotText`, the channel body, packets and exchange
+  files) are compared as a whole with `JSON.stringify` of what they parsed to, so they are compact (no
+  white space between tokens, no escape or number spelling other than the one `JSON.stringify` writes) and
+  the outer frame is exact (member list and order; for a sync message and a snapshot the order is checked
+  against the writers' list). The one reader of **stored state**, `readReplicaText`, checks the member set
+  but neither the order nor the white space: what it reads was written by this device's own writer, a store
+  an attacker can write to is not protected here anyway, and nothing is signed or hashed from the bytes. This is safe because no id, check
   value, hash link or signature is computed from received bytes: `check`, `prev` and `sig` are computed
   from the parsed fields and the fixed signed text, and ids and receipt keys come from the envelope, a
   separate strict format. Two spellings of one change are one change (`tests/log/spelling.test.ts`).
 - **Refusals are codes** (`reason`), never sentences, and a refusal leaves every state exactly as it was.
+- **What "never throws" covers.** Wire-derived values (bytes, texts, parsed JSON) and plain JavaScript
+  inputs of any type, `null` and `undefined` included in every argument position of the strict readers.
+  It does not cover hostile host objects (a `Proxy` whose `getPrototypeOf` throws, an object with a
+  throwing getter) in every one of the roughly thirty readers: the entry points that document it catch
+  such a throw and answer a refusal, the others may throw. No wire data can produce such an object.
 
 ## Session
 

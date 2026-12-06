@@ -77,7 +77,7 @@ export interface LockState {
 }
 
 export type LockRefusal =
-  'bad-input' | 'bad-config' | 'time-went-back' | 'too-many-sources' | 'not-a-state';
+  'bad-input' | 'bad-config' | 'time-went-back' | 'time-ahead' | 'too-many-sources' | 'not-a-state';
 
 export type LockResult =
   | { readonly ok: true; readonly state: LockState }
@@ -168,7 +168,7 @@ export function lockStart(config: LockConfig, at: number, local: number = at): L
 const effective = (s: LockState, now: number): number => Math.max(now, s.high);
 const elapsedAt = (s: LockState, eff: number): number => eff - s.local;
 
-export type LockReason = 'removed' | 'operator' | 'clock' | 'expired';
+export type LockReason = 'removed' | 'operator' | 'clock' | 'expired' | 'unreadable';
 export interface LockStatus {
   readonly status: 'ok' | 'warn' | 'locked';
   /** Whole days left until the deadline, rounded up, 0 when locked. */
@@ -181,8 +181,47 @@ export interface LockStatus {
   readonly reason?: LockReason;
 }
 
-/** The status at the device clock `now`. Pure: it does not store the highest clock; see `lockObserve`. */
-export function lockStatus(state: LockState, now: number): LockStatus {
+/**
+ * Whether a value can be used as a state by the functions below: a plain object of the shape `lockStart`
+ * makes (the numbers and flags the arithmetic needs). The strict reader is `readLockState`; this is the
+ * cheap guard that keeps a missing or foreign value from throwing (the caller handed over what
+ * `readLockState` answered, which is `undefined` for an unreadable text).
+ */
+function isUsable(s: unknown): s is LockState {
+  if (typeof s !== 'object' || s === null) return false;
+  const o = s as Record<string, unknown>;
+  return (
+    o.v === 1 &&
+    isTime(o.at) &&
+    isTime(o.local) &&
+    isTime(o.high) &&
+    isDays(o.maxDays) &&
+    isDays(o.warnDays) &&
+    isSlack(o.slackMs) &&
+    typeof o.removed === 'boolean' &&
+    typeof o.held === 'boolean' &&
+    typeof o.clock === 'boolean' &&
+    typeof o.expired === 'boolean' &&
+    (o.kind === 'device' || o.kind === 'remote')
+  );
+}
+
+const UNREADABLE: LockStatus = Object.freeze({
+  status: 'locked',
+  daysLeft: 0,
+  msLeft: 0,
+  elapsedMs: 0,
+  deadline: 0,
+  reason: 'unreadable',
+});
+
+/**
+ * The status at the device clock `now`. Pure: it does not store the highest clock; see `lockObserve`.
+ * A state that is missing or unusable (what `readLockState` answers for an unreadable stored text is
+ * `undefined`) counts as locked, reason `unreadable`; this never throws.
+ */
+export function lockStatus(state: LockState | undefined, now: number): LockStatus {
+  if (!isUsable(state)) return UNREADABLE;
   const eff = effective(state, isTime(now) ? now : 0);
   const elapsedMs = elapsedAt(state, eff);
   const msLeft = Math.max(0, state.maxDays * DAY_MS - elapsedMs);
@@ -209,7 +248,7 @@ export function lockStatus(state: LockState, now: number): LockStatus {
  * result; a device whose clock is set back before the app ever looked again cannot be stopped.
  */
 export function lockObserve(state: LockState, now: number): LockState {
-  if (!isTime(now)) return state;
+  if (!isUsable(state) || !isTime(now)) return state;
   const eff = effective(state, now);
   const expired = state.expired || elapsedAt(state, eff) > state.maxDays * DAY_MS;
   const clock = state.clock || now < state.high - state.slackMs;
@@ -226,6 +265,9 @@ export type NotCounted =
   | 'old'
   | 'clock-differs'
   | 'created-in-future';
+
+/** How far a server time may run ahead of the device clock's elapsed time since the last contact: one day (or `skewMs`). */
+export const REMOTE_AHEAD_MS = DAY_MS;
 
 /** How far ahead of the device clock a peer's `created` may be (or `skewMs`, when larger): 10 minutes. */
 export const CREATED_AHEAD_MS = 10 * 60 * 1000;
@@ -255,8 +297,10 @@ export interface ContactInfo {
  * peer it trusts and whose data do not show this device removed (`lockRemoved`). `counted` is false
  * (with `why`) for another source, for a removed device, for a contact after expiry or a clock lock
  * when the lock does not `revive` (the state then records it), for the same peer twice in a row when
- * `distinct`, for a file not newer than the last one and for a file whose clock differs from the
- * device's by more than `skewMs`. Refused: a `remote` time lower than the last one (an old answer replayed).
+ * `distinct`, for a file not newer than the last one, for a `remote` answer whose server time is not newer
+ * than the last counted one (`old`: the same answer again renews nothing) and for a file whose clock differs
+ * from the device's by more than `skewMs`. Refused: a `remote` time lower than the last one (an old answer
+ * replayed, `time-went-back`) or more than a day ahead of what the device clock measured (`time-ahead`).
  */
 export function recordContact(
   state: LockState,
@@ -265,6 +309,7 @@ export function recordContact(
   local: number = at,
   info: ContactInfo = {},
 ): ContactResult {
+  if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   if (!isSourceName(source) || !isTime(at) || !isTime(local)) {
     return { ok: false, reason: 'bad-input' };
   }
@@ -286,7 +331,14 @@ export function recordContact(
     };
   }
   if (state.kind === 'device' && at !== local) return { ok: false, reason: 'bad-input' };
-  if (state.kind === 'remote' && at < state.at) return { ok: false, reason: 'time-went-back' };
+  if (state.kind === 'remote') {
+    if (at < state.at) return { ok: false, reason: 'time-went-back' };
+    // The server's clock may run ahead of what the device clock measured since the last contact by at most
+    // `REMOTE_AHEAD_MS` (or `skewMs`, when larger): one far-ahead answer would otherwise make every later
+    // genuine answer `time-went-back` for good.
+    const ahead = at - state.at - (eff - state.local);
+    if (ahead > Math.max(state.skewMs, REMOTE_AHEAD_MS)) return { ok: false, reason: 'time-ahead' };
+  }
   if (
     (info.peer !== undefined && !isDeviceText(info.peer)) ||
     (info.created !== undefined && !isTime(info.created)) ||
@@ -303,6 +355,9 @@ export function recordContact(
   });
   if (observed.removed) return no('removed');
   if ((observed.expired || observed.clock) && !observed.revive) return no('locked');
+  // A server answer whose time is not newer than the last counted one is the same answer again (or one
+  // delivered later): it renews nothing. The first answer of that time already did.
+  if (observed.kind === 'remote' && at <= observed.at) return no('old');
   if (observed.distinct && info.peer === observed.peer) return no('same-peer');
   if (info.created !== undefined) {
     if (observed.skewMs > 0 && Math.abs(info.created - at) > observed.skewMs)
@@ -355,6 +410,7 @@ export function lockSetDays(
   warnDays: number,
   now?: number,
 ): LockResult {
+  if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   if (now !== undefined && !isTime(now)) return { ok: false, reason: 'bad-input' };
   if (!isDays(maxDays) || !isDays(warnDays) || warnDays > maxDays) {
     return { ok: false, reason: 'bad-config' };
@@ -374,19 +430,44 @@ export interface LockHooks<T> {
 }
 export interface LockCheck<T> {
   readonly status: LockStatus;
-  /** The state with the observed clock; store it. */
-  readonly state: LockState;
+  /** The state with the observed clock; store it. `undefined` when the state given was unusable (nothing to store). */
+  readonly state: LockState | undefined;
   /** The hook's answer: set while locked, not yet marked wiped and (for `wipeOn: 'contact'`) at a contact. */
   readonly wipe: T | undefined;
 }
 
-/** Status plus the wipe instruction. `atContact`: the app is in contact with the source right now. */
+/**
+ * Status plus the wipe instruction. A missing or unusable state (`readLockState` answered `undefined`) is
+ * locked with the reason `unreadable`; `state` is then `undefined` and `wipe` is given only when `atContact`.
+ * `atContact`: the app is in contact with the source right now.
+ */
 export function lockCheck<T>(
   state: LockState,
+  now: number,
+  hooks?: LockHooks<T>,
+  atContact?: boolean,
+): LockCheck<T> & { readonly state: LockState };
+export function lockCheck<T>(
+  state: LockState | undefined,
+  now: number,
+  hooks?: LockHooks<T>,
+  atContact?: boolean,
+): LockCheck<T>;
+export function lockCheck<T>(
+  state: LockState | undefined,
   now: number,
   hooks: LockHooks<T> = {},
   atContact = false,
 ): LockCheck<T> {
+  if (!isUsable(state)) {
+    // An unreadable state is locked, with no `wiped` memory to say the erasing was done: the instruction
+    // is handed out only at a contact (a failed read alone must not erase), and again every time.
+    const wipe =
+      atContact && hooks.onLocked !== undefined
+        ? hooks.onLocked({ reason: 'unreadable', by: null })
+        : undefined;
+    return { status: UNREADABLE, state: undefined, wipe };
+  }
   const observed = lockObserve(state, now);
   const status = lockStatus(observed, now);
   let wipe: T | undefined;

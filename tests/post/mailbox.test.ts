@@ -775,3 +775,20 @@ function safeParse(text: string): unknown {
     return undefined;
   }
 }
+
+describe('storeMailbox refuses wrong-typed arguments instead of throwing', () => {
+  it('returns ok: false for a missing mailbox or writer', async () => {
+    const good = { items: [] } as never;
+    expect(await storeMailbox(() => undefined, null as never)).toEqual({
+      ok: false,
+      kept: 0,
+      dropped: 0,
+    });
+    expect(await storeMailbox(() => undefined, undefined as never)).toEqual({
+      ok: false,
+      kept: 0,
+      dropped: 0,
+    });
+    expect(await storeMailbox(null as never, good)).toEqual({ ok: false, kept: 0, dropped: 0 });
+  });
+});

@@ -10,6 +10,12 @@ import { emptyReplica, write, type Replica } from '../../src/log/index.ts';
 import {
   EMPTY_MAILBOX,
   addEnvelopes,
+  postStart,
+  postStep,
+  readPostMessage,
+  resolvePostLimits,
+  writePostMessage,
+  type PostLimits,
   receiptsOf,
   writeReceiptRecord,
   type Mailbox,
@@ -21,6 +27,7 @@ import {
   type SetConfig,
   type SyncReport,
 } from '../../src/sync/index.ts';
+import { fake as fakeEnvelope, mailboxOf } from '../post/helpers.ts';
 import { APP, chaotic, prng, world, type Member, type World } from './helpers.ts';
 
 const PLAN = 'plan';
@@ -278,14 +285,101 @@ describe('envelopes and the mailbox over a relay that keeps a message 30 seconds
     if (!added.ok) throw new Error(added.reason);
     a.mailbox = added.mailbox;
     await run(w, [a, b], 30);
-    // b took what a could offer per exchange (the newest 100 of the view, bounded by the supplier's quota of 400)
-    expect(b.mailbox.items.length).toBeGreaterThanOrEqual(100);
+    // b took everything: the view slides past what the peer holds (100 a round, newest first)
+    expect(b.mailbox.items.length).toBe(130);
     for (const e of b.mailbox.items) expect(made.some((m) => m.id === e.id)).toBe(true);
     // a settled mailbox is quiet: no more asks while neither side changes
     const framesBefore = a.reports.reduce((n, r) => n + r.framesSent, 0);
     await run(w, [a, b], 3);
     const framesAfter = a.reports.reduce((n, r) => n + r.framesSent, 0);
     expect(framesAfter - framesBefore).toBeLessThanOrEqual(3);
+  });
+
+  const dayBack = (w: World, back: number): string =>
+    new Date(w.now() - back * 86_400_000).toISOString().slice(0, 10);
+
+  async function backlog(
+    count: number,
+    daysSpread: number,
+    holder: 0 | 1,
+    limits: Partial<PostLimits>,
+  ): Promise<{ held: Envelope[]; other: Node; rounds: number }> {
+    const w = await world(['A', 'B']);
+    const list = nodes(w, {}, { mayAcknowledge: () => false, limits }) as [Node, Node];
+    const held = Array.from({ length: count }, (_, i) =>
+      fakeEnvelope(dayBack(w, i % daysSpread), 0, APP),
+    );
+    const added = addEnvelopes(APP, list[holder].mailbox, held, day(w), { limits });
+    if (!added.ok) throw new Error(added.reason);
+    list[holder].mailbox = added.mailbox;
+    const other = list[1 - holder] as Node;
+    let rounds = 0;
+    while (other.mailbox.items.length < count && rounds < 200) {
+      await run(w, list, 1);
+      rounds += 1;
+    }
+    // once everything is there both sides go quiet
+    const before = list.reduce((n, x) => n + x.reports.reduce((k, r) => k + r.framesSent, 0), 0);
+    await run(w, list, 3);
+    const after = list.reduce((n, x) => n + x.reports.reduce((k, r) => k + r.framesSent, 0), 0);
+    expect(after - before).toBeLessThanOrEqual(6);
+    return { held, other, rounds };
+  }
+
+  for (const holder of [0, 1] as const) {
+    it(`a backlog of 150 envelopes over 10 days reaches the other device completely (holder ${holder})`, async () => {
+      const { held, other, rounds } = await backlog(150, 10, holder, {});
+      expect(other.mailbox.items.map((e) => e.id).sort()).toEqual(held.map((e) => e.id).sort());
+      expect(rounds).toBeLessThanOrEqual(20);
+    });
+
+    it(`2000 envelopes of one day reach the other device completely, 100 a round (holder ${holder})`, async () => {
+      const { held, other, rounds } = await backlog(2000, 1, holder, { maxPerSupplier: 2000 });
+      expect(other.mailbox.items.length).toBe(2000);
+      expect(new Set(other.mailbox.items.map((e) => e.id))).toEqual(new Set(held.map((e) => e.id)));
+      // at least 20 exchanges of 100 (about 4 steps each), and a bounded number of steps
+      expect(rounds).toBeGreaterThanOrEqual(20);
+      expect(rounds).toBeLessThanOrEqual(150);
+    }, 120_000);
+  }
+
+  it('a peer that claims to miss everything gets at most maxExchangeEnvelopes envelopes a round, newest first', async () => {
+    const lim = { ...resolvePostLimits() };
+    const mine = mailboxOf(
+      ...Array.from({ length: 500 }, () => fakeEnvelope('2026-11-10', 0, APP)),
+    );
+    const begun = postStart({ appId: APP, mailbox: mine, today: '2026-11-10' });
+    if (!begun.ok) throw new Error(begun.reason);
+    // the hostile peer announces a different day check and no ids at all
+    const days = writePostMessage(APP, { t: 'days', days: { '2026-11-10': 'A'.repeat(22) } });
+    const s1 = postStep({
+      appId: APP,
+      session: begun.session,
+      mailbox: mine,
+      message: days,
+      today: '2026-11-10',
+      from: 'peer',
+      limits: lim,
+      maxSend: 100,
+    });
+    if (!s1.ok) throw new Error(s1.reason);
+    const s2 = postStep({
+      appId: APP,
+      session: s1.session,
+      mailbox: mine,
+      message: writePostMessage(APP, { t: 'ids', ids: [], last: true }),
+      today: '2026-11-10',
+      from: 'peer',
+      limits: lim,
+      maxSend: 100,
+    });
+    if (!s2.ok) throw new Error(s2.reason);
+    const sent = s2.send.flatMap((t) => {
+      const m = readPostMessage(APP, t);
+      return m?.t === 'envelopes' ? m.envelopes : [];
+    });
+    expect(sent.length).toBe(100);
+    expect(sent.map((e) => e.id)).toEqual(mine.items.slice(-100).map((e) => e.id));
   });
 
   it('an envelope for a device that is not a reader cannot be opened by the carrier', async () => {

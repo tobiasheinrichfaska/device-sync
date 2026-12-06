@@ -241,6 +241,7 @@ export async function rotateGroup(
     kid: await deriveKeyId(appId, state.dataSet, epoch, key),
     key: base64url(key),
     audience,
+    signers: [own.device],
   };
   const added = addKey(state, record, lim);
   if (!added.ok) {
@@ -311,7 +312,7 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
         continue;
       }
       grants.push({ to: to.device, file: sealed.file });
-      const merged = addKey(state, { ...held, audience }, lim);
+      const merged = addKey(state, { ...held, audience, signers: [own.device] }, lim);
       if (merged.ok) state = merged.state;
     }
   }
@@ -381,6 +382,8 @@ export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
     kid,
     key: grant.key,
     audience: grant.audience,
+    // The one authenticated identity of this grant: the signer (= the file's sender).
+    signers: [opened.from],
   };
   const added = addKey(state, key, lim);
   if (!added.ok) return added;

@@ -58,7 +58,7 @@ export type AddResult =
   | {
       readonly ok: true;
       readonly state: GroupState;
-      /** `added`: a key new to the state. `audience`: a held key's audience grew or its author label became a lower one. `same`: nothing new. */
+      /** `added`: a key new to the state. `audience`: a held key's audience grew, its author label became a lower one or a signer was added. `same`: nothing new. */
       readonly change: 'added' | 'audience' | 'same';
     }
   | { readonly ok: false; readonly reason: AddRefusal };
@@ -66,14 +66,25 @@ export type AddResult =
 const mergeIds = (a: readonly string[], b: readonly string[]): string[] =>
   [...new Set([...a, ...b])].sort(compareUtf8);
 
+/** Keys of `epoch` that `signer` delivered. */
+const signedCount = (state: GroupState, epoch: number, signer: string): number =>
+  state.keys.filter((k) => k.epoch === epoch && k.signers?.includes(signer) === true).length;
+
 /**
- * Adds a key. One key (epoch, key id) is one entry, whoever claims to be its author (the author is a
- * claim of the forwarder): the same key again only unites the audience (it can only grow) and keeps the
- * LOWEST author in UTF-8 order, so devices that saw the same grants in any order hold the same entry.
- * Different keys of one epoch are kept, also two by the same author (a rotation repeated from the
- * same state, e.g. after a crash, makes two); one author keeps at most `maxPerAuthor` keys per epoch, the lowest by key text: entries are ordered by epoch, author, then key text, so
- * the state is a function of the set of accepted keys. Only the bounds (`maxPerEpoch`, `maxKeys`,
- * `maxEpochJump`/`maxFirstEpoch`) can make arrival order matter, by refusing a key that arrives late.
+ * Adds a key. A key held is NEVER evicted or dropped: a newcomer that would exceed a bound is refused.
+ *
+ * One key (epoch, key id) is one entry, whoever claims to be its author (the author is a claim of the
+ * issuer, not authenticated). The same key again unites the audience (it can only grow), keeps the
+ * LOWEST author claim in UTF-8 order, and unites the signers (see below), so below the bounds the
+ * entry does not depend on arrival order. Different keys of one epoch are kept side by side.
+ *
+ * The one authenticated identity is the SIGNER of the grant (`key.signers`, set by `acceptGrant` and
+ * the own rotation). A new key is refused (`epoch-full`) when its signer already delivered
+ * `maxPerSigner` keys of that epoch, and when the epoch holds `maxPerEpoch` keys: with 8 and 2 at
+ * least 4 different signers are needed to fill an epoch, so one compromised signer leaves at least 6
+ * of 8 slots to others. A signer that is added to a held key by a repeat only counts while it is
+ * under its cap (otherwise the key is simply held already). Under attack the bounds make arrival
+ * order matter (which junk came first), never the loss of a key already held.
  * Pure: no signature or trust is looked at here.
  */
 export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupLimits>): AddResult {
@@ -83,19 +94,28 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
   if (same) {
     const author = compareUtf8(key.author, same.author) < 0 ? key.author : same.author;
     const audience = mergeIds(same.audience, key.audience);
-    if (author === same.author && audience.length === same.audience.length) {
+    const held = same.signers ?? [];
+    const extra = (key.signers ?? []).filter(
+      (sg) => !held.includes(sg) && signedCount(state, key.epoch, sg) < lim.maxPerSigner,
+    );
+    // At most `maxPerEpoch` signers are listed per key (bookkeeping only; keeps the state small).
+    const room = Math.max(lim.maxPerEpoch - held.length, 0);
+    const signers = extra.length === 0 || room === 0 ? held : mergeIds(held, extra.slice(0, room));
+    if (
+      author === same.author &&
+      audience.length === same.audience.length &&
+      signers.length === held.length
+    ) {
       return { ok: true, state, change: 'same' };
     }
     if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
-    // A lower author label can push that author over its cap: the highest key texts of it go.
-    const relabeled = state.keys.map((k) => (k === same ? { ...k, author, audience } : k));
-    const mine = relabeled
-      .filter((k) => k.epoch === key.epoch && k.author === author)
-      .sort((x, y) => compareUtf8(x.key, y.key))
-      .slice(0, lim.maxPerAuthor);
-    const keys = relabeled
-      .filter((k) => k.epoch !== key.epoch || k.author !== author || mine.includes(k))
-      .sort(compareKeys);
+    const updated: GroupKey = {
+      ...same,
+      author,
+      audience,
+      ...(signers.length > 0 ? { signers } : {}),
+    };
+    const keys = state.keys.map((k) => (k === same ? updated : k)).sort(compareKeys);
     return { ok: true, change: 'audience', state: { ...state, keys } };
   }
   // The jump is measured from the highest epoch held; a state without a key (new device, or a floor
@@ -105,19 +125,14 @@ export function addKey(state: GroupState, key: GroupKey, limits?: Partial<GroupL
       ? highestEpoch(state) + lim.maxEpochJump
       : state.floor + lim.maxFirstEpoch;
   if (key.epoch > ceiling) return { ok: false, reason: 'epoch-jump' };
-  // One author holds at most `maxPerAuthor` keys of an epoch: the ones with the LOWEST key text, so the
-  // kept set does not depend on arrival order. A lower key replaces the highest one of that author
-  // (the state does not grow), a higher one is refused. One author can never use up the epoch.
-  const own = state.keys.filter((k) => k.epoch === key.epoch && k.author === key.author);
-  if (own.length >= lim.maxPerAuthor) {
-    const worst = own.reduce((a, b) => (compareUtf8(a.key, b.key) >= 0 ? a : b));
-    if (compareUtf8(key.key, worst.key) >= 0) return { ok: false, reason: 'epoch-full' };
-    const keys = [...state.keys.filter((k) => k !== worst), key].sort(compareKeys);
-    return { ok: true, change: 'added', state: { ...state, keys } };
-  }
   if (state.keys.length >= lim.maxKeys) return { ok: false, reason: 'too-many-keys' };
   if (state.keys.filter((k) => k.epoch === key.epoch).length >= lim.maxPerEpoch) {
     return { ok: false, reason: 'epoch-full' };
+  }
+  for (const sg of key.signers ?? []) {
+    if (signedCount(state, key.epoch, sg) >= lim.maxPerSigner) {
+      return { ok: false, reason: 'epoch-full' };
+    }
   }
   const keys = [...state.keys, key].sort(compareKeys);
   return { ok: true, change: 'added', state: { ...state, keys } };
