@@ -870,7 +870,7 @@ keys, one per direction.
   message is still accepted.
 - **Sending**: the counter is taken (before the first `await`, so concurrent seals get different numbers)
   and moves; at `maxMessages` sealing is refused (`counter-limit`) and nothing moves; a plaintext over the
-  limit is `too-large`. The counter never wraps.
+  limit is `too-large`. If the encryption itself fails, `seal` answers `seal-failed` and gives the counter back (nothing was produced under that nonce), unless a later seal already took a number. The counter never wraps.
 - `confirmed` becomes true when the first message of the peer has verified: only then is it shown that the
   peer holds the keys.
 

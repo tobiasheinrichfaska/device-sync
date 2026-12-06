@@ -9,6 +9,14 @@ import type { Peer, Roster } from './roster.ts';
 import type { SyncState } from './state.ts';
 
 /**
+ * True when `span` ms have passed since `since`, or when the clock stands BEFORE `since` (it was set
+ * back: the step cannot know how long it has been, so the waiting is over rather than stalled).
+ */
+export function elapsed(nowMs: number, since: number, span: number): boolean {
+  return nowMs < since || nowMs - since >= span;
+}
+
+/**
  * The removed devices that may be told now: removal counts, an entry that names a usable relay id and
  * agreement key, a relay id no trusted peer or this device uses, and not told within `retellMs` (a
  * message the relay lost is never noticed, but a device that learned stops collecting and so is never
@@ -26,7 +34,7 @@ export function noticeTargetsOf(
   const candidates: { id: string; peer: Peer; rank: number }[] = [];
   for (const id of trust.removed) {
     const at = state.told.get(id);
-    if (at !== undefined && nowMs - at < retellMs) continue;
+    if (at !== undefined && !elapsed(nowMs, at, retellMs)) continue;
     const entry = trust.checkableById.get(id);
     const relayId = entry?.relayId;
     if (!entry || relayId === undefined || !RELAY_DEVICE_ID.test(relayId)) continue;

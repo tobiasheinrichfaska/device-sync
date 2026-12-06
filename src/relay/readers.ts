@@ -69,11 +69,15 @@ export function readEnrolAnswer(text: unknown, appId: string): EnrolAnswer | und
   return { device: geraet, access: zugang, until: bis };
 }
 
-/** Answer of `erneuern` (200): `{ zugang, bis }`, the access for the same app and device. */
+/**
+ * Answer of `erneuern` (200): `{ zugang, bis }`, the access for the same app and device. With
+ * `currentEndS` (the end of the stored access) an end earlier than that is refused.
+ */
 export function readRenewAnswer(
   text: unknown,
   appId: string,
   device: string,
+  currentEndS?: number,
 ): { readonly access: string; readonly until: string } | undefined {
   const o = object(text, MAX_SMALL_TEXT);
   if (!o || !members(o, ['zugang', 'bis'])) return undefined;
@@ -81,6 +85,7 @@ export function readRenewAnswer(
   if (!isCalendarDay(bis) || typeof zugang !== 'string') return undefined;
   const a = readAccess(zugang);
   if (!a || a.app !== appId || a.device !== device) return undefined;
+  if (currentEndS !== undefined && a.endS < currentEndS) return undefined;
   if (bis !== dayOfSeconds(a.endS)) return undefined;
   return { access: zugang, until: bis };
 }

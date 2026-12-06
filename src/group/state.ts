@@ -31,9 +31,20 @@ export const highestEpoch = (state: GroupState): number =>
  * one whose author id is lowest in UTF-8 byte order. The choice depends only on the keys held, never
  * on arrival order or a clock.
  */
-export function preferredKey(state: GroupState): GroupKey | undefined {
-  const top = highestEpoch(state);
-  return state.keys.find((k) => k.epoch === top);
+export function preferredKey(
+  state: GroupState,
+  usable?: (key: GroupKey) => boolean,
+): GroupKey | undefined {
+  if (usable === undefined) {
+    const top = highestEpoch(state);
+    return state.keys.find((k) => k.epoch === top);
+  }
+  // Only keys the app accepts (e.g. not by a removed author) compete; the order of `keys` is epoch, then author.
+  let best: GroupKey | undefined;
+  for (const k of state.keys) {
+    if (usable(k) === true && (best === undefined || k.epoch > best.epoch)) best = k;
+  }
+  return best;
 }
 
 /** The key with this epoch and key id, or undefined. */

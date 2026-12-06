@@ -52,7 +52,8 @@ directions.
 
 `rs` is 4096 by default and 18 to 4096 on request; this package reads no larger one. A message that is
 longer than one record is refused (`multiple-records`) rather than read in part. The relay takes at most
-4096 octets of encrypted push, so a ring has room for 3993 octets of padding.
+4096 octets of encrypted push (RFC 8291 section 4), so a ring has room for 3993 octets of padding: plaintext plus
+padding above 3993 octets is refused as `too-long` even when `rs` would allow it.
 
 ### VAPID
 

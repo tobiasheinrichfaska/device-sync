@@ -73,6 +73,9 @@ export const EMPTY_STANDS: StandMemory = Object.freeze({});
 
 const dict = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
 
+/** Touch order of the memories `rememberStand` made (a plain object cannot hold it for integer-like keys). */
+const recency = new WeakMap<object, readonly string[]>();
+
 /**
  * The memory with `vector` as the last known stand of `device` in `set`. The vector is the peer's own
  * statement of what it holds now and REPLACES the one remembered (a peer restored from an older backup
@@ -92,15 +95,17 @@ export function rememberStand(
   const merged = dict<number>();
   for (const [d, n] of Object.entries(vector)) merged[d] = n;
   const out = dict<Record<string, VersionVector>>();
-  // the touched peer goes last (most recent); the oldest are dropped past the bound
-  const order = Object.keys(memory).filter((k) => k !== device);
-  for (const k of order.slice(Math.max(0, order.length + 1 - maxPeers))) {
-    out[k] = memory[k] as Record<string, VersionVector>;
-  }
+  // the touched peer goes last (most recent); the oldest are dropped past the bound. A plain object
+  // lists integer-like keys first whatever their age, so the recency is kept beside it (a memory read
+  // from storage has only the object's own order)
+  const order = (recency.get(memory) ?? Object.keys(memory)).filter((k) => k !== device);
+  const kept = order.slice(Math.max(0, order.length + 1 - maxPeers));
+  for (const k of kept) out[k] = memory[k] as Record<string, VersionVector>;
   const sets = dict<VersionVector>();
   for (const [s, v] of Object.entries(memory[device] ?? {})) sets[s] = v;
   sets[set] = merged;
   out[device] = sets;
+  recency.set(out, [...kept, device]);
   return out;
 }
 
@@ -522,7 +527,7 @@ export async function takeExchangeFile(
   if (header.to !== own.device) return refuse('wrong-recipient');
   const direct = directOf(cfg);
   let main = params.replica;
-  const trust: Trust = await computeTrust(main, direct, cfg.trust);
+  let trust: Trust = await computeTrust(main, direct, cfg.trust);
   if (trust.selfRemoved) return refuse('self-removed');
   const peer = trust.trusted.find((d) => d.device === header.from && d.device !== own.device);
   if (!peer) return refuse('sender-not-trusted');
@@ -593,14 +598,18 @@ export async function takeExchangeFile(
     }
   };
   const ownKey = { device: own.device, publicKey: own.keys.signing.publicKey };
-  const otherKeys = channelKeys(trust, ownKey).keys;
+  let otherKeys = channelKeys(trust, ownKey).keys;
   const sets: Record<string, Replica> = {};
   for (const name of names) sets[name] = params.held?.sets?.[name] ?? emptyReplica(own.device);
   let memory = params.memory ?? EMPTY_STANDS;
   let applied = 0;
   let more = false;
   let judgedMain: JudgeOptions | undefined;
-  for (const [name, part] of payload.sets) {
+  // the main part first: a device it introduces may have signed a set part of the same file
+  const parts = [...payload.sets].sort(
+    (x, y) => Number(y[0] === dataSet) - Number(x[0] === dataSet),
+  );
+  for (const [name, part] of parts) {
     const isMain = name === dataSet;
     if (!isMain && !Object.hasOwn(sets, name)) {
       drop('unknown-set');
@@ -648,8 +657,12 @@ export async function takeExchangeFile(
     }
     applied += taken;
     more ||= session.peerMore === true || session.truncated === true;
-    if (isMain) main = replica;
-    else sets[name] = replica;
+    if (isMain) {
+      main = replica;
+      // what the main part taught about the devices counts for the set parts that follow
+      trust = await computeTrust(main, direct, cfg.trust);
+      otherKeys = channelKeys(trust, ownKey).keys;
+    } else sets[name] = replica;
     memory = rememberStand(memory, peer.device, name, part.stand.vector, lim.maxRememberedPeers);
   }
 

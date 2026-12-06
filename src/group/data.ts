@@ -6,7 +6,7 @@ import { fromBase64url } from '../core/encoding.ts';
 import { SALT_BYTES, ZERO_IV, dataAad, dataInfo, messageKey } from './derive.ts';
 import { MAX_CONTEXT_CHARS, resolveGroupLimits, type GroupLimits } from './limits.ts';
 import { findKey, preferredKey } from './state.ts';
-import { dataText, parseData, type GroupState } from './wire.ts';
+import { dataText, parseData, type GroupKey, type GroupState } from './wire.ts';
 import type { RandomBytes } from './grant.ts';
 
 export type EncryptRefusal = 'no-key' | 'bad-input' | 'too-large' | 'bad-random' | 'crypto-failure';
@@ -23,6 +23,8 @@ export interface EncryptParams {
   readonly context?: string;
   readonly random: RandomBytes;
   readonly limits?: Partial<GroupLimits>;
+  /** Which keys may encrypt new data (e.g. `k => !removed(k.author)`); default all. Decryption is unaffected. */
+  readonly usable?: (key: GroupKey) => boolean;
 }
 
 const contextOk = (c: unknown): c is string =>
@@ -37,7 +39,12 @@ export async function encryptGroup(params: EncryptParams): Promise<Encrypted> {
     return { ok: false, reason: 'bad-input' };
   }
   if (plaintext.length > lim.maxPlaintextBytes) return { ok: false, reason: 'too-large' };
-  const key = preferredKey(state);
+  let key: GroupKey | undefined;
+  try {
+    key = preferredKey(state, params.usable);
+  } catch {
+    return { ok: false, reason: 'bad-input' };
+  }
   if (!key) return { ok: false, reason: 'no-key' };
   let salt: Uint8Array;
   try {

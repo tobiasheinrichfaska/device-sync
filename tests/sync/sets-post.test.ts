@@ -494,6 +494,28 @@ describe('hostile packets from a trusted peer', () => {
     expect(A.mailbox.items.length).toBe(0);
   });
 
+  it('two exchanges that open at once: the smaller round id wins (audit 5)', async () => {
+    const days = JSON.stringify(`{"m":"${postMark}","t":"days","days":{}}`);
+    const open = (r: string): Uint8Array => enc(`{"m":"${mark}","r":"${r}","post":${days}}`);
+    const small = '0000000000000002';
+    const big = '0000000000000009';
+    // the exchange of the smaller id is open: the opening of a larger id is stale
+    const w1 = await world(['A', 'B']);
+    const [A1, B1] = nodes(w1, { [PLAN]: {} }, {}) as [Node, Node];
+    await inject(w1, B1.m, A1.m, open(small));
+    await inject(w1, B1.m, A1.m, open(big));
+    await stepNode(w1, A1);
+    expect(totals(A1.m.state)['stale-round']).toBe(1);
+    // the exchange of the larger id is open: the opening of a smaller id takes its place
+    const w2 = await world(['A', 'B']);
+    const [A2, B2] = nodes(w2, { [PLAN]: {} }, {}) as [Node, Node];
+    await inject(w2, B2.m, A2.m, open(big));
+    await inject(w2, B2.m, A2.m, open(small));
+    await stepNode(w2, A2);
+    expect(totals(A2.m.state)['stale-round'] ?? 0).toBe(0);
+    expect(totals(A2.m.state)['post-refused'] ?? 0).toBe(0);
+  });
+
   it('forged envelopes brought by a trusted carrier stay in the mailbox as opaque text and are never opened as another author', async () => {
     const w = await world(['A', 'B', 'C']);
     const [A, B, C] = nodes(w, { [PLAN]: {} }, {}) as [Node, Node, Node];

@@ -2,9 +2,31 @@
   "name": "device-sync",
   "version": "0.0.0",
   "description": "Secure device-to-device data sync for offline-first web apps: signed change log, end-to-end encryption, relay client",
+  "author": "tobiasheinrichfaska",
+  "keywords": [
+    "sync",
+    "offline-first",
+    "end-to-end-encryption",
+    "crdt",
+    "web-push",
+    "indexeddb",
+    "webcrypto",
+    "device-trust"
+  ],
+  "homepage": "https://github.com/tobiasheinrichfaska/device-sync#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tobiasheinrichfaska/device-sync.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tobiasheinrichfaska/device-sync/issues"
+  },
   "type": "module",
   "license": "AGPL-3.0-only",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "vitest run",
     "test:browser": "vitest run --config vitest.browser.config.ts",
@@ -40,7 +62,10 @@
     "dist",
     "tests/relay/conformance/cases.json",
     "tests/relay/conformance/cases-r2.json",
-    "docs/relay-protocol.md"
+    "docs/*.md",
+    "!docs/AUFTRAG_*.md",
+    "LICENSE",
+    "LICENSE_COMMERCIAL.md"
   ],
   "dependencies": {
     "@noble/hashes": "^2.4.0"

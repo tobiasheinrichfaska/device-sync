@@ -882,9 +882,31 @@ export class RelayClient {
     return p;
   }
 
+  /**
+   * Stores `next` only while the store still holds the credential (`was`, by its access text) that
+   * the request used: a block noted, a `forget()` or an enrolment meanwhile is never overwritten by
+   * a late answer.
+   */
+  private async storeIfStill(
+    was: string,
+    next: StoredCredentials,
+  ): Promise<'stored' | 'changed' | 'storage'> {
+    const state = await this.loadState();
+    if (state === 'storage') return 'storage';
+    if (state === undefined || state.kind === 'blocked' || state.credentials.access !== was)
+      return 'changed';
+    try {
+      await this.o.store.set(writeStoredCredentials(next));
+    } catch {
+      return 'storage';
+    }
+    return 'stored';
+  }
+
   private async doRenew(
     signal: AbortSignal | undefined,
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
+    let used = '';
     const r = await this.call<{ creds: StoredCredentials; info?: RelayInfo }>({
       endpoint: `v1/${ENDPOINTS.renew}`,
       method: 'POST',
@@ -894,6 +916,7 @@ export class RelayClient {
       maxChars: 60_000,
       read: (t, creds) => {
         if (!creds) return undefined;
+        used = creds.access;
         const cert = readCertificate(creds.access);
         if (cert) {
           const a = readRenewAnswerR2(t, this.o.appId, cert);
@@ -910,7 +933,7 @@ export class RelayClient {
               }
             : undefined;
         }
-        const a = readRenewAnswer(t, this.o.appId, creds.device);
+        const a = readRenewAnswer(t, this.o.appId, creds.device, readAccess(creds.access)?.endS);
         return a
           ? { creds: { device: creds.device, access: a.access, until: a.until } }
           : undefined;
@@ -919,11 +942,9 @@ export class RelayClient {
       signal,
     });
     if (!r.ok) return r;
-    try {
-      await this.o.store.set(writeStoredCredentials(r.value.creds));
-    } catch {
-      return local('storage', 1);
-    }
+    const kept = await this.storeIfStill(used, r.value.creds);
+    if (kept === 'storage') return local('storage', 1);
+    if (kept === 'changed') return local('no-credentials');
     this.stale = undefined;
     return {
       ok: true,
@@ -977,11 +998,9 @@ export class RelayClient {
       signal: opts.signal,
     });
     if (!r.ok) return r;
-    try {
-      await this.o.store.set(writeStoredCredentials(r.value.creds));
-    } catch {
-      return local('storage', 1);
-    }
+    const kept = await this.storeIfStill(c.access, r.value.creds);
+    if (kept === 'storage') return local('storage', 1);
+    if (kept === 'changed') return local('no-credentials');
     this.stale = undefined;
     const k = r.value.creds;
     return {

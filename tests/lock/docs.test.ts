@@ -25,6 +25,7 @@ const REFUSALS: Record<LockRefusal | OrderRefusal, true> = {
   'unknown-key': true,
   'bad-signature': true,
   replayed: true,
+  'counter-ahead': true,
 };
 const REASONS: Record<LockReason, true> = {
   removed: true,
@@ -39,6 +40,7 @@ const NOT_COUNTED: Record<LockNotCounted, true> = {
   'same-peer': true,
   old: true,
   'clock-differs': true,
+  'created-in-future': true,
 };
 
 describe('docs/lock.md', () => {

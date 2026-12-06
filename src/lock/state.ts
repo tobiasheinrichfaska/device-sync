@@ -213,7 +213,16 @@ export function lockObserve(state: LockState, now: number): LockState {
 
 /** Why a contact did not move the deadline. */
 export type NotCounted =
-  'other-source' | 'removed' | 'locked' | 'same-peer' | 'old' | 'clock-differs';
+  | 'other-source'
+  | 'removed'
+  | 'locked'
+  | 'same-peer'
+  | 'old'
+  | 'clock-differs'
+  | 'created-in-future';
+
+/** How far ahead of the device clock a peer's `created` may be (or `skewMs`, when larger): 10 minutes. */
+export const CREATED_AHEAD_MS = 10 * 60 * 1000;
 
 export type ContactResult =
   | {
@@ -292,6 +301,9 @@ export function recordContact(
   if (info.created !== undefined) {
     if (observed.skewMs > 0 && Math.abs(info.created - at) > observed.skewMs)
       return no('clock-differs');
+    if (info.created > local + Math.max(observed.skewMs, CREATED_AHEAD_MS)) {
+      return no('created-in-future');
+    }
     if (observed.created !== null && info.created <= observed.created) return no('old');
   }
   return {
@@ -305,7 +317,7 @@ export function recordContact(
       expired: false,
       clock: false,
       peer: info.peer ?? null,
-      created: info.created ?? null,
+      created: info.created ?? observed.created,
     },
   };
 }

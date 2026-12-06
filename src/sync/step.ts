@@ -77,7 +77,7 @@ import {
 } from '../relay/index.ts';
 import type { RelayClient } from '../relay/index.ts';
 import { resolveSyncLimits, type SyncCode, type SyncLimits } from './limits.ts';
-import { noticeTargetsOf, rememberTold } from './notice.ts';
+import { elapsed, noticeTargetsOf, rememberTold } from './notice.ts';
 import { buildRoster, type Peer, type Roster } from './roster.ts';
 import {
   frameOf,
@@ -530,18 +530,18 @@ async function run(
   // 4. Time passes: rounds and queued frames the relay would have dropped by now.
   for (const [device, p] of state.peers) {
     for (const sp of p.sets.values()) {
-      if (sp.round && now - sp.round.startedMs >= lim.roundMs) {
+      if (sp.round && elapsed(now, sp.round.startedMs, lim.roundMs)) {
         sp.round = undefined;
         sp.again = true;
         sp.endedMs = now;
         note('round-timeout', device);
       }
-      if (sp.snapWait && now - sp.snapWait.startedMs >= snapWaitMs) {
+      if (sp.snapWait && elapsed(now, sp.snapWait.startedMs, snapWaitMs)) {
         sp.snapWait = undefined;
         note('round-timeout', device, 'snapshot');
       }
     }
-    if (p.post.round && now - p.post.round.startedMs >= lim.roundMs) {
+    if (p.post.round && elapsed(now, p.post.round.startedMs, lim.roundMs)) {
       p.post.round = undefined;
       p.post.endedMs = now;
       note('round-timeout', device, 'post');
@@ -996,7 +996,9 @@ async function run(
       if (pp.round) continue;
       check ??= mailboxCheck(appId, mailbox);
       const due =
-        pp.askedCheck !== check || pp.endedMs === undefined || now - pp.endedMs >= lim.idleRoundMs;
+        pp.askedCheck !== check ||
+        pp.endedMs === undefined ||
+        elapsed(now, pp.endedMs, lim.idleRoundMs);
       if (!due) continue;
       const begun = postStart({ appId, mailbox: viewOf(mailbox), today, limits: postLim });
       if (!begun.ok) continue;
@@ -1167,7 +1169,7 @@ async function run(
           ps.again ||
           ps.askedVector !== here ||
           ps.endedMs === undefined ||
-          now - ps.endedMs >= lim.idleRoundMs;
+          elapsed(now, ps.endedMs, lim.idleRoundMs);
         if (!due) continue;
         const started = startSession(ctx.replica);
         const id = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -1204,9 +1206,12 @@ async function run(
     const smallBudget = lim.maxDropsPerStep - bulkFramesPerStep(lim);
     for (let call = 0; call < lim.maxDropsPerStep; call += 1) {
       const batch: { device: string; content: Uint8Array; q: Queued }[] = [];
-      for (const [device, list] of state.outbox) {
-        const peer = roster.peers.get(device) ?? state.noticeTargets.get(device);
+      for (const [device, all] of state.outbox) {
+        const trusted = roster.peers.get(device);
+        const peer = trusted ?? state.noticeTargets.get(device);
         if (!peer) continue;
+        // a device removed since the item was queued (learned during this step) gets the notice only
+        const list = trusted ? all : all.filter((x) => x.notice);
         // a small message overtakes a queued snapshot (bulk) while the step's small budget lasts; within
         // each kind the order is first in, first out
         const small = list.find((x) => !x.bulk);

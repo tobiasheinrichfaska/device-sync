@@ -467,7 +467,8 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
 
   const removed = new Set<string>();
   const byRank = new Map<number, string[]>();
-  for (const [id, rank] of yield* walk(undefined)) {
+  const rankOf = yield* walk(undefined);
+  for (const [id, rank] of rankOf) {
     const list = byRank.get(rank);
     if (list) list.push(id);
     else byRank.set(rank, [id]);
@@ -489,7 +490,11 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
             break;
           }
         }
-        if (said && (yield* reachAvoiding(t)).has(r)) effective.push(t);
+        // A shortest chain to r only passes devices of a lower rank than r, so a target of rank
+        // >= r's can never be on it: no walk is needed (keeps one voucher removing N devices linear).
+        if (said && ((rankOf.get(t) ?? Infinity) >= level || (yield* reachAvoiding(t)).has(r))) {
+          effective.push(t);
+        }
       }
     }
     for (const t of effective) removed.add(t);

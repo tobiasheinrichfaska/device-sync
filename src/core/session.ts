@@ -150,7 +150,7 @@ export type SessionOpening =
   | { readonly ok: true; readonly session: EncryptedSession }
   | { readonly ok: false; readonly reason: SessionRefusal };
 
-export type SealRefusal = 'bad-input' | 'too-large' | 'counter-limit';
+export type SealRefusal = 'bad-input' | 'too-large' | 'counter-limit' | 'seal-failed';
 export type SealResult =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly reason: SealRefusal };
@@ -301,17 +301,24 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
       // The counter is taken before the first await, so concurrent calls get different numbers.
       const n = sent;
       sent += 1;
-      const ct = new Uint8Array(
-        await crypto.subtle.encrypt(
-          {
-            name: 'AES-GCM',
-            iv: new Uint8Array(nonceFor(n)),
-            additionalData: aad(ownId, peerId, n),
-          },
-          sendKey,
-          new Uint8Array(plaintext),
-        ),
-      );
+      let ct: Uint8Array;
+      try {
+        ct = new Uint8Array(
+          await crypto.subtle.encrypt(
+            {
+              name: 'AES-GCM',
+              iv: new Uint8Array(nonceFor(n)),
+              additionalData: aad(ownId, peerId, n),
+            },
+            sendKey,
+            new Uint8Array(plaintext),
+          ),
+        );
+      } catch {
+        // Nothing was produced under this nonce, so it may be used again: give the number back unless a later seal already took one.
+        if (sent === n + 1) sent = n;
+        return { ok: false, reason: 'seal-failed' };
+      }
       return { ok: true, text: messageText(appId, n, base64url(ct)) };
     },
     async open(text) {

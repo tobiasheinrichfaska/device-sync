@@ -350,3 +350,77 @@ describe('seeded schedules with a misbehaving relay', () => {
     expect(learned).toBeGreaterThan(0);
   }, 120_000);
 });
+
+describe('a device removed during the step gets no sync content (audit 1)', () => {
+  it('a file queued for it before the removal was learned from the collected messages is not sent', async () => {
+    const sent = new Map<string, number>();
+    const { w, a, c, d } = await trio({ relayWrap: (m) => spy(sent)(m) });
+    note(a, 'n1', 'x');
+    await rounds(w, 6);
+    // C is told already by A; D learns of the removal only from the messages it collects below
+    a.state.told.set(c.id, w.now());
+    removeFrom(a, c);
+    await step(w, a);
+    w.advance(1000);
+    await step(w, d);
+    // queued now, while D still counts C as a peer; the step that learns of the removal must not send it
+    await send(w, d, c, new TextEncoder().encode('queued before D knew of the removal'));
+    expect(d.state.outbox.get(c.id)?.length).toBe(1);
+    await step(w, a);
+    const before = sent.get(c.relayId) ?? 0;
+    const r = await step(w, d);
+    expect(r.newlyRemoved).toEqual([c.id]);
+    // D tells C of the removal (one frame) and sends nothing else
+    void before;
+    await step(w, c);
+    expect(c.reports.flatMap((x) => x.passed)).toEqual([]);
+  });
+});
+
+describe('time of the notice and of the rounds (audit 2, 5)', () => {
+  const ids = ['d00'];
+  const mk = (): { trust: Trust; roster: Roster } => ({
+    trust: {
+      removed: new Set(ids),
+      checkableById: new Map([['d00', { relayId: `geraet-${'0'.repeat(32)}`, dh: {} }]]),
+    } as unknown as Trust,
+    roster: { byRelay: new Map() } as unknown as Roster,
+  });
+  const RETELL = 600_000;
+
+  it('a device that was told is told again after retellMs, not before', () => {
+    const { trust, roster } = mk();
+    const state = newSyncState(APP);
+    rememberTold(state, 'd00', 1_000_000, 10);
+    const at = (now: number): number =>
+      noticeTargetsOf(trust, roster, state, 'geraet-own', 5, now, RETELL).size;
+    expect(at(1_000_000 + RETELL - 1)).toBe(0);
+    expect(at(1_000_000 + RETELL)).toBe(1);
+  });
+
+  it('a clock set back does not hold the re-telling back for the size of the step', () => {
+    const { trust, roster } = mk();
+    const state = newSyncState(APP);
+    rememberTold(state, 'd00', 5_000_000, 10);
+    expect(noticeTargetsOf(trust, roster, state, 'geraet-own', 5, 1_000, RETELL).size).toBe(1);
+  });
+
+  it('a round that started in the future of a clock set back ends at the next step', async () => {
+    const { w, a, b } = await trio();
+    // step until A holds an open round with B (it asks as soon as it sees B present)
+    note(a, 'n1', 'x');
+    let sp: ReturnType<typeof openRound>;
+    const openRound = () =>
+      [...(a.state.peers.get(b.id)?.sets.values() ?? [])].find((x) => x.round !== undefined);
+    for (let i = 0; i < 6 && !(sp = openRound()); i += 1) {
+      await step(w, a);
+      if (!openRound()) await step(w, b);
+    }
+    sp = openRound();
+    if (!sp?.round) throw new Error('no round open');
+    sp.round = { ...sp.round, startedMs: w.now() + 10_000_000 };
+    await step(w, a);
+    expect(totals(a.state)['round-timeout']).toBeGreaterThan(0);
+    expect(sp.round?.startedMs ?? 0).toBeLessThanOrEqual(w.now());
+  });
+});

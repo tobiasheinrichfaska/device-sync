@@ -32,7 +32,12 @@ export type OrderRefusal =
   | 'not-allowed'
   | 'unknown-key'
   | 'bad-signature'
-  | 'replayed';
+  | 'replayed'
+  | 'counter-ahead';
+
+/** Without a clock: no counter above 2^47 (about 4400 years of milliseconds). With `now`: at most a day ahead of it. */
+export const MAX_ORDER_COUNTER = 2 ** 47;
+export const ORDER_AHEAD_MS = 24 * 60 * 60 * 1000;
 
 const isCounter = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 1;
@@ -112,6 +117,8 @@ export interface ApplyOrderParams {
   readonly keys: (device: string) => CryptoKey | undefined | Promise<CryptoKey | undefined>;
   /** Whether this device may give orders at all (e.g. a role check on the trust layer's entry). Required. */
   readonly mayOperate: (device: string) => boolean;
+  /** The device clock (ms). With it a counter more than a day ahead is `counter-ahead`: a far-future counter would ratchet `opN` and make every later order `replayed`. */
+  readonly now?: number;
 }
 
 export type ApplyOrderResult =
@@ -144,6 +151,9 @@ export async function applyLockOrder(
       return { ok: false, reason: 'not-allowed' };
     }
     if (o.n <= state.opN) return { ok: false, reason: 'replayed' };
+    if (o.n > MAX_ORDER_COUNTER || (typeof p.now === 'number' && o.n > p.now + ORDER_AHEAD_MS)) {
+      return { ok: false, reason: 'counter-ahead' };
+    }
     let key: CryptoKey | undefined;
     try {
       key = await p.keys(o.from);

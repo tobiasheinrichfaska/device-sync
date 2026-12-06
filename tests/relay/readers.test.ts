@@ -78,6 +78,13 @@ describe('strict readers: the exact shapes', () => {
     expect(
       readRenewAnswer(J({ zugang: access(), bis: '2027-05-01' }), 'alpha', DEV),
     ).toBeUndefined();
+    // an end earlier than the stored one is refused (access() ends 2027-02-13)
+    expect(
+      readRenewAnswer(J({ zugang: access(), bis: '2027-02-13' }), 'alpha', DEV, 1802476800),
+    ).toBeDefined();
+    expect(
+      readRenewAnswer(J({ zugang: access(), bis: '2027-02-13' }), 'alpha', DEV, 1802476801),
+    ).toBeUndefined();
     expect(readEnrolAnswer(J({ ...enrol, bis: '2027-05-01' }), 'alpha')).toBeUndefined();
     expect(
       readRenewAnswer(J({ zugang: access(), bis: '2027-02-13' }), 'alpha', DEV2),

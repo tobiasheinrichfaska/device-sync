@@ -85,7 +85,7 @@ directories above. The opt-in suites are not in CI.
    - Rights stage: a "wait" answer (hold instead of refuse) for partial sessions is not built.
    - Relay: no differential probes for revision 2, no client call for the developer evaluation endpoint, no
      daily memo for `upgrade`.
-   - `STATUS` in `src/index.ts` and the "Status" line in `CLAUDE.md` are stale (they predate several layers).
+   - `STATUS` was removed from `src/index.ts`; `tests/api-surface.test.ts` pins the exported names (update it on a deliberate API change). The "Status" line in `CLAUDE.md` is still to be refreshed by its owner.
    - The opt-in suites are not in CI (needs Playwright/Chromium or the relay server's source on the runner).
 4. **Not built (belongs to the earlier original app, optional)**: reachability/ring policy (windows,
    pace), QR pace adaptation from a progress tone, push-subscription adapter in the browser layer, live

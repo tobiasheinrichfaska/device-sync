@@ -188,13 +188,19 @@ const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
  * Puts the frames of each sender's transfers together. Parts may come in any order; an identical
  * repeat is ignored; a repeat with other bytes is refused (the first stays); a refusal never changes
  * the state. Only completion, expiry (`sweep`) and pushing out the oldest of a sender's transfers
- * remove anything. Time is a parameter; memory is bounded by `FramingLimits`; work per frame is
- * constant except when a transfer completes.
+ * remove anything. Time is a parameter; memory is bounded by `FramingLimits`. Cost per frame: the
+ * sweep runs only when the earliest possible expiry has been reached (amortized: one full scan per
+ * expiry, not per frame); a frame of a known transfer then costs one pass over that sender's own
+ * transfers (at most `maxTransfersPerSender`); a new transfer on a full buffer costs one pass over
+ * the held transfers per pushed-out payload (at most `maxSenders` senders), and a completing transfer
+ * costs its size.
  */
 export class FrameAssembler {
   private readonly senders = new Map<string, Map<string, Transfer>>();
   private held = 0;
   private counter = 0;
+  /** A lower bound of the time at which anything held expires; no sweep before it. */
+  private nextExpiryMs = Infinity;
 
   private readonly limits: FramingLimits;
 
@@ -227,16 +233,18 @@ export class FrameAssembler {
   sweep(nowMs: number): { readonly from: string; readonly id: string }[] {
     const gone: { from: string; id: string }[] = [];
     if (!Number.isFinite(nowMs)) return gone;
+    let next = Infinity;
     for (const [from, transfers] of this.senders) {
       for (const [id, t] of transfers) {
         if (nowMs - t.startedMs >= this.limits.holdMs) {
           this.held -= t.bytes;
           transfers.delete(id);
           gone.push({ from, id });
-        }
+        } else next = Math.min(next, t.startedMs + this.limits.holdMs);
       }
       if (transfers.size === 0) this.senders.delete(from);
     }
+    this.nextExpiryMs = next;
     return gone;
   }
 
@@ -246,7 +254,9 @@ export class FrameAssembler {
     if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) return refused('bad-time');
     const f = readFrame(this.appId, frame, this.limits);
     if (!f) return refused('malformed');
-    this.sweep(nowMs);
+    // Time may also run backwards (a later frame with an earlier time): then the bound still holds,
+    // because it only ever moves down when a transfer starts.
+    if (nowMs >= this.nextExpiryMs) this.sweep(nowMs);
     const transfers = this.senders.get(from);
     const known = transfers?.get(f.id);
     if (known) {
@@ -330,6 +340,7 @@ export class FrameAssembler {
       order: (this.counter += 1),
     };
     this.held += f.data.length;
+    this.nextExpiryMs = Math.min(this.nextExpiryMs, nowMs + this.limits.holdMs);
     const mine = transfers ?? new Map<string, Transfer>();
     mine.set(f.id, t);
     this.senders.set(from, mine);

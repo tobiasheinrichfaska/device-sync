@@ -7,12 +7,94 @@ shapes, merge rules on a business level, rights, texts and UI belong to your app
 
 > **Not security-reviewed by a human — do not use for real data.** Four adversarial AI review rounds have been run; the latest still found high-severity availability and consistency issues, which are being fixed. The end-to-end session, the encrypted file, the envelope and the mailbox are new and have had no review round yet.
 
-**Status: work in progress (0.0.0).** Implemented and exported so far: the `core` layer (canonical
-JSON, check values, device keys, signatures, end-to-end session, encrypted file, sealed envelope for several readers), the `post` layer (mailbox for envelopes carried for others, per-day exchange, receipts), the `log` layer (change log, merge, signing and judging,
-the exchange protocol with strict parsers and partial sessions) and the `trust` layer (device list,
-derived trust, meeting code, invitation) and the `relay` layer (client of a store-and-forward message relay with strict readers and
-bounded retries, message framing, the exact protocol in [docs/relay-protocol.md](docs/relay-protocol.md), and conformance cases a relay server can be tested against). The `push` layer (ring request, Web Push encryption, VAPID, service worker template) and the `browser` layer (IndexedDB key storage, one listener per tab, camera and audio interfaces; [docs/browser.md](docs/browser.md); exercised in real Chromium by the opt-in `npm run test:browser` suite, 24 tests, but not on real devices or other browsers) exist too, as does the `transfer` layer. The package is not published to npm. See
-[docs/architecture.md](docs/architecture.md) for the layers.
+**Status: work in progress (0.0.0), not published to npm.** Layers (see
+[docs/architecture.md](docs/architecture.md)):
+
+- `core`: canonical JSON, check values, device keys, signatures, end-to-end session, encrypted file, sealed envelope
+- `log`: signed change log, merge, judging, exchange protocol with strict parsers, snapshots, approval and review
+- `trust`: device list, derived trust, meeting code, invitation, removal notice
+- `post`: mailbox for envelopes carried for others, per-day exchange, receipts
+- `relay`: client of a store-and-forward relay ([docs/relay-protocol.md](docs/relay-protocol.md)), framing, conformance cases (`device-sync/conformance`)
+- `transfer`: QR fountain frames, tone messages, direct connection by exchanged texts
+- `push`: ring request, Web Push encryption, VAPID, service worker template
+- `browser`: IndexedDB key store, credential store, one listener per tab, camera and audio interfaces ([docs/browser.md](docs/browser.md); 24 opt-in tests in real Chromium, not on real devices or other browsers)
+- `group`: shared key per data set, epochs, grants, rotation on removal
+- `lock`: contact deadline, signed operator orders (the wipe is only a hook result)
+- `sync`: pull rounds over the relay, removal enforced at the transport, mailbox exchange, snapshot catch-up
+- `channel`: changes cut into envelopes for named readers
+
+## Quick start
+
+Two devices write, sign and exchange their change logs (this exact code runs in
+[tests/readme-example.test.ts](tests/readme-example.test.ts)). Which public key belongs to which
+device is the job of the `trust` layer; here the key source is a plain lookup.
+
+```ts
+import {
+  emptyReplica,
+  fingerprint,
+  generateDeviceKeys,
+  insertSignatures,
+  receiveJudged,
+  signOwnChanges,
+  startSession,
+  write,
+  type KeySource,
+  type Replica,
+} from 'device-sync';
+
+const APP = 'notesapp';
+const SET = 'main';
+const keys = { a: await generateDeviceKeys(), b: await generateDeviceKeys() };
+const keySource: KeySource = {
+  keyFor: (device) =>
+    device === 'a' || device === 'b' ? keys[device].signing.publicKey : undefined,
+};
+
+// Replicas are immutable values; every write returns a new one.
+const first = write(emptyReplica('a'), 'notes', 'n1', { title: 'Hello' });
+const second = write(emptyReplica('b'), 'notes', 'n2', { title: 'World' });
+if (!first.ok || !second.ok) throw new Error('write refused');
+
+// Sign a device's own changes before they leave it.
+const sign = async (replica: Replica, device: 'a' | 'b'): Promise<Replica> =>
+  insertSignatures(
+    replica,
+    await signOwnChanges(APP, keys[device].signing.privateKey, replica, SET),
+  );
+let a = await sign(first.replica, 'a');
+let b = await sign(second.replica, 'b');
+
+// Exchange: open a session, send the messages as JSON, judge and merge what arrives.
+const judge = (ownDevice: string) => ({ appId: APP, dataSet: SET, keys: keySource, ownDevice });
+const wire = (messages: readonly unknown[]): unknown[] =>
+  messages.map((m) => JSON.parse(JSON.stringify(m)));
+const sa = startSession(a);
+const sb = startSession(b);
+let sessionA = sa.session;
+let sessionB = sb.session;
+a = sa.replica;
+b = sb.replica;
+let toB = wire(sa.send);
+let toA = wire(sb.send);
+while (toA.length > 0 || toB.length > 0) {
+  const inA = toA.splice(0);
+  const inB = toB.splice(0);
+  for (const message of inA) {
+    const step = await receiveJudged(sessionA, a, message, judge('a'));
+    sessionA = step.session;
+    a = step.replica;
+    toB.push(...wire(step.send));
+  }
+  for (const message of inB) {
+    const step = await receiveJudged(sessionB, b, message, judge('b'));
+    sessionB = step.session;
+    b = step.replica;
+    toA.push(...wire(step.send));
+  }
+}
+console.log(fingerprint(a) === fingerprint(b)); // true: both hold both notes
+```
 
 ## Install and test
 
@@ -23,6 +105,8 @@ npm run typecheck
 ```
 
 Security reviewers: start with [docs/review-guide.md](docs/review-guide.md) (threat model, claims mapped to code and tests, known limits, open questions).
+
+Security reports: see [SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Bug reports and ideas: [GitHub Issues](https://github.com/tobiasheinrichfaska/device-sync/issues).
 

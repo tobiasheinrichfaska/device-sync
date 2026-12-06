@@ -430,6 +430,60 @@ describe('renewal', () => {
   });
 });
 
+describe('a renewal in flight does not overwrite what happened meanwhile', () => {
+  function gated() {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let renewStarted: () => void = () => undefined;
+    const started = new Promise<void>((r) => {
+      renewStarted = r;
+    });
+    const wrap = (inner: FetchLike): FetchLike => {
+      return async (url, init) => {
+        if (url.endsWith('/einschreiben')) return inner(url, init);
+        if (url.endsWith('/erneuern')) {
+          renewStarted();
+          const res = await inner(url, init);
+          await gate;
+          return res;
+        }
+        return errorFetch(403, 'gesperrt')(url, init);
+      };
+    };
+    return { wrap, release: () => release(), started };
+  }
+
+  it('a block noted during the renewal stays: the renewal answer does not un-block the device', async () => {
+    const g = gated();
+    const h = harness({}, serverFor(), g.wrap);
+    await enrolled(h);
+    const renewing = h.client.renew();
+    await g.started;
+    expect(fail(await h.client.collect()).kind).toBe('device-blocked');
+    expect(await h.client.state()).toBe('blocked');
+    g.release();
+    await renewing;
+    expect(await h.client.state()).toBe('blocked');
+    expect(JSON.parse(h.store.value as string).blocked).toBeDefined();
+  });
+
+  it('a forget() during the renewal is not undone by its answer', async () => {
+    const g = gated();
+    const h = harness({}, serverFor(), g.wrap);
+    await enrolled(h);
+    const renewing = h.client.renew();
+    await g.started;
+    await h.client.forget();
+    expect(h.store.value).toBeUndefined();
+    g.release();
+    await renewing;
+    expect(h.store.value).toBeUndefined();
+    expect(await h.client.state()).toBe('none');
+  });
+});
+
 describe('expired access and re-enrolment', () => {
   it('an expired access is a failure of class reenrol, the state becomes stale, and nothing more is sent', async () => {
     const h = harness();

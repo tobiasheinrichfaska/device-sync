@@ -397,6 +397,16 @@ changes behind a gap and the next round fills it. `tests/sync/fullstack.test.ts`
 with losses, duplicates, reordering, lost collect answers, forged `from` and clock jumps past 30 s, and
 asserts that the three devices converge, with no refusals.
 
+A clock set back ends a wait instead of stalling it: a round, a snapshot wait, an idle pause and the
+`retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`). The
+rate windows (asks, snapshot attempts) and the outbox lifetime still count a negative elapsed time as
+inside the window, so they last at most as long as the step back. A device removed while a step runs gets
+only the notice from that step's drain, never queued sync content. In an exchange file the main part is
+taken first and the trust is derived again from it, so a set part signed by a device the same file
+introduces is taken in the same file. The stand memory forgets the peer touched earliest, also for
+device ids that look like integers (the touch order is kept beside the object; a memory read back from
+storage has the object's own order).
+
 ## Report and codes
 
 `syncOnce(config, state, replica, nowMs)` returns `{ ok: true, replica, report }` or `{ ok: false, reason }`

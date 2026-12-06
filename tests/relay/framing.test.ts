@@ -433,3 +433,33 @@ describe('framing: reassembly', () => {
     }
   });
 });
+
+describe('the sweep is amortized', () => {
+  it('many senders and frames before any expiry cause no full scan; one at the expiry, and expiry still works', () => {
+    const hold = FRAMING_LIMITS.holdMs;
+    const a = new FrameAssembler('alpha');
+    let sweeps = 0;
+    const real = a.sweep.bind(a);
+    a.sweep = (now: number) => {
+      sweeps += 1;
+      return real(now);
+    };
+    const senders = Array.from(
+      { length: 60 },
+      (_, i) => `geraet-${i.toString(16).padStart(32, '0')}`,
+    );
+    senders.forEach((s, i) => {
+      const fr = frames(payload(600_000, i + 1), (i + 1).toString(16).padStart(16, '0'));
+      expect(fr.length).toBeGreaterThan(1);
+      a.accept(s, fr[0] as Uint8Array, 1000 + i);
+      a.accept(s, fr[0] as Uint8Array, 1000 + i); // a duplicate
+    });
+    expect(a.transferCount).toBe(60);
+    expect(sweeps).toBe(0);
+    // the earliest transfer started at 1000: a frame at 1000 + hold scans once and drops it
+    const fr = frames(payload(10, 99), ID);
+    a.accept(senders[0] as string, fr[0] as Uint8Array, 1000 + hold);
+    expect(sweeps).toBe(1);
+    expect(a.transferCount).toBe(59); // the first expired; the new one is complete at once
+  });
+});

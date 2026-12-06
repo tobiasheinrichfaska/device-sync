@@ -97,7 +97,9 @@ export async function encryptPushMessage(
     const receiverKey = await importPoint(p.receiverPublic);
     if (!receiverKey) return fail('receiver-key');
     const recordLength = p.plaintext.length + 1 + padding + 16;
-    if (recordLength > recordSize) return fail('too-long');
+    // RFC 8291 section 4: the whole body (header + record) is at most 4096 octets
+    if (recordLength > recordSize || headerBytes + recordLength > PUSH_LIMITS.recordSizeMax)
+      return fail('too-long');
 
     const ephemeral =
       p.ephemeral ??

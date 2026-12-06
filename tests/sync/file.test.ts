@@ -1,7 +1,15 @@
 // The exchange file: one way, asynchronous, carrier-free; the stand memory; the strict payload reader.
 import { describe, expect, it } from 'vitest';
 import { generateDeviceKeys, publicKeys, sealFile } from '../../src/core/index.ts';
-import { emptyReplica, merge, write, type Replica } from '../../src/log/index.ts';
+import {
+  emptyReplica,
+  insertSignatures,
+  merge,
+  signOwnChanges,
+  write,
+  type Replica,
+} from '../../src/log/index.ts';
+import { addDevice } from '../../src/trust/index.ts';
 import { EMPTY_MAILBOX, addEnvelopes } from '../../src/post/index.ts';
 import { sealEnvelope } from '../../src/core/index.ts';
 import {
@@ -15,7 +23,7 @@ import {
   type ExchangeFileConfig,
   type SyncConfig,
 } from '../../src/sync/index.ts';
-import { APP, prng, removeFrom, world, type Member } from './helpers.ts';
+import { APP, TRUST, prng, removeFrom, world, type Member } from './helpers.ts';
 
 const PLAN = 'plan';
 const NOW = 1_800_000_000_000;
@@ -178,6 +186,47 @@ describe('the exchange file', () => {
     void cfgB;
   });
 
+  it('a set part signed by a device that the same file introduces is taken (audit 4)', async () => {
+    // C is no device of B's list; A enters C and sends its log and a set change signed by C in one file
+    const w = await world(['A', 'B', 'C'], { outsiders: 1 });
+    const [a, b, c] = w.members as [Member, Member, Member];
+    const added = addDevice(
+      a.replica,
+      TRUST,
+      c.intro,
+      'member',
+      { time: 1, by: a.name },
+      { relayId: c.relayId },
+    );
+    if (!added.ok) throw new Error(added.reason);
+    const own = added.replica;
+    const signedA = insertSignatures(
+      own,
+      await signOwnChanges(APP, a.keys.signing.privateKey, own, TRUST.dataSet),
+    );
+    const fromC = put(emptyReplica(c.id), PLAN, 'c1', 1);
+    const signedC = insertSignatures(
+      fromC,
+      await signOwnChanges(APP, c.keys.signing.privateKey, fromC, PLAN),
+    );
+    const plan = merge(emptyReplica(a.id), signedC.log).replica;
+    const made = await makeExchangeFile(cfgOf(a), {
+      to: b.id,
+      replica: signedA,
+      held: { sets: { [PLAN]: plan } },
+      nowMs: NOW,
+    });
+    if (!made.ok) throw new Error(made.reason);
+    const took = await takeExchangeFile(cfgOf(b), {
+      file: made.file,
+      replica: b.replica,
+      nowMs: NOW,
+    });
+    if (!took.ok) throw new Error(took.reason);
+    expect(took.refused).toEqual({});
+    expect(rows(took.sets[PLAN])).toEqual(['c1']);
+  });
+
   it('a set that is not registered, or that the sender may not exchange, is dropped', async () => {
     const w = await world(['A', 'B']);
     const [a, b] = w.members as [Member, Member];
@@ -285,6 +334,19 @@ describe('stand memory', () => {
     expect(m.p299).toBeDefined();
     expect(m.b).toBeUndefined();
     expect(readStandMemory(JSON.parse(JSON.stringify(m)))).toEqual(m);
+  });
+
+  it('forgets by recency also for integer-like device ids (audit 3)', () => {
+    let m = EMPTY_STANDS;
+    for (const id of ['x1', '5', 'x2']) m = rememberStand(m, id, 'plan', { a: 1 }, 3);
+    // '5' is the oldest of the three although an object lists it first; touch it, then add one more
+    m = rememberStand(m, '5', 'plan', { a: 2 }, 3);
+    m = rememberStand(m, 'x3', 'plan', { a: 1 }, 3);
+    expect(Object.keys(m).sort()).toEqual(['5', 'x2', 'x3']);
+    expect(m.x1).toBeUndefined();
+  });
+
+  it('a stored memory is read strictly', () => {
     for (const bad of [
       null,
       [],

@@ -46,7 +46,7 @@ jumping forward locks early (the safe direction); a counted contact restores it.
 `other-source`, `removed`, `locked` (expired or clock lock and no `revive`), `same-peer` (state `distinct`:
 the peer of the last counted contact again; two stolen devices cannot keep each other alive), `old` (`info.created`, the
 peer's clock when it made its file, is not newer than the last one), `clock-differs` (that clock differs from
-the device's by more than `skewMs`). Whether the peer is trusted and whether the data show this device removed
+the device's by more than `skewMs`), `created-in-future` (that clock is more than 10 minutes, or `skewMs` when larger, ahead of the device clock: otherwise one peer could pin the memory far ahead and every honest file would be `old`). A contact without `created` keeps the remembered one. Whether the peer is trusted and whether the data show this device removed
 is the caller's check (trust layer: `deviceStatus`); it only passes a contact it accepts and calls
 `lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock; without it
 only a new `lockStart` does (the server variant: a locked device is wiped at its next contact).
@@ -85,7 +85,7 @@ The signature (ECDSA P-256, low-s, `signText`) is over `<marker>|<len>:<to><len>
 lengths, so no field can shift into another. `applyLockOrder` checks, cheap first: text, target equals `self`,
 `from` is not `self` and `mayOperate(from)` (required, no default; use the trust layer's status and your
 roles), counter above `opN` (replay and reorder protection), the key from `keys(from)` (for example
-`deviceKeySource`), the signature. `n` must grow per target: use the operator's clock in ms. A lock sets the
+`deviceKeySource`), the signature. `n` must grow per target: use the operator's clock in ms. Pass `now` (the device clock): a counter more than a day ahead of it, or above 2^47 without `now`, is `counter-ahead`, because one such order would ratchet `opN` and make every later order `replayed`. A lock sets the
 operator lock (`held`, `by`), an unlock clears only that; it does not lift expiry (a contact does) and never
 `removed`. **Not protected:** a carrier can drop or delay an order (the device then locks only by time); two
 operators whose counters collide see the second refused as `replayed`; the order does not hide who it is for.
@@ -117,18 +117,19 @@ read the stored state must treat the device as locked, never as open.
 
 ## Codes
 
-| Code               | Meaning                                                               |
-| ------------------ | --------------------------------------------------------------------- |
-| `bad-input`        | a value is not a time, a name or an id of the allowed shape           |
-| `bad-config`       | days out of range, `warnDays` above `maxDays`, unknown kind or option |
-| `time-went-back`   | a `remote` time lower than the last one                               |
-| `too-many-sources` | an eighth source name                                                 |
-| `not-an-order`     | text is not exactly an order of this app                              |
-| `wrong-device`     | the order is for another device                                       |
-| `not-allowed`      | `from` is this device or `mayOperate` said no                         |
-| `unknown-key`      | `keys(from)` gave nothing or threw                                    |
-| `bad-signature`    | the signature does not check                                          |
-| `replayed`         | counter not above the highest applied                                 |
+| Code               | Meaning                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `bad-input`        | a value is not a time, a name or an id of the allowed shape                   |
+| `bad-config`       | days out of range, `warnDays` above `maxDays`, unknown kind or option         |
+| `time-went-back`   | a `remote` time lower than the last one                                       |
+| `too-many-sources` | an eighth source name                                                         |
+| `not-an-order`     | text is not exactly an order of this app                                      |
+| `wrong-device`     | the order is for another device                                               |
+| `not-allowed`      | `from` is this device or `mayOperate` said no                                 |
+| `unknown-key`      | `keys(from)` gave nothing or threw                                            |
+| `bad-signature`    | the signature does not check                                                  |
+| `replayed`         | counter not above the highest applied                                         |
+| `counter-ahead`    | counter above 2^47, or (with `now`) more than a day ahead of the device clock |
 
 Status reasons: `removed`, `operator`, `clock`, `expired`. Not-counted reasons: `other-source`, `removed`,
-`locked`, `same-peer`, `old`, `clock-differs`.
+`locked`, `same-peer`, `old`, `clock-differs`, `created-in-future`.
