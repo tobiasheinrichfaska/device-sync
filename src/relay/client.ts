@@ -343,6 +343,12 @@ export class RelayClient {
    * that another tab saved its own.
    */
   private unsaved: StoredCredentials | undefined;
+  /**
+   * The access of the stored credentials that `unsaved` replaced (`undefined`: the store held nothing).
+   * While the store still shows exactly that, `unsaved` is ours to use and to write over it; any other
+   * content (another tab's credentials, a blocked mark) is not ours to overwrite.
+   */
+  private unsavedOver: string | undefined;
   /** Store writes and removals of this client that have started and not ended (see `storeIfStill`). */
   private writing = 0;
   private readonly headerNames: RelayHeaderNames;
@@ -415,8 +421,19 @@ export class RelayClient {
   private async credentials(): Promise<StoredCredentials | undefined | 'storage' | 'blocked'> {
     const s = await this.loadState();
     // The store has nothing (or cannot be read) but the relay issued credentials that it would not take.
-    if (s === undefined || s === 'storage') return this.unsaved ?? s;
+    if (this.unsaved !== undefined && this.ownsStore(s)) return this.unsaved;
+    if (s === undefined || s === 'storage') return s;
     return s.kind === 'blocked' ? 'blocked' : s.credentials;
+  }
+
+  /** Whether the store shows nothing (or is unreadable) or the stale credentials that `unsaved` replaced. */
+  private ownsStore(s: StoredState | undefined | 'storage'): boolean {
+    if (s === undefined || s === 'storage') return true;
+    return (
+      s.kind !== 'blocked' &&
+      this.unsavedOver !== undefined &&
+      s.credentials.access === this.unsavedOver
+    );
   }
 
   /** Whether the relay issued credentials that the store refused and that are only in memory (`store-failed`). */
@@ -444,7 +461,12 @@ export class RelayClient {
     }
     // Whatever the store holds now (credentials of another tab, a blocked mark, a text of a newer
     // format) is not ours to overwrite.
-    if (stored !== undefined || this.writing > 0 || this.generation !== g) {
+    const shown = stored === undefined ? undefined : readStoredState(stored, this.o.appId);
+    if (
+      (stored !== undefined && !(shown !== undefined && this.ownsStore(shown))) ||
+      this.writing > 0 ||
+      this.generation !== g
+    ) {
       this.unsaved = undefined;
       return local('superseded');
     }
@@ -482,7 +504,7 @@ export class RelayClient {
     if (this.generation !== g || this.writing > 0) return;
     const mine = this.unsaved?.access === creds.access;
     if (state !== 'storage') {
-      if (state === undefined && mine) {
+      if (mine && this.ownsStore(state)) {
         // Credentials only in memory (`store-failed`): the mark replaces them.
       } else {
         if (state === undefined || state.kind === 'blocked') return;
@@ -512,6 +534,7 @@ export class RelayClient {
   async forget(): Promise<RelayResult<null>> {
     this.forgets += 1;
     this.unsaved = undefined;
+    this.unsavedOver = undefined;
     try {
       await this.writeStore(() => this.o.store.remove());
     } catch {
@@ -720,7 +743,8 @@ export class RelayClient {
       }
       if (r.class === 'reenrol' && spec.auth && !reenrolled && this.o.reenrol) {
         reenrolled = true;
-        const again = await this.runReenrol(spec.signal, used.access);
+        const again = await this.untilAborted(this.runReenrol(used.access), spec.signal);
+        if (again === 'aborted') return local('aborted', attempts);
         if (again) {
           attempts -= 1;
           continue;
@@ -738,10 +762,31 @@ export class RelayClient {
   }
 
   /** One re-enrolment at a time: calls that fail together share it (one proof is used, not several). */
-  private runReenrol(
-    signal: AbortSignal | undefined,
-    failed: string | undefined,
-  ): Promise<boolean> {
+  private untilAborted<V>(p: Promise<V>, signal: AbortSignal | undefined): Promise<V | 'aborted'> {
+    if (!signal) return p;
+    if (signal.aborted) return Promise.resolve('aborted');
+    return new Promise((resolve) => {
+      const onAbort = () => resolve('aborted');
+      signal.addEventListener('abort', onAbort, { once: true });
+      void p.then(
+        (v) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(v);
+        },
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve('aborted');
+        },
+      );
+    });
+  }
+
+  /**
+   * One re-enrolment at a time, shared by the calls that fail together. It belongs to the client, not to
+   * the call that started it: a caller's abort only detaches that caller (`untilAborted`); the flight
+   * is limited by the enrolment's own timeout.
+   */
+  private runReenrol(failed: string | undefined): Promise<boolean> {
     if (this.reenrolFlight) return this.reenrolFlight;
     const p = (async (): Promise<boolean> => {
       // A re-enrolment that finished while this call was deciding has already replaced the access this
@@ -757,8 +802,9 @@ export class RelayClient {
         return false;
       }
       if (!enrolment) return false;
-      const r = await this.enrol(enrolment, signal === undefined ? {} : { signal });
-      return r.ok;
+      const r = await this.enrol(enrolment);
+      // `store-failed`: the credentials are good and kept in memory, the call goes on with them.
+      return r.ok || r.kind === 'store-failed';
     })().finally(() => {
       this.reenrolFlight = undefined;
     });
@@ -914,6 +960,11 @@ export class RelayClient {
     } catch {
       // The relay has issued credentials (a proof or an invitation works once): keep them in memory
       // so the app can save them again (`saveCredentials()`); the device is not lost.
+      const shown = await this.loadState();
+      this.unsavedOver =
+        shown !== undefined && shown !== 'storage' && shown.kind !== 'blocked'
+          ? shown.credentials.access
+          : undefined;
       this.unsaved = r.value.creds;
       this.stale = undefined;
       this.told.delete(r.value.creds.device);
@@ -1048,7 +1099,7 @@ export class RelayClient {
     if (this.writing > 0 || this.generation !== g) return 'changed';
     // Credentials only in memory (`store-failed`) are the ones the request used: keep the new ones
     // in memory and try to store them.
-    if (state === undefined && this.unsaved?.access === was) {
+    if (this.unsaved?.access === was && this.ownsStore(state)) {
       this.unsaved = next;
       try {
         await this.writeStore(() => this.o.store.set(writeStoredCredentials(next)));

@@ -98,11 +98,13 @@ driver keeps the proof in RAM only, so after a restart the stored lock state is 
 
 One signed text per order, for one target device. Compact JSON, members in this order, one spelling:
 `{"k":"<app>-lockorder:1","to":"<device>","from":"<device>","op":"lock"|"unlock","n":<counter>,"sig":"<base64url>"}`.
-The signature (ECDSA P-256, low-s, `signText`) is over `<marker>|<len>:<to><len>:<from><op>|<n>` with byte
-lengths, so no field can shift into another. `applyLockOrder` checks, cheap first: text, target equals `self`,
+The signature (ECDSA P-256, low-s, `signText`) is over `<marker>|<len>:<to><len>:<from><op>|<n>`, where `<marker>` is the full
+`<app>-lockorder:1`, `<len>:<to>` and `<len>:<from>` are length-prefixed (no separator between `<to>`, `<from>` and `<op>`; the only `|`
+are the two shown) and `<n>` is decimal, so no field can shift into another. `n` must be a positive integer (at most 2^53 - 1; `n = 0`,
+a negative, fractional or non-numeric `n` makes the text `not-an-order`, not `replayed`). `applyLockOrder` checks, cheap first: text, target equals `self`,
 `from` is not `self` and `mayOperate(from)` (required, no default; use the trust layer's status and your
-roles), counter above `opN` (replay and reorder protection, **only as far as `opN` is kept**: the check is against the state passed in, so an app that does not store the returned state, or starts again from a fresh `lockStart` without `opFloor`, accepts an old order again), the key from `keys(from)` (for example
-`deviceKeySource`), the signature. `n` must grow per target: use the operator's clock in ms. Pass `now` (the device clock): a counter more than a day ahead of it, or above 2^47 without `now`, is `counter-ahead`, because one such order would ratchet `opN` and make every later order `replayed`. A lock sets the
+roles), counter above `opN` (else `replayed`; replay and reorder protection, **only as far as `opN` is kept**: the check is against the state passed in, so an app that does not store the returned state, or starts again from a fresh `lockStart` without `opFloor`, accepts an old order again), then the counter ceiling (`counter-ahead`: above 2^47, or with `now` more than a day ahead of it; this check is made BEFORE the key lookup and the signature), the key from `keys(from)` (for example
+`deviceKeySource`; none is `unknown-key`), the signature (`bad-signature`). `n` must grow per target: use the operator's clock in ms. Pass `now` (the device clock): a counter more than a day ahead of it, or above 2^47 without `now`, is `counter-ahead`, because one such order would ratchet `opN` and make every later order `replayed`. A lock sets the
 operator lock (`held`, `by`), an unlock clears only that; it does not lift expiry (a contact does) and never
 `removed`. **Not protected:** a carrier can drop or delay an order (the device then locks only by time); two
 operators whose counters collide see the second refused as `replayed`; the order does not hide who it is for.

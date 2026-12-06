@@ -128,8 +128,10 @@ of a second and check the doubling ratio (`tests/log/review.test.ts`).
 
 ## Snapshots
 
-A device that started from a snapshot (`docs/snapshot.md`) derives the same review as a device with the
-whole log: `condense` keeps, for each field written by two or more devices, the earlier writes that
-carry the knowledge edges of the derivation (`reviewRetention`), so requests, conflicts, settlements and
-the approved view are identical at the moment of catch-up. The exception is a later write that names an
-older head than the retained one (see `docs/snapshot.md`).
+A device that started from a snapshot (`docs/snapshot.md`) derives the same requests, conflicts and
+approved view as a device with the whole log at the moment of catch-up: `condense` keeps, for each field
+written by two or more devices, every device's last write and as many earlier writes as the knowledge
+relations between the retained writes need (`reviewRetention`), a small multiple of the writing devices
+and not the history. Settlements are identical for the approver writes that no other device's last write
+knew; the hint of an older approver write may be missing or show other rivals. A later write that names an
+older head than the retained one reads less knowledge (see `docs/snapshot.md`).

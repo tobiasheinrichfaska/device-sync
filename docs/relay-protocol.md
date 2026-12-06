@@ -964,7 +964,7 @@ device limits. When `reset` exists the runner calls it before every case.
 ```
 
 - `fixture` is what the server under test MUST be configured with: HMAC secrets by name (`main` is the
-  server's secret, `other` is a wrong one used to forge tokens), proof key pairs by name (`publicRaw` goes
+  server's secret, `other` is a wrong one used to forge tokens); each `secrets` value is base64url text that is DECODED to bytes, and those bytes (not the UTF-8 of the string) are the HMAC key, proof key pairs by name (`publicRaw` goes
   into the server, the private JWK signs proofs; **throw-away test keys, never real ones**), and the apps
   with their origins, proof key, invitation switch, number of groups and blocked devices.
 - A **step** is `{ "name"?, "control"?, "request"?, "expect"?, "capture"?, "repeat"? }`. A request is

@@ -91,6 +91,9 @@ function signerFits(
   lim: GroupLimits,
 ): boolean {
   const c = signedCount(state, epoch, signer);
+  // The stored-state reader bounds the TOTAL per signer and epoch; a later relabelling of a held key's
+  // author can move it between classes, so the total is checked on every add besides the class.
+  if (c.own + c.fwd >= lim.maxPerSigner + lim.maxPerSignerForwarded) return false;
   return author === signer ? c.own < lim.maxPerSigner : c.fwd < lim.maxPerSignerForwarded;
 }
 

@@ -34,7 +34,7 @@
     },
     "staticPoint": "BJ0ktotnp5SjHSrEeLb6Gm-Sup8en7VaWqO7LAGsJJkWHQOS0_u0nCcPaw82M4w9r4DdE6Rp-yKlwnSmwnIl8_k"
   },
-  "mustRefuseAbout": "Each entry is opened by `opener` (\"recipient\": the recipient of this file with its own key; \"sameIdOtherKey\": a device with the recipient's id but another agreement key; \"otherDevice\": a device with another id and another key) naming `claimedSender` (\"sender\" = the real sender and its real static point; \"wrongPoint\": the sender id with the recipient's point as the sender's point; \"otherId\": the real point with another sender id). `appId` replaces the app id when present. The reason is the exact refusal code.",
+  "mustRefuseAbout": "Each entry is opened by `opener` (\"recipient\": the recipient of this file with its own key; \"sameIdOtherKey\": a device with the recipient's id but another agreement key; \"otherDevice\": a device with another id and another key) naming `claimedSender` (\"sender\" = the real sender and its real static point; \"wrongPoint\": the sender id with the recipient's point as the sender's point; \"otherId\": the real point with another sender id; \"otherIdFile\": the real sender point with the sender id `device-other`, used with the case whose header `from` was changed to that id, expected `cannot-open`). An entry with `appId: \"other\"` is opened with that app id instead of the vectors' `appId` (expected `not-a-file`). `appId` replaces the app id when present. The reason is the exact refusal code.",
   "mustRefuse": [
     {
       "name": "the file as made",

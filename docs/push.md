@@ -96,7 +96,8 @@ of the endpoint (`https://host`, default port left out). `exp` is `nowS + lifeti
 86 400 seconds (RFC 8292: at most 24 hours), 43 200 by default. The builder signs, then verifies the
 signature with the public key it was given, so a private key that does not belong to it is `key-mismatch`
 instead of a token the push service refuses with 403. The RFC 8292 section 2.4 token is in the vectors; its
-signature verifies with the published key.
+signature verifies with the published key under plain ECDSA only: it is high-s, so `checkVapid` refuses this very token with the
+code `signature` by this package's low-s rule (the vector tests check both facts).
 
 The header the builder writes is `vapid t=<jwt>, k=<public point>` with exactly one space after the comma
 (`vapid` in lower case, `t` before `k`). The JWT header text is `{"typ":"JWT","alg":"ES256"}`; the claims

@@ -102,7 +102,8 @@ function build() {
   const sorted = [...keys].sort((x, y) => x.epoch - y.epoch || (x.author < y.author ? -1 : 1));
   return {
     description:
-      'Group layer vectors: key ids, encrypted messages, signed grant payloads (format 3, with their signing texts and throw-away signers), one signed rotation request and one stored state. All keys here are throw-away; signatures are kept, not re-made (ECDSA is randomized).',
+      'Group layer vectors: key ids, encrypted messages, signed grant payloads (format 3, with their signing texts and throw-away signers), one signed rotation request and one stored state. All keys here are throw-away; signatures are kept, not re-made (ECDSA is randomized).' +
+      ' `signers[]`: `device` is the signing device id, `sig` its public signing point (unpadded base64url, 65-byte uncompressed P-256) and `privateKey` its PKCS8 DER, unpadded base64url. `grantSigs[i]` is the signature of signers[0] over the signing text of the grant for `keys[i]` (same order as `keys`); `requestSig` is the signature of signers[1] over the signing text of `request`.',
     appId: APP,
     dataSet: SET,
     keys: keys.map((k, i) => ({

@@ -194,7 +194,8 @@ ${appId}-change:2|${canonical({ v: 2, set: dataSet, device, seq, clock, collecti
   the content (`fields`, `knew`, `time`, `by`) is bound through it.
 - `prev` is the **hash chain**: the LINK of the SAME device's previous change (`seq - 1`).
   `changeLink(change)` = base64url(SHA-256(canonical({v, device, seq, clock, collection, id, kind,
-  check, prev}))), that is the signed head with its content check value and its own `prev`; only
+  check, prev}))), that is the signed head with its content check value and its own `prev`; `kind` here is the
+  signed kind, so a `redacted` change is written as `set` (an erased change keeps the link of the original `set`); only
   the app marker and the data set (the same for every change of a data set, and unknown to a replica)
   are left out. The link therefore covers EVERY signed member: two versions of one number that differ
   in clock, collection, record, kind or content have different links, and so does every later number

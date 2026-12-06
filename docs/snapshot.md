@@ -28,18 +28,26 @@ deleted record: the first final deletion. Of every device: the change at its num
 (the tail). Everything a replica derives from its log is the same from the retained changes as from
 the whole log: the values, the winner of each field, the conflict notices, and what a later change's
 shortened `knew` names (tests: `tests/log/snapshot.test.ts`, seeded schedules against full-log
-devices). The derived office review (`docs/review.md`) is the same too: it computes who knew which
-write transitively over a device's earlier writes, so for a field written by two or more devices the
-retained changes also hold, per device, the write before its last one, the write each last write
-knew (per device), and as many earlier writes as are needed for every retained write to have exactly
-the knowledge it has in the whole log (`reviewRetention`; about the square of the writing devices
-per field, less in practice). `review`, `reviewView`, `reviewRequests`, `reviewConflicts` and
-`reviewSettlements` of a caught-up replica equal those of the full-log replica
-(`tests/log/snapshot-review.test.ts`, 300 seeded schedules with real signatures). Not covered: a
-LATER change that names an older head than the retained write of that device (written concurrently
-before it saw the later write) is read against the nearest retained earlier write, which may know
-less than the dropped one, so such a request can show as concurrent where the full log shows it as
-known. What is lost is the history: `historyOf`, `fieldHistory` and `undo` see only retained writes.
+devices). The derived office review (`docs/review.md`) reads, per field, only the last write of every device
+and who knew which of them, so for a field written by two or more devices the retained changes also
+hold what keeps those relations: for the last writes that no other device's last write knew (the
+frontier) the write of the same device before and, per device, the newest write each knew (a
+settlement reads them; which devices are approvers is the app's, so none is left out), and, for every
+retained write, as many earlier writes as it takes to know exactly the RETAINED writes of other devices
+that it knows in the whole log (one shared chain through the past, not one per pair). Older writes that
+no retained write needs are dropped: the size is a small multiple of the writing devices, not the
+history of the field (`reviewRetention`; measured: two devices alternating 500 writes each keep 3 of
+1000, 25 devices writing concurrently in 8 rounds keep 50 of 200, 200 devices over 30 rounds keep 260
+of 1200; the tests bound it by 3 x devices). Guarantee for a caught-up replica at the moment of catch-up
+(`tests/log/snapshot-review.test.ts`, 300 seeded schedules with real signatures): `reviewRequests`,
+`reviewConflicts` and `reviewView` (the approved view) are identical to those of the full-log replica,
+and so are the settlements of frontier writes. The settlement of an approver write that another
+device's last write already knew is only a hint about a clash that a newer write has seen; the caught-up
+replica may omit it or show another set of rivals for it. Not covered either: a LATER change that names
+an older head than the retained write of that device (written concurrently before it saw the later
+write) is read against the nearest retained earlier write, which may know less than the dropped one, so
+such a request can show as concurrent where the full log shows it as known.
+What is lost is the history: `historyOf`, `fieldHistory` and `undo` see only retained writes.
 
 The tail is what lets later changes chain and verify: the next change of a device carries `prev` =
 the link of the tail, and a `stand` names the link of the tail as its tip.

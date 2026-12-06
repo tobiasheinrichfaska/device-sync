@@ -176,5 +176,5 @@
       "random": "throws"
     }
   ],
-  "refusalAbout": "Inputs of refusalCases: author, channel, day as above; recipients: \"junk65\" = 65 strings \"x\"; \"copies65\"/\"copies64\" = that many copies of reader0's point; \"none\" = []; \"shape\" = [\"x\"]; \"offcurve\" = [reader0 point with a flipped last byte]; \"one\" = [reader0's point]. bodyLength: that many zero bytes. random: \"ok\" gives the stream above (then zeros), \"wrong-length\" returns one byte too few on every call, \"throws\" throws, \"not-a-function\" passes null. `slots` is the number of wire slots of an accepted envelope."
+  "refusalAbout": "Inputs of refusalCases: author, channel, day as above; recipients: \"junk65\" = 65 strings \"x\"; \"copies65\"/\"copies64\" = that many copies of reader0's point; \"none\" = []; \"shape\" = [\"x\"]; \"offcurve\" = [reader0 point with a flipped last byte]; \"one\" = [reader0's point]. bodyLength: that many zero bytes. random: \"ok\" gives the stream above (then zeros): `drawsHex` is ONE concatenated byte stream and each `random(n)` call consumes the next n bytes of it (not one list entry per call), then zero bytes once it is used up, \"wrong-length\" returns one byte too few on every call, \"throws\" throws, \"not-a-function\" passes null. `slots` is the number of wire slots of an accepted envelope."
 }

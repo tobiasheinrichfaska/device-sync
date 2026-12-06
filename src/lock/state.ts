@@ -384,8 +384,13 @@ export function recordContact(
 }
 
 /** The data show this device removed: locked for good (reason `removed`); only a new `lockStart` helps. */
-export const lockRemoved = (state: LockState): LockState =>
-  state.removed ? state : { ...state, removed: true };
+export function lockRemoved(state: LockState): LockState;
+/** A missing or unusable state stays as it is (`undefined`: nothing to store, and an unreadable state counts as locked); never throws. */
+export function lockRemoved(state: LockState | undefined): LockState | undefined;
+export function lockRemoved(state: LockState | undefined): LockState | undefined {
+  if (!isUsable(state)) return undefined;
+  return state.removed ? state : { ...state, removed: true };
+}
 
 /**
  * Feeds the verdict of a removal notice into the lock (`judgeRemovalNotice`, or `SyncReport.notice` of
@@ -393,10 +398,21 @@ export const lockRemoved = (state: LockState): LockState =>
  * other verdict, or none, leaves the state as it is. The lock layer takes the verdict by its shape and
  * knows nothing of the trust layer.
  */
-export const lockRemovedBy = (
+export function lockRemovedBy(
   state: LockState,
   verdict: { readonly selfRemoved?: boolean } | undefined,
-): LockState => (verdict?.selfRemoved === true ? lockRemoved(state) : state);
+): LockState;
+export function lockRemovedBy(
+  state: LockState | undefined,
+  verdict: { readonly selfRemoved?: boolean } | undefined,
+): LockState | undefined;
+export function lockRemovedBy(
+  state: LockState | undefined,
+  verdict: { readonly selfRemoved?: boolean } | undefined,
+): LockState | undefined {
+  if (!isUsable(state)) return undefined;
+  return verdict?.selfRemoved === true ? lockRemoved(state) : state;
+}
 
 /**
  * This device's own deadline (e.g. a private device: shorter). A lock that stands stays; `warnDays`
@@ -421,8 +437,13 @@ export function lockSetDays(
 }
 
 /** The app says it erased what the lock asked for. */
-export const lockMarkWiped = (state: LockState): LockState =>
-  state.wiped ? state : { ...state, wiped: true };
+export function lockMarkWiped(state: LockState): LockState;
+/** A missing or unusable state gives `undefined` (nothing to store); never throws. */
+export function lockMarkWiped(state: LockState | undefined): LockState | undefined;
+export function lockMarkWiped(state: LockState | undefined): LockState | undefined {
+  if (!isUsable(state)) return undefined;
+  return state.wiped ? state : { ...state, wiped: true };
+}
 
 export interface LockHooks<T> {
   /** What the app must erase for this lock; the package only hands the answer back. */
@@ -508,6 +529,8 @@ const ORDER = [
 
 /** The stored text: compact JSON, members in one order. */
 export function storeLockState(state: LockState): string {
+  // An unusable value is stored as the empty text, which `readLockState` refuses (the device counts as locked).
+  if (!isUsable(state)) return '';
   return `{${ORDER.map((k) => `${q(k)}:${k === 'others' ? `[${state.others.map((o) => `[${q(o[0])},${o[1]}]`).join(',')}]` : q(state[k])}`).join(',')}}`;
 }
 

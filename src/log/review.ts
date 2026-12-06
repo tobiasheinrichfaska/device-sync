@@ -237,11 +237,16 @@ function fieldWrites(
 /**
  * The writes of one field a condensed log must keep so that `review` derives the same from the kept
  * writes as from all of them (`changes`: the field's set changes in any order; the caller passes only
- * fields written by two or more devices). Kept: every device's last write, for each of those the
- * write of the same device before it and the write of every device it knew (what `reviewField`
- * looks up with `upTo`), then whatever is needed so that every kept write has exactly the knowledge
- * (`cov`) it has in the whole log. About the square of the writing devices for the first part; a
- * chain of earlier writes that carry knowledge is kept as far as needed.
+ * fields written by two or more devices). Kept: every device's last write; for the last writes no
+ * other last write knew (the frontier), the writes their settlements read (`reviewField` looks them up
+ * with `upTo`: the same device's write before, per other device the newest write known; which devices
+ * are approvers is the app's, so none is left out); then, for every kept write, whatever is needed so that it knows exactly the
+ * KEPT writes of other devices that it knows in the whole log (the only relation the derivation
+ * reads). Older writes that no kept write needs are dropped, so alternating or concurrent-round
+ * patterns keep a small multiple of the writing devices, not the history. Guarantee: requests,
+ * conflicts and the approved view are identical to the whole log's; so are the settlements of
+ * frontier writes; the settlement hint of an older write may differ (docs/snapshot.md). A later write
+ * that names an older head can read less knowledge than in the whole log (documented there too).
  */
 export function reviewRetention(unordered: readonly Change[], field: string): Change[] {
   const changes = [...unordered].sort(order);
@@ -249,17 +254,30 @@ export function reviewRetention(unordered: readonly Change[], field: string): Ch
   const keep = new Set<Change>();
   const truth = new Map<Change, FieldWrite>();
   for (const list of full.perDevice.values()) for (const w of list) truth.set(w.change, w);
-  for (const list of full.perDevice.values()) {
-    const last = list[list.length - 1] as FieldWrite;
-    keep.add(last.change);
+  const lasts = [...full.perDevice.values()].map((list) => list[list.length - 1] as FieldWrite);
+  for (const last of lasts) keep.add(last.change);
+  // What a settlement by a write reads (`reviewField`): the write of the same device before it and, per
+  // other device, the newest write it knew. Kept only for the last writes no other last write knew
+  // (the frontier): the settlement of an older write is a hint about a clash that a newer write has
+  // already seen, and keeping its knowledge for every device would keep the history of the field.
+  // Which devices are approvers is the app's, so none of them can be left out as known by another.
+  for (const last of lasts) {
+    if (lasts.some((o) => o !== last && knows(o, last))) continue;
+    const list = full.perDevice.get(last.change.device) as FieldWrite[];
+    const known: FieldWrite[] = [];
     const before = upTo(list, last.change.seq - 1);
-    if (before) keep.add(before.change);
+    if (before) known.push(before);
     for (const [device, seq] of last.cov) {
       const theirs = device === last.change.device ? undefined : full.perDevice.get(device);
-      const known = theirs && upTo(theirs, seq);
-      if (known) keep.add(known.change);
+      const found = theirs && upTo(theirs, seq);
+      if (found) known.push(found);
     }
+    for (const w of known) keep.add(w.change);
   }
+  // Knowledge is kept only as far as the derivation compares it: for a kept write `o` and a device
+  // `d`, `o` must know exactly the kept writes of `d` it knows in the whole log (`knows` against the
+  // retained ones). Older writes, and what they knew, are dropped; this bounds the retention by the
+  // writes the last writes refer to, not by the whole history of the field.
   for (;;) {
     const sim = fieldWrites(
       changes.filter((c) => keep.has(c)),
@@ -269,27 +287,36 @@ export function reviewRetention(unordered: readonly Change[], field: string): Ch
     for (const list of sim.perDevice.values()) {
       for (const got of list) {
         const want = truth.get(got.change) as FieldWrite;
-        for (const [device, seq] of want.cov) {
-          if ((got.cov.get(device) ?? 0) >= seq) continue;
-          // the earliest write of this author whose knowledge of `device` reaches `seq`
+        for (const [device, reach] of want.cov) {
+          if (device === got.change.device) continue;
+          // the highest kept write of `device` that `got` knows in the whole log
+          const kept = sim.perDevice.get(device);
+          const need = (kept && upTo(kept, reach))?.change.seq ?? 0;
+          if (need === 0 || (got.cov.get(device) ?? 0) >= need) continue;
+          // the earliest write of this author whose knowledge of `device` reaches `need`
           const mine = full.perDevice.get(got.change.device) as FieldWrite[];
-          const first = mine.find((m) => (m.cov.get(device) ?? 0) >= seq) as FieldWrite;
-          const add: Change[] = [];
-          if (first.change !== got.change) add.push(first.change);
-          else {
-            for (const [d, s] of Object.entries(got.change.knew ?? {})) {
-              const theirs = d === got.change.device ? undefined : full.perDevice.get(d);
-              const known = theirs && upTo(theirs, s);
-              if (known && (known.cov.get(device) ?? 0) >= seq) add.push(known.change);
-            }
-            const index = mine.indexOf(first);
-            if (index > 0) add.push((mine[index - 1] as FieldWrite).change);
+          const first = mine.find((m) => (m.cov.get(device) ?? 0) >= need) as FieldWrite;
+          // One witness is enough, and none is needed while one is kept already (its own knowledge
+          // is checked for itself). Prefer the same witness for everybody (a write that `got` knew
+          // directly, lowest device first) so that the writes of a round share one chain through the
+          // past; an own earlier write only where no such write reaches `need`.
+          const sources: Change[] = [];
+          for (const [d, s] of Object.entries(got.change.knew ?? {})) {
+            const theirs = d === got.change.device ? undefined : full.perDevice.get(d);
+            const known = theirs && upTo(theirs, s);
+            if (known && (known.cov.get(device) ?? 0) >= need) sources.push(known.change);
           }
-          for (const c of add) {
-            if (!keep.has(c)) {
-              keep.add(c);
-              grown = true;
-            }
+          sources.sort((x, y) =>
+            x.device < y.device ? -1 : x.device > y.device ? 1 : x.seq - y.seq,
+          );
+          const own = mine
+            .filter((m) => m.change.seq >= first.change.seq && m.change.seq < got.change.seq)
+            .map((m) => m.change);
+          if (sources.some((c) => keep.has(c)) || own.some((c) => keep.has(c))) continue;
+          const witness = sources[0] ?? own[0];
+          if (witness) {
+            keep.add(witness);
+            grown = true;
           }
         }
       }

@@ -46,13 +46,65 @@ beforeAll(async () => {
 const sync = (to: Replica, from: Replica): Replica =>
   merge(to, missingFor(from, to.vector)).replica;
 
+// What a caught-up replica must derive exactly: requests, conflicts, the approved view.
 const digest = (r: Replica): string =>
   canonical([
     reviewRequests(r, config),
     reviewConflicts(r, config),
-    reviewSettlements(r, config),
     reviewView(r, config).collections,
   ]);
+
+type Settled = ReturnType<typeof reviewSettlements>[number];
+const settledKey = (x: Settled): string =>
+  `${x.collection}.${x.id}.${x.field}#${x.device}#${x.seq}:${x.values.map((v) => `${v.device}${v.seq}`).join(',')}`;
+
+/**
+ * The settlements by the writes that no other device's last write of the field knew (the guarantee of
+ * docs/snapshot.md covers these; the hint of an older write may differ). Knowledge is recomputed here
+ * from the log: transitive over a device's earlier writes and over the heads a write's `knew` names.
+ */
+function frontierSettlements(r: Replica, whole: Replica): string[] {
+  const stale = new Set<string>();
+  const byField = new Map<string, typeof r.log>();
+  for (const c of whole.log) {
+    if (c.kind !== 'set' || !c.fields) continue;
+    for (const f of Object.keys(c.fields)) {
+      const k = `${c.collection}.${c.id}.${f}`;
+      byField.set(k, [...(byField.get(k) ?? []), c]);
+    }
+  }
+  for (const [k, list] of byField) {
+    const sorted = [...list].sort((a, b) => a.clock - b.clock || (a.device < b.device ? -1 : 1));
+    const cov = new Map<(typeof list)[number], Map<string, number>>();
+    const mine = new Map<string, typeof list>();
+    for (const c of sorted) {
+      const m = new Map<string, number>();
+      const prev = mine.get(c.device)?.at(-1);
+      if (prev) for (const [d, n] of cov.get(prev) as Map<string, number>) m.set(d, n);
+      for (const [d, n] of Object.entries(c.knew ?? {})) {
+        m.set(d, Math.max(m.get(d) ?? 0, n));
+        const upTo = (mine.get(d) ?? []).filter((w) => w.seq <= n).at(-1);
+        if (upTo)
+          for (const [e, x] of cov.get(upTo) as Map<string, number>)
+            m.set(e, Math.max(m.get(e) ?? 0, x));
+      }
+      cov.set(c, m);
+      mine.set(c.device, [...(mine.get(c.device) ?? []), c]);
+    }
+    const lasts = [...mine.values()].map((l) => l.at(-1) as (typeof list)[number]);
+    for (const l of lasts)
+      if (
+        lasts.some(
+          (o) => o !== l && o.device !== l.device && (cov.get(o)?.get(l.device) ?? 0) >= l.seq,
+        )
+      )
+        stale.add(`${k}#${l.device}#${l.seq}`);
+  }
+  return reviewSettlements(r, config)
+    .filter((x) => !stale.has(`${x.collection}.${x.id}.${x.field}#${x.device}#${x.seq}`))
+    .map(settledKey)
+    .sort();
+}
 
 function schedule(seed: number, steps = 70): Replica[] {
   const rnd = prng(seed);
@@ -137,6 +189,9 @@ describe('review derivations survive catch-up', () => {
       });
       if (!got.ok) throw new Error(`seed ${seed}: ${got.reason}`);
       expect(digest(got.replica), `seed ${seed}`).toBe(digest(full));
+      expect(frontierSettlements(got.replica, full), `seed ${seed} settlements`).toEqual(
+        frontierSettlements(full, full),
+      );
       settlements += reviewSettlements(full, config).length;
       conflicts += reviewConflicts(full, config).length;
     }
@@ -155,4 +210,79 @@ describe('review derivations survive catch-up', () => {
     const kept = condense(insertSignatures(r, signatures));
     expect(Array.isArray(kept) && kept.length).toBeLessThanOrEqual(2);
   });
+
+  // Size of the condensed log for contested fields (the audit finding: the retention used to keep the
+  // whole history of a contested field). Bound: at most SIZE_FACTOR x devices changes.
+  const SIZE_FACTOR = 3;
+  const condensed = (r: Replica): number => {
+    const kept = condense(r);
+    if (!Array.isArray(kept)) throw new Error(String(kept));
+    return kept.length;
+  };
+  const signedAll = async (rs: Replica[]): Promise<Replica> => {
+    let full = rs[0] as Replica;
+    for (const r of rs) {
+      const sigs = await signOwnChanges(APP, (pairs[r.device] as CryptoKeyPair).privateKey, r, SET);
+      full = insertSignatures(full, sigs);
+    }
+    return full;
+  };
+
+  it('two devices alternating 500 writes each to one field condense to a handful', async () => {
+    let a = emptyReplica('l1');
+    let b = emptyReplica('l2');
+    const t0 = Date.now();
+    for (let i = 0; i < 500; i += 1) {
+      const wa = write(a, 'plan', 'r1', { a: `a${i}` }, { time: 1000, by: 'l1' });
+      if (wa.ok) a = wa.replica;
+      b = sync(b, a);
+      const wb = write(b, 'plan', 'r1', { a: `b${i}` }, { time: 1000, by: 'l2' });
+      if (wb.ok) b = wb.replica;
+      a = sync(a, b);
+    }
+    const full = await signedAll([a, b]);
+    const size = condensed(full);
+    expect(size).toBeLessThanOrEqual(SIZE_FACTOR * 2);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    const t1 = Date.now();
+    condense(full);
+    expect(Date.now() - t1).toBeLessThan(1000);
+  }, 60_000);
+
+  const rounds = async (devices: number, roundCount: number, perRound: number, seed: number) => {
+    const rnd = prng(seed);
+    const ids = Array.from({ length: devices }, (_, i) => `d${i}`);
+    for (const id of ids) pairs[id] ??= (await generateDeviceKeys()).signing;
+    let reps = ids.map((d) => emptyReplica(d));
+    for (let round = 0; round < roundCount; round += 1) {
+      const writers = new Set<number>();
+      while (writers.size < Math.min(perRound, devices)) writers.add(Math.floor(rnd() * devices));
+      reps = reps.map((r, i) => {
+        if (!writers.has(i)) return r;
+        const done = write(r, 'plan', 'r1', { a: `v${round}-${i}` }, { time: 1000, by: r.device });
+        return done.ok ? done.replica : r;
+      });
+      // full sync after the round: the next round's writes know this round's
+      reps = reps.map((r) => reps.reduce((acc, o) => (o === r ? acc : sync(acc, o)), r));
+    }
+    return reps;
+  };
+
+  it('25 devices writing concurrently in rounds (200 writes) stay within the bound', async () => {
+    const reps = await rounds(25, 8, 25, 7);
+    const full = await signedAll(reps);
+    const t = Date.now();
+    const size = condensed(full);
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(size).toBeLessThanOrEqual(SIZE_FACTOR * 25);
+  }, 120_000);
+
+  it('200 devices over 30 rounds stay within the bound', async () => {
+    const reps = await rounds(200, 30, 40, 11);
+    const full = await signedAll(reps);
+    const t = Date.now();
+    const size = condensed(full);
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(size).toBeLessThanOrEqual(SIZE_FACTOR * 200);
+  }, 300_000);
 });
