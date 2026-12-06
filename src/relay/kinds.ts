@@ -58,6 +58,7 @@ export const RELAY_KINDS: readonly RelayKind[] = [
   k('verbraucht', 'already-used', 409, 'fatal'),
   k('zu-viele-einschreibungen', 'enrol-rate-limited', 429, 'refused', 300_000),
   k('zu-viele-einladungen', 'invite-rate-limited', 429, 'refused', 300_000),
+  k('zu-viele-sperren', 'block-rate-limited', 429, 'refused', 300_000),
   k('klingeln-ungueltig', 'ring-invalid', 400, 'fatal'),
   k('klingeln-zu-oft', 'ring-rate-limited', 429, 'refused', 300_000),
   k('push-dienst', 'push-service-unreachable', 502, 'retry', 5_000),

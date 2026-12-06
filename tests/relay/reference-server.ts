@@ -147,6 +147,7 @@ const ERRORS: Readonly<Record<string, readonly [number, string]>> = {
   verbraucht: [409, 'used'],
   'zu-viele-einschreibungen': [429, 'enrolments'],
   'zu-viele-einladungen': [429, 'invitations'],
+  'zu-viele-sperren': [429, 'blocks'],
   'klingeln-ungueltig': [400, 'ring invalid'],
   'klingeln-zu-oft': [429, 'ring rate'],
   'push-dienst': [502, 'push service'],
@@ -1097,7 +1098,7 @@ export function createReferenceServer(config: RefConfig) {
           (me.role.startsWith('lb:') && known1?.role === me.role);
         if (!may && defect !== 'role-unchecked') return err('rolle-nicht-erlaubt', knownOrigin);
         if (!allow(`blk|${me.app}|${me.device}`, 3_600_000, limits.blocksPerHour)) {
-          return err('zu-viele-einladungen', knownOrigin);
+          return err('zu-viele-sperren', knownOrigin);
         }
         const scope = scopeOf(me.app, me.group);
         let list = blocklist.get(scope);

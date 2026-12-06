@@ -83,6 +83,26 @@ describe('real relay: enrolment, invitation, health', () => {
     expect(p.ok && p.value.until).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  it('the end day `bis` is the UTC day of the access end, also just before and after midnight UTC', async () => {
+    for (const offsetS of [-30, 30]) {
+      await real.control.reset();
+      skew = 0;
+      const t0 = Date.now();
+      const midnight = Math.ceil(t0 / DAY) * DAY; // next UTC midnight
+      await advance(midnight + offsetS * 1000 - t0);
+      const d = device();
+      const r = await d.client.enrol({ proof: await mintProof('alpha', now()) });
+      expect(r.ok, `enrol at ${offsetS}`).toBe(true);
+      const p = await d.client.ping();
+      if (!p.ok) throw new Error('ping');
+      const token = JSON.parse(d.st.value as string).access as string; // z1.<app>.<device>.<bis>.<mac>
+      const endS = Number(token.split('.')[3]);
+      expect(p.value.until).toBe(new Date(endS * 1000).toISOString().slice(0, 10));
+      expect(endS * 1000 - now()).toBeGreaterThan(89 * DAY);
+      expect(endS * 1000 - now()).toBeLessThanOrEqual(90 * DAY);
+    }
+  });
+
   it('a proof works once; an invitation enrols a second device once', async () => {
     const proof = await mintProof('alpha', now());
     const a = device();

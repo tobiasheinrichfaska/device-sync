@@ -5709,7 +5709,7 @@
                 "$type": "string",
                 "maxLength": 200
               },
-              "art": "zu-viele-einladungen"
+              "art": "zu-viele-sperren"
             }
           }
         }

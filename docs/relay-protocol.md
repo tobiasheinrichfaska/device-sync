@@ -600,7 +600,7 @@ announced, when it did. The list is what the relay has seen since its start. It 
 - **Holding:** a block is kept in the relay's RAM for 90 days (`blockHoldDays`: the longest an old access
   lives), at most 500 ids per group (`blocklistPerGroup`; blocking an id again is no new entry; a new one at the
   limit is `sperrliste-voll`, 503) and at most 30 blocks per device and hour (`blocksPerHour`; the existing
-  relay answers `zu-viele-einladungen`, open point 18). A restart loses the list. A certificate lives only 60
+  relay answers `zu-viele-sperren`, open point 18). A restart loses the list. A certificate lives only 60
   days and a blocked device cannot renew, so whoever blocks **repeats the block**: once when blocking, then at
   every start of the app and once a day, for 60 days (90 for a device that held an old access). `blockplan.ts`
   keeps that plan. When exactly a block disappears is the relay's business and is not pinned by the cases.
@@ -706,6 +706,7 @@ no status of their own (they are inside a 200) and are marked `—`. The table i
 | `verbraucht`                    | `already-used`             | 409    | fatal   | the proof or invitation was used before                                                            |
 | `zu-viele-einschreibungen`      | `enrol-rate-limited`       | 429    | refused | more than 120 enrolments with a proof or 60 with an invitation per app and hour                    |
 | `zu-viele-einladungen`          | `invite-rate-limited`      | 429    | refused | more than 10 invitations per device and hour                                                       |
+| `zu-viele-sperren`              | `block-rate-limited`       | 429    | refused | more than 30 blocks per device and hour (revision 2)                                               |
 | `klingeln-ungueltig`            | `ring-invalid`             | 400    | fatal   | a ring request that does not fit                                                                   |
 | `klingeln-zu-oft`               | `ring-rate-limited`        | 429    | refused | more than 60 rings per device and hour                                                             |
 | `push-dienst`                   | `push-service-unreachable` | 502    | retry   | the push service did not answer within 10 s                                                        |
@@ -1144,8 +1145,9 @@ cases against the running server, see "Verification against the existing relay")
     (`rolle-nicht-erlaubt`), while the office can. Whether a block must survive a restart (a dedicated store, or
     signed blocks that need none) is not decided; neither is exactly when a block ends after 90 days (the existing
     relay removes it at its next tidy-up, so not at a precise instant), which the cases do not pin.
-18. **Wire words reused or unused.** The hourly limit of `sperren` answers `zu-viele-einladungen` (429) in the
-    existing relay: a block limit with its own word would be clearer. `geraet-unbekannt` (404) is in the existing
+18. **Wire words reused or unused.** The hourly limit of `sperren` has its own word, `zu-viele-sperren` (429,
+    `block-rate-limited`); the existing relay used `zu-viele-einladungen` before and sends the new word since
+    2026-12 (resolved). `geraet-unbekannt` (404) is in the existing
     relay's table of refusals and is never sent; a client treats it like `rolle-nicht-erlaubt` for the block plan.
 19. **Possession details.** (a) The relay remembers `(device, signature)` only until `t + 121` seconds and loses
     it at a restart, so a recorded request can be replayed within its time window after a restart (the same

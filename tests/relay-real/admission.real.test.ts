@@ -353,6 +353,6 @@ describe('real relay, revision 2: the device list, blocking and the blocked hook
       kind: 'blocklist-full',
       status: 503,
     });
-    expect(failure(await office.client.block(ids[3] as string)).kind).toBe('invite-rate-limited');
+    expect(failure(await office.client.block(ids[3] as string)).kind).toBe('block-rate-limited');
   });
 });
