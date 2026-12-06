@@ -47,9 +47,10 @@ export interface SyncLimits {
   readonly maxSnapshotChanges: number;
   readonly maxSnapshotFrames: number;
   /**
-   * The slowest step cadence a snapshot is guaranteed to complete at: a snapshot of N frames takes
-   * ceil(N / maxDropsPerStep) steps, so its queued frames live max(outboxMs, steps * this) and the
-   * receiver waits that long plus `roundMs`. A snapshot that would need longer than the framing's
+   * The slowest step cadence a snapshot is guaranteed to complete at: in every step a snapshot is
+   * guaranteed `max(1, floor(maxDropsPerStep / 2))` frames per peer, whatever small messages are queued, so
+   * a snapshot of N frames takes at most ceil(N / that) steps; its queued frames live
+   * max(outboxMs, steps * this) and the receiver waits that long plus `roundMs`. A snapshot that would need longer than the framing's
    * `holdMs` is not made (`answer-too-large`).
    */
   readonly snapshotCadenceMs: number;
@@ -102,7 +103,7 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   maxPassedPerStep: 16,
   maxSnapshotChars: 3_000_000,
   maxSnapshotChanges: 5_000,
-  maxSnapshotFrames: 144,
+  maxSnapshotFrames: 60,
   snapshotCadenceMs: 10_000,
   snapshotWindowMs: 300_000,
   snapshotBackoffMaxMs: 3_600_000,

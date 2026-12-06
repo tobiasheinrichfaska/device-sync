@@ -199,15 +199,23 @@ catches such a device up through `syncOnce`, in three packets of `docs/snapshot.
    allows), only when the stand in the `want` really is below its base, and at most once per
    `snapshotWindowMs` per peer and set (`snapshot-rate-limited`). A snapshot over `maxSnapshotChars` or
    `maxSnapshotChanges` is not made (`snapshot-too-large`); one over `maxSnapshotFrames` is not queued
-   (`answer-too-large`). The window is charged only for a snapshot that was queued (a refused or unqueued
-   one, for example `outbox-full`, costs nothing).
+   (`answer-too-large`). The full window is charged only for a snapshot that was queued (a refused or unqueued
+   one, for example `outbox-full`, does not use it up). Signing costs O(retained), so every attempt, made or
+   not, is charged a short retry window of `askWindowMs` (10 s): a peer that sends a fresh `want` every step
+   while the answer cannot be queued makes us sign at most once per 10 s (`snapshot-rate-limited`, detail `retry`).
 
-**Cadence requirement.** One step sends at most `maxDropsPerStep` frames per peer, so a snapshot of N frames
-needs `ceil(N / maxDropsPerStep)` steps. Its queued frames live `max(outboxMs, steps * snapshotCadenceMs)`
-(instead of `outboxMs`) and the asker waits that long for the largest snapshot plus `roundMs`. It completes
-when the app steps at least every `snapshotCadenceMs` (10 s); a snapshot that would need longer than the
-framing's `holdMs` (120 s, the receiver drops an unfinished transfer then) is not made: `answer-too-large`
-with detail `cadence` (hence the default `maxSnapshotFrames` of 144 = 12 steps at 12 frames).
+**Cadence requirement.** Small messages go before a queued snapshot, but only within a budget: of the
+`maxDropsPerStep` frames a step sends to one peer, at least `max(1, floor(maxDropsPerStep / 2))` (the bulk rate,
+6 at the default 12) go to the snapshot, whatever small traffic is queued; small messages use the rest (and
+everything when no snapshot is queued). A snapshot of N frames therefore needs at most `ceil(N / bulk rate)`
+steps. Its queued frames live `max(outboxMs, steps * snapshotCadenceMs)` (instead of `outboxMs`, no further
+growth) and the asker waits that long for the largest snapshot plus `roundMs`. It completes when the app steps at
+least every `snapshotCadenceMs` (10 s), also under steady small traffic. The sender's expiry counts from
+queueing and the receiver's hold from the first frame, which goes out in the same step, so a span within the
+framing's `holdMs` (120 s, the receiver drops an unfinished transfer then) is consistent on both sides; a
+snapshot that would need longer is not made: `answer-too-large` with detail `cadence` (the default
+`maxSnapshotFrames` is 60 = 10 steps at 6 frames = 100 s; with `maxDropsPerStep` 2 the bulk rate is 1 and at
+most 12 frames fit).
 
 The receiver takes a snapshot only in the round of its own `want` (`stale-round` otherwise, decided before the
 snapshot is strictly read), only from the
@@ -222,11 +230,16 @@ refusal refuses the whole snapshot: the replica is unchanged**, the step reports
 peer and set: the next `want` waits `snapshotWindowMs`, then twice, four times ... at most
 `snapshotBackoffMaxMs`, and is held back (`snapshot-blocked`, detail `approval`, at each step that would have
 asked) until that delay has passed or the replica's approval state changed (a decision, a new held change).
+The backoff key covers only `replica.approval`: an approval hook that depends on other app state (a setting, a
+role) can change its answer without the key changing, and the snapshot then stays blocked until the delay
+(at most `snapshotBackoffMaxMs`) has passed.
 The app acts by deciding the held change; a taken snapshot clears the backoff. The state is a few numbers in RAM.
 
 **Queue priority.** A queued snapshot does not block the peer's other messages: at each drop call the next
-message of the peer is the oldest queued non-snapshot message, and the snapshot only gets the budget that is
-left (`maxDropsPerStep`). Each message keeps its frames in order and its own expiry. A snapshot taken is listed in
+message of the peer is the oldest queued non-snapshot message while the step's small budget
+(`maxDropsPerStep` minus the bulk rate) lasts, then the snapshot. A frame counts against the budget only when the
+relay took it; a frame the relay refuses ends exactly that message (the one tried in that call), nobody else's.
+Each message keeps its frames in order and its own expiry. A snapshot taken is listed in
 `report.caughtUp` (`set`, `from`, `added`), counts in `applied`, and the next ask pulls what lies above the
 base. Taking the same snapshot again adds nothing (`added` 0). Everything in "What a snapshot cannot prove"
 of `docs/snapshot.md` holds: the condensed part is believed on the producer's word. No timer runs and
@@ -316,45 +329,45 @@ same question and gets the same prefix again, so a refused prefix can be refused
 `maxAsksPerWindow` and the round limits, never by progress). The app decides what to do with a peer whose
 prefix is refused again and again (stop exchanging with it, raise the receiver's limits).
 
-| Limit                    | Default   | Meaning                                                                                           |
-| ------------------------ | --------- | ------------------------------------------------------------------------------------------------- |
-| `roundMs`                | 30_000    | a pull round waits this long for its answer, then it is dropped and asked again                   |
-| `idleRoundMs`            | 30_000    | a peer that is in sync is asked again after this long (finds what a lost message left behind)     |
-| `outboxMs`               | 25_000    | a queued message the relay did not take within this time is dropped (the relay keeps one 30 s)    |
-| `maxQueuedFrames`        | 200       | frames waiting for one peer; a message that does not fit is dropped (`outbox-full`)               |
-| `maxDropsPerStep`        | 12        | `drop` calls of one step (each carries one frame per recipient, at most 50 recipients)            |
-| `maxCollectCalls`        | 5         | `collect` calls of one step                                                                       |
-| `maxMessagesPerStep`     | 500       | messages one step takes in                                                                        |
-| `maxCollectBytes`        | 8_388_608 | content bytes one step takes in                                                                   |
-| `maxPiecesPerRound`      | 200       | pieces one round takes before it is ended as hostile (`round-overflow`)                           |
-| `maxAsksPerWindow`       | 8         | asks of one peer answered per window; more are dropped (`ask-rate-limited`)                       |
-| `askWindowMs`            | 10_000    | the window of the line above                                                                      |
-| `rememberedAsks`         | 16        | round ids of answered asks remembered per peer (`duplicate-ask`)                                  |
-| `answerChanges`          | 400       | budget of one answer, in changes (a cut answer says `more`; the next round continues)             |
-| `answerChars`            | 240_000   | budget of one answer, in JSON characters                                                          |
-| `maxFramesPerAnswer`     | 60        | frames of one answer; the budget is halved until it fits, else `answer-too-large`                 |
-| `maxSets`                | 16        | data sets a registry may hold besides the main one                                                |
-| `maxExchangeEnvelopes`   | 100       | newest envelopes one mailbox exchange (or file) offers and announces                              |
-| `maxExchangeFileBytes`   | 8_000_000 | payload bytes of an exchange file; the answer budget is halved until it fits                      |
-| `maxNoticeChars`         | 8000      | characters of the notice slot of an exchange file                                                 |
-| `maxRememberedPeers`     | 256       | peers the stand memory of an exchange file remembers                                              |
-| `maxPassedPerStep`       | 16        | files of trusted devices that are not sync packets (key grants) handed to the app per step        |
-| `maxSnapshotChars`       | 3_000_000 | JSON characters of one snapshot made or taken (`snapshot-too-large`)                              |
-| `maxSnapshotChanges`     | 5_000     | retained changes of one snapshot made or taken                                                    |
-| `maxSnapshotFrames`      | 144       | frames of one snapshot; a larger one is not queued (`answer-too-large`)                           |
-| `snapshotCadenceMs`      | 10_000    | the slowest step cadence a snapshot completes at: scales its outbox expiry and the asker's wait   |
-| `snapshotWindowMs`       | 300_000   | one snapshot made, and one asked for, per peer and set per window (`snapshot-rate-limited`)       |
-| `snapshotBackoffMaxMs`   | 3_600_000 | longest wait before a snapshot refused for approval is asked for again (`snapshot-blocked`)       |
-| `maxSnapshotsPerStep`    | 1         | snapshots judged per step over all peers (each costs a signature check per retained change)       |
-| `maxEvents`              | 50        | events listed in one report                                                                       |
-| `busyHoldMs`             | 30_000    | after a frame came or went the step stays "busy" (fast cadence) this long                         |
-| `failureBaseMs`          | 2_000     | pause after a failed collect, doubled for every failure in a row                                  |
-| `failureCapMs`           | 60_000    | longest such pause                                                                                |
-| `maxNoticeTargets`       | 20        | removed devices asked for presence at once, to tell them of their removal                         |
-| `retellMs`               | 600_000   | a removed device still present this long after it was told is told again                          |
-| `maxNoticesPerStep`      | 2         | removal notices judged per step and peer; more are dropped (`notice-rate-limited`)                |
-| `maxNoticesPerStepTotal` | 4         | removal notices judged per step over all peers together; more are dropped (`notice-rate-limited`) |
-| `rememberedNotices`      | 200       | devices remembered as told (RAM only; the oldest is forgotten first)                              |
+| Limit                    | Default   | Meaning                                                                                                                                |
+| ------------------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `roundMs`                | 30_000    | a pull round waits this long for its answer, then it is dropped and asked again                                                        |
+| `idleRoundMs`            | 30_000    | a peer that is in sync is asked again after this long (finds what a lost message left behind)                                          |
+| `outboxMs`               | 25_000    | a queued message the relay did not take within this time is dropped (the relay keeps one 30 s)                                         |
+| `maxQueuedFrames`        | 200       | frames waiting for one peer; a message that does not fit is dropped (`outbox-full`)                                                    |
+| `maxDropsPerStep`        | 12        | `drop` calls of one step (each carries one frame per recipient, at most 50 recipients)                                                 |
+| `maxCollectCalls`        | 5         | `collect` calls of one step                                                                                                            |
+| `maxMessagesPerStep`     | 500       | messages one step takes in                                                                                                             |
+| `maxCollectBytes`        | 8_388_608 | content bytes one step takes in                                                                                                        |
+| `maxPiecesPerRound`      | 200       | pieces one round takes before it is ended as hostile (`round-overflow`)                                                                |
+| `maxAsksPerWindow`       | 8         | asks of one peer answered per window; more are dropped (`ask-rate-limited`)                                                            |
+| `askWindowMs`            | 10_000    | the window of the line above                                                                                                           |
+| `rememberedAsks`         | 16        | round ids of answered asks remembered per peer (`duplicate-ask`)                                                                       |
+| `answerChanges`          | 400       | budget of one answer, in changes (a cut answer says `more`; the next round continues)                                                  |
+| `answerChars`            | 240_000   | budget of one answer, in JSON characters                                                                                               |
+| `maxFramesPerAnswer`     | 60        | frames of one answer; the budget is halved until it fits, else `answer-too-large`                                                      |
+| `maxSets`                | 16        | data sets a registry may hold besides the main one                                                                                     |
+| `maxExchangeEnvelopes`   | 100       | newest envelopes one mailbox exchange (or file) offers and announces                                                                   |
+| `maxExchangeFileBytes`   | 8_000_000 | payload bytes of an exchange file; the answer budget is halved until it fits                                                           |
+| `maxNoticeChars`         | 8000      | characters of the notice slot of an exchange file                                                                                      |
+| `maxRememberedPeers`     | 256       | peers the stand memory of an exchange file remembers                                                                                   |
+| `maxPassedPerStep`       | 16        | files of trusted devices that are not sync packets (key grants) handed to the app per step                                             |
+| `maxSnapshotChars`       | 3_000_000 | JSON characters of one snapshot made or taken (`snapshot-too-large`)                                                                   |
+| `maxSnapshotChanges`     | 5_000     | retained changes of one snapshot made or taken                                                                                         |
+| `maxSnapshotFrames`      | 60        | frames of one snapshot; a larger one is not queued (`answer-too-large`)                                                                |
+| `snapshotCadenceMs`      | 10_000    | the slowest step cadence a snapshot completes at: scales its outbox expiry and the asker's wait (bulk rate: half of `maxDropsPerStep`) |
+| `snapshotWindowMs`       | 300_000   | one snapshot made, and one asked for, per peer and set per window (`snapshot-rate-limited`)                                            |
+| `snapshotBackoffMaxMs`   | 3_600_000 | longest wait before a snapshot refused for approval is asked for again (`snapshot-blocked`)                                            |
+| `maxSnapshotsPerStep`    | 1         | snapshots judged per step over all peers (each costs a signature check per retained change)                                            |
+| `maxEvents`              | 50        | events listed in one report                                                                                                            |
+| `busyHoldMs`             | 30_000    | after a frame came or went the step stays "busy" (fast cadence) this long                                                              |
+| `failureBaseMs`          | 2_000     | pause after a failed collect, doubled for every failure in a row                                                                       |
+| `failureCapMs`           | 60_000    | longest such pause                                                                                                                     |
+| `maxNoticeTargets`       | 20        | removed devices asked for presence at once, to tell them of their removal                                                              |
+| `retellMs`               | 600_000   | a removed device still present this long after it was told is told again                                                               |
+| `maxNoticesPerStep`      | 2         | removal notices judged per step and peer; more are dropped (`notice-rate-limited`)                                                     |
+| `maxNoticesPerStepTotal` | 4         | removal notices judged per step over all peers together; more are dropped (`notice-rate-limited`)                                      |
+| `rememberedNotices`      | 200       | devices remembered as told (RAM only; the oldest is forgotten first)                                                                   |
 
 (The `## Limits` table is read by `tests/sync/docs.test.ts`: it lists exactly `SYNC_LIMITS`.)
 

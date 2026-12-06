@@ -46,6 +46,8 @@ export interface SetPeerState {
   snapAskedMs?: number;
   /** When this device last made a snapshot of this set for this peer. */
   snapMadeMs?: number;
+  /** When this device last started making a snapshot of this set for this peer (made or not): the short retry window. */
+  snapTriedMs?: number;
   /** A snapshot was refused for an approval reason: no new `want` until the approval state changes or `untilMs`. */
   snapBlock?:
     { readonly strikes: number; readonly untilMs: number; readonly key: string } | undefined;
@@ -86,8 +88,6 @@ export interface Queued {
   readonly ttlMs?: number;
   /** A snapshot: small messages overtake it in the peer's queue (its own frames stay in order). */
   readonly bulk?: true;
-  /** For a snapshot: calls in which a smaller message of the peer went first (extends its expiry). */
-  passed?: number;
   next: number;
 }
 

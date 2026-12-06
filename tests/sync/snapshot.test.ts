@@ -2,10 +2,10 @@
 // started from a snapshot of A (it holds a pruned log, `Replica.base`); A and B go offline; D joins with
 // nothing and can only talk to C, which cannot serve it from its log: D asks for a snapshot. Real keys,
 // signatures and trust; the reference relay; a virtual clock; no timers.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sealFile } from '../../src/core/index.ts';
 import { needsSnapshot, snapshot, type Replica, type Snapshot } from '../../src/log/index.ts';
-import { queueFile, totals, writeSnapshotPacket } from '../../src/sync/index.ts';
+import { queueFile, totals, writeSnapshotPacket, writeWantPacket } from '../../src/sync/index.ts';
 import { readPacket } from '../../src/sync/wire.ts';
 import {
   APP,
@@ -299,7 +299,7 @@ describe('seeded schedules with a chaotic relay', () => {
 
 describe('snapshot audit findings', () => {
   const BULK = { count: 200, chars: 1_800 };
-  const slow = { maxDropsPerStep: 2 };
+  const slow = { maxDropsPerStep: 4 };
 
   it('a large snapshot completes at a 10 s step cadence', async () => {
     const s = await scenario({ bulk: BULK });
@@ -397,7 +397,7 @@ describe('snapshot audit findings: approval backoff and queue priority', () => {
 
   it('a small answer overtakes a snapshot in flight and keeps its own deadline', async () => {
     const s = await scenario({ bulk: { count: 200, chars: 1_800 } });
-    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: { maxDropsPerStep: 2 } };
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: { maxDropsPerStep: 4 } };
     const queue = () => s.c.state.outbox.get(s.d.id) ?? [];
     for (let i = 0; i < 30; i += 1) {
       await step(s.w, s.c);
@@ -424,5 +424,93 @@ describe('snapshot audit findings: approval backoff and queue priority', () => {
       s.w.advance(10_000);
     }
     expect(notesOf(s.d)).toBe(s.expected);
+  });
+});
+
+describe('snapshot audit findings: livelock, charging, exact drain', () => {
+  // four frames a step, two of them kept for the snapshot: 22 frames take 11 steps = 110 s of the 120 s hold
+  const tight = { maxDropsPerStep: 4, maxSnapshotFrames: 24 };
+
+  it('a max-size snapshot completes at the cadence under steady small traffic', async () => {
+    const s = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: tight };
+    for (let i = 0; i < 40 && notesOf(s.d) !== s.expected; i += 1) {
+      // three small messages for D in every step: before the fix they left the snapshot one frame a step
+      for (let k = 0; k < 3; k += 1) await craft(s, {} as Snapshot, ROUND);
+      await step(s.w, s.c);
+      await step(s.w, s.d);
+      s.w.advance(10_000);
+    }
+    expect(notesOf(s.d)).toBe(s.expected);
+  });
+
+  it('a snapshot is queued for the span the reserved budget needs, or refused early', async () => {
+    const s = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    // one frame a step is guaranteed (max 2): 22 frames need 220 s, more than the framing holds a transfer
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: { maxDropsPerStep: 2 } };
+    await rounds(s.w, 14, [s.c, s.d]);
+    expect(totals(s.c.state)['answer-too-large'] ?? 0).toBeGreaterThan(0);
+    expect(s.d.replica.collections.notes).toBeUndefined();
+  });
+
+  it('a want that cannot be queued does not make us sign again at every step', async () => {
+    const s = await scenario();
+    s.c.config = { ...s.c.config, limits: { maxSnapshotFrames: 0 } };
+    const sign = vi.spyOn(crypto.subtle, 'sign');
+    try {
+      for (let i = 0; i < 6; i += 1) {
+        const id = `00000000000000${i}0`;
+        const sealed = await sealFile({
+          appId: APP,
+          own: { device: s.d.id, agreement: s.d.keys.agreement },
+          to: { device: s.c.id, dh: s.c.intro.dh },
+          payload: writeWantPacket(APP, id, SET, {}),
+          random: freshRandom(70 + i)(12),
+        });
+        if (!sealed.ok) throw new Error(sealed.reason);
+        queueFile(s.d.config, s.d.state, s.c.id, sealed.file, s.w.now());
+        await step(s.w, s.d);
+        sign.mockClear();
+        await step(s.w, s.c);
+        s.w.advance(1_000);
+        // the first want signs once; the wants of the next seconds are refused before any signing
+        if (i > 0) expect(sign).not.toHaveBeenCalled();
+      }
+    } finally {
+      sign.mockRestore();
+    }
+    expect(totals(s.c.state)['answer-too-large']).toBe(1);
+    expect(totals(s.c.state)['snapshot-rate-limited'] ?? 0).toBeGreaterThan(0);
+    expect(setPeer(s.c.state, s.d.id, SET).snapMadeMs).toBeUndefined();
+  });
+
+  it('a failed small send does not count towards the snapshot and removes exactly its message', async () => {
+    const s = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits: tight };
+    for (let i = 0; i < 4; i += 1) {
+      await step(s.w, s.c);
+      await step(s.w, s.d);
+      s.w.advance(10_000);
+    }
+    const queue = () => s.c.state.outbox.get(s.d.id) ?? [];
+    const big = queue()[0]!;
+    expect(big.bulk).toBe(true);
+    const inner = s.c.config.relay;
+    let failed = 0;
+    s.c.config = {
+      ...s.c.config,
+      relay: Object.assign(Object.create(inner as object), {
+        drop: async (...args: Parameters<typeof inner.drop>) =>
+          failed++ === 0 ? { ok: false, kind: 'x', class: 'retry' } : inner.drop(...args),
+      }) as never,
+    };
+    await craft(s, {} as Snapshot, ROUND);
+    const small = queue().find((q) => !q.bulk)!;
+    const next = big.next;
+    await step(s.w, s.c);
+    expect(queue()).not.toContain(small);
+    expect(queue()).toContain(big);
+    expect(big.next - next).toBeLessThanOrEqual(tight.maxDropsPerStep - 1);
+    expect((big as { passed?: number }).passed ?? 0).toBe(0);
   });
 });

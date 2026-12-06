@@ -292,8 +292,7 @@ async function run(
   const lim = resolveSyncLimits(cfg.limits);
   // how long an asker waits for a snapshot: the longest one it takes (frames over steps at the cadence) plus a round
   const snapWaitMs =
-    Math.ceil(lim.maxSnapshotFrames / Math.max(1, lim.maxDropsPerStep)) * lim.snapshotCadenceMs +
-    lim.roundMs;
+    Math.ceil(lim.maxSnapshotFrames / bulkFramesPerStep(lim)) * lim.snapshotCadenceMs + lim.roundMs;
   const ownRelay = await cfg.relay.deviceId();
   if (ownRelay === undefined) return { ok: false, reason: 'not-enrolled' };
   const own = cfg.own;
@@ -549,7 +548,7 @@ async function run(
     }
   }
   for (const [device, list] of state.outbox) {
-    const keep = list.filter((q) => now - q.queuedMs < expiryOf(q, lim));
+    const keep = list.filter((q) => now - q.queuedMs < (q.ttlMs ?? lim.outboxMs));
     for (let i = keep.length; i < list.length; i += 1) note('outbox-expired', device);
     if (keep.length === 0) state.outbox.delete(device);
     else state.outbox.set(device, keep);
@@ -782,9 +781,15 @@ async function run(
     if (ps.snapMadeMs !== undefined && now - ps.snapMadeMs < lim.snapshotWindowMs) {
       return note('snapshot-rate-limited', peer.device);
     }
+    // a failed attempt (signing costs O(retained)) is charged a short window, not the full one: a peer that
+    // sends a fresh `want` every step while the answer cannot be queued must not make us sign every step
+    if (ps.snapTriedMs !== undefined && now - ps.snapTriedMs < lim.askWindowMs) {
+      return note('snapshot-rate-limited', peer.device, 'retry');
+    }
     if (needsSnapshot(ctx.replica, vector).length === 0) {
       return note('ignored-message', peer.device, 'want');
     }
+    ps.snapTriedMs = now;
     ps.answered.push(roundId);
     if (ps.answered.length > lim.rememberedAsks) ps.answered.shift();
     const made = await makeSnapshot(ctx.replica, {
@@ -1102,7 +1107,7 @@ async function run(
     // a long message goes out over several steps: it lives that long, or is not made at all
     let ttlMs: number | undefined;
     if (spread) {
-      const span = Math.ceil(total / Math.max(1, lim.maxDropsPerStep)) * lim.snapshotCadenceMs;
+      const span = Math.ceil(total / bulkFramesPerStep(lim)) * lim.snapshotCadenceMs;
       if (span > FRAMING_LIMITS.holdMs) {
         note('answer-too-large', peer.device, 'cadence');
         return false;
@@ -1184,17 +1189,21 @@ async function run(
   }
 
   async function drain(): Promise<void> {
+    // calls of this step in which a small message of the peer went first (a snapshot keeps `bulkFramesPerStep`)
+    const smallSent = new Map<string, number>();
+    const smallBudget = lim.maxDropsPerStep - bulkFramesPerStep(lim);
     for (let call = 0; call < lim.maxDropsPerStep; call += 1) {
       const batch: { device: string; content: Uint8Array; q: Queued }[] = [];
       for (const [device, list] of state.outbox) {
         const peer = roster.peers.get(device) ?? state.noticeTargets.get(device);
         if (!peer) continue;
-        // a small message overtakes a queued snapshot (bulk); within each kind the order is first in, first out
-        const q = list.find((x) => !x.bulk) ?? list[0];
+        // a small message overtakes a queued snapshot (bulk) while the step's small budget lasts; within
+        // each kind the order is first in, first out
+        const small = list.find((x) => !x.bulk);
+        const big = list.find((x) => x.bulk);
+        const q =
+          small && (!big || (smallSent.get(device) ?? 0) < smallBudget) ? small : (big ?? small);
         if (!q) continue;
-        // a snapshot passed over in this call is owed the time: its expiry grows (see `expiryOf`)
-        const owed = q.bulk ? undefined : list.find((x) => x.bulk);
-        if (owed) owed.passed = (owed.passed ?? 0) + 1;
         const content = q.frames[q.next];
         if (content) batch.push({ device, content, q });
         if (batch.length >= 50) break;
@@ -1208,18 +1217,19 @@ async function run(
       );
       if (!result.ok) {
         relayFailure = { kind: result.kind, class: result.class };
-        for (const b of batch) discard(b.device, 'drop-failed', result.kind);
+        for (const b of batch) discard(b.device, b.q, 'drop-failed', result.kind);
         if (result.class === 'fatal' || result.class === 'reenrol') return;
         continue;
       }
       for (const [i, b] of batch.entries()) {
         const r = result.value.results[i];
         if (!r || !r.ok) {
-          discard(b.device, 'drop-refused', r && !r.ok ? r.kind : 'missing');
+          discard(b.device, b.q, 'drop-refused', r && !r.ok ? r.kind : 'missing');
           continue;
         }
         framesSent += 1;
         state.busyUntil = now + lim.busyHoldMs;
+        if (!b.q.bulk) smallSent.set(b.device, (smallSent.get(b.device) ?? 0) + 1);
         b.q.next += 1;
         if (b.q.next >= b.q.frames.length) {
           messagesSent += 1;
@@ -1233,12 +1243,10 @@ async function run(
     }
   }
 
-  /** A frame the relay did not take: the rest of that message is useless (a gap), so it goes. */
-  function discard(device: string, code: SyncCode, detail: string): void {
+  /** A frame the relay did not take: the rest of that message (the one this call tried) is useless (a gap), so it goes. */
+  function discard(device: string, q: Queued, code: SyncCode, detail: string): void {
     note(code, device, detail);
-    const q =
-      (state.outbox.get(device) ?? []).find((x) => !x.bulk) ?? state.outbox.get(device)?.[0];
-    if (q) removeQueued(device, q);
+    removeQueued(device, q);
   }
 
   function removeQueued(device: string, q: Queued): void {
@@ -1252,15 +1260,11 @@ async function run(
 export type { PeerState, Roster, RelayFailure };
 
 /**
- * How long a queued message may wait. A snapshot (`bulk`) is owed the calls in which smaller messages went
- * first: its expiry grows by one cadence per `maxDropsPerStep` calls passed over, never beyond the framing's
- * `holdMs` (the receiver drops an unfinished transfer then anyway).
+ * Frames per step a queued snapshot is guaranteed per peer: small messages take at most the rest of
+ * `maxDropsPerStep`, so a snapshot of N frames needs at most ceil(N / this) steps, under any small traffic.
  */
-function expiryOf(q: Queued, lim: SyncLimits): number {
-  const base = q.ttlMs ?? lim.outboxMs;
-  if (!q.bulk || !q.passed) return base;
-  const owed = Math.ceil(q.passed / Math.max(1, lim.maxDropsPerStep)) * lim.snapshotCadenceMs;
-  return Math.max(base, Math.min(base + owed, FRAMING_LIMITS.holdMs));
+function bulkFramesPerStep(lim: SyncLimits): number {
+  return Math.max(1, Math.floor(lim.maxDropsPerStep / 2));
 }
 
 /** A short value of the replica's approval state: it changes when a change is held, decided or leaves. */
