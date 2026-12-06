@@ -511,6 +511,86 @@ describe('snapshot audit findings: livelock, charging, exact drain', () => {
     expect(queue()).not.toContain(small);
     expect(queue()).toContain(big);
     expect(big.next - next).toBeLessThanOrEqual(tight.maxDropsPerStep - 1);
-    expect((big as { passed?: number }).passed ?? 0).toBe(0);
+    expect(big.next - next).toBeGreaterThan(0);
+  });
+});
+
+describe('snapshot audit findings: queue time of bulk and small messages', () => {
+  /** D asks C (a real want of D); C queues its snapshot for D. */
+  async function firstSnapshot(s: Scenario): Promise<void> {
+    for (let i = 0; i < 4 && (s.c.state.outbox.get(s.d.id) ?? []).length === 0; i += 1) {
+      await step(s.w, s.d);
+      await step(s.w, s.c);
+    }
+    expect((s.c.state.outbox.get(s.d.id) ?? []).some((q) => q.bulk)).toBe(true);
+  }
+
+  /** A second want of D with a new round id (the window is 0, so C makes a second snapshot for D). */
+  async function queueWant(s: Scenario, id: string, seed: number): Promise<void> {
+    const sealed = await sealFile({
+      appId: APP,
+      own: { device: s.d.id, agreement: s.d.keys.agreement },
+      to: { device: s.c.id, dh: s.c.intro.dh },
+      payload: writeWantPacket(APP, id, SET, {}),
+      random: freshRandom(seed)(12),
+    });
+    if (!sealed.ok) throw new Error(sealed.reason);
+    expect(queueFile(s.d.config, s.d.state, s.c.id, sealed.file, s.w.now()).ok).toBe(true);
+  }
+
+  it('a snapshot queued behind another one lives long enough for both', async () => {
+    const s = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    s.c.config = { ...s.c.config, limits: { snapshotWindowMs: 0, askWindowMs: 0 } };
+    // two wants of D reach C in one step: two snapshots of 22 frames for one peer
+    await queueWant(s, 'abcdef0123456789', 91);
+    await queueWant(s, '0123abcdef456789', 92);
+    await step(s.w, s.d);
+    await step(s.w, s.c);
+    const queue = () => s.c.state.outbox.get(s.d.id) ?? [];
+    expect(queue().filter((q) => q.bulk)).toHaveLength(2);
+    // steady small traffic holds the snapshots to their guaranteed 6 frames a step: 44 frames, 8 steps
+    for (let i = 0; i < 14 && queue().some((q) => q.bulk); i += 1) {
+      for (let k = 0; k < 6; k += 1) await craft(s, {} as Snapshot, ROUND);
+      s.w.advance(10_000);
+      await step(s.w, s.c);
+    }
+    expect(totals(s.c.state)['outbox-expired'] ?? 0).toBe(0);
+    expect(queue().some((q) => q.bulk)).toBe(false);
+  });
+
+  it('a long small message queued next to a snapshot lives as long as its share needs', async () => {
+    const s = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    await firstSnapshot(s);
+    // 30 frames at the small share of 6 a step need 5 steps = 50 s, more than the 25 s outbox time
+    const file = new Uint8Array(30 * 40_000).map((_, i) => (i * 7 + 3) & 255);
+    expect(queueFile(s.c.config, s.c.state, s.d.id, file, s.w.now()).ok).toBe(true);
+    const small = (s.c.state.outbox.get(s.d.id) ?? []).find((q) => !q.bulk)!;
+    expect(small.frames.length).toBeGreaterThanOrEqual(25);
+    const frames = small.frames.length;
+    for (let i = 0; i < 12 && (s.c.state.outbox.get(s.d.id) ?? []).includes(small); i += 1) {
+      s.w.advance(10_000);
+      await step(s.w, s.c);
+    }
+    expect(small.next).toBe(frames);
+    expect(totals(s.c.state)['outbox-expired'] ?? 0).toBe(0);
+  });
+
+  it('a snapshot whose span plus one cadence of jitter reaches the framing hold is not made', async () => {
+    const probe = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    await firstSnapshot(probe);
+    const frames = (probe.c.state.outbox.get(probe.d.id) ?? []).find((q) => q.bulk)!.frames.length;
+    const steps = Math.ceil(frames / 6);
+    expect(120_000 % steps).toBe(0);
+    // the span is exactly the hold: the receiver drops the transfer at the first jitter
+    const s = await scenario({ bulk: { count: 300, chars: 1_800 } });
+    const limits = { snapshotCadenceMs: 120_000 / steps };
+    for (const m of [s.c, s.d]) m.config = { ...m.config, limits };
+    for (let i = 0; i < 4; i += 1) {
+      await step(s.w, s.d);
+      await step(s.w, s.c);
+      s.w.advance(1_000);
+    }
+    expect(totals(s.c.state)['answer-too-large'] ?? 0).toBeGreaterThan(0);
+    expect((s.c.state.outbox.get(s.d.id) ?? []).some((q) => q.bulk)).toBe(false);
   });
 });

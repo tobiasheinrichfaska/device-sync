@@ -84,8 +84,8 @@ export interface Queued {
   readonly notice?: true;
   readonly frames: readonly Uint8Array[];
   readonly queuedMs: number;
-  /** How long this message may wait for the relay (default `outboxMs`; a snapshot waits longer). */
-  readonly ttlMs?: number;
+  /** How long this message may wait for the relay (default `outboxMs`; a snapshot, and small messages sharing the queue with one, wait longer). */
+  ttlMs?: number;
   /** A snapshot: small messages overtake it in the peer's queue (its own frames stay in order). */
   readonly bulk?: true;
   next: number;

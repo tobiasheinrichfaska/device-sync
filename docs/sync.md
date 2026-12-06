@@ -208,14 +208,25 @@ catches such a device up through `syncOnce`, in three packets of `docs/snapshot.
 `maxDropsPerStep` frames a step sends to one peer, at least `max(1, floor(maxDropsPerStep / 2))` (the bulk rate,
 6 at the default 12) go to the snapshot, whatever small traffic is queued; small messages use the rest (and
 everything when no snapshot is queued). A snapshot of N frames therefore needs at most `ceil(N / bulk rate)`
-steps. Its queued frames live `max(outboxMs, steps * snapshotCadenceMs)` (instead of `outboxMs`, no further
-growth) and the asker waits that long for the largest snapshot plus `roundMs`. It completes when the app steps at
+steps. Its queued frames live `max(outboxMs, steps * snapshotCadenceMs)`, where `steps` also counts the frames of
+snapshots queued ahead of it for the same peer (a second data set's snapshot waits behind the first in one FIFO and
+is not charged for that wait twice), and the asker waits that long for the largest snapshot plus `roundMs`. Small
+messages queued while a snapshot is queued for the peer get only the rest of each step's drops, so their time to
+live is stretched the same way: `max(outboxMs, ceil(small frames up to and including it / (maxDropsPerStep - bulk
+rate)) * snapshotCadenceMs)`, at most `holdMs` minus one cadence (a longer one is dropped by the receiver anyway).
+It completes when the app steps at
 least every `snapshotCadenceMs` (10 s), also under steady small traffic. The sender's expiry counts from
-queueing and the receiver's hold from the first frame, which goes out in the same step, so a span within the
-framing's `holdMs` (120 s, the receiver drops an unfinished transfer then) is consistent on both sides; a
-snapshot that would need longer is not made: `answer-too-large` with detail `cadence` (the default
+queueing and the receiver's hold from the first frame, which goes out in the same step. The receiver sweeps an
+unfinished transfer at `>=` `holdMs` (120 s) after its first frame and the last frame can come one cadence late, so
+a snapshot whose own span (`ceil(frames / bulk rate) * snapshotCadenceMs`) reaches `holdMs` is not made:
+`answer-too-large` with detail `cadence` (the default
 `maxSnapshotFrames` is 60 = 10 steps at 6 frames = 100 s; with `maxDropsPerStep` 2 the bulk rate is 1 and at
-most 12 frames fit).
+most 11 frames fit).
+
+Both sides must run with the same limits: the asker computes how long it waits (`snapWaitMs`) from its own
+`maxSnapshotFrames`, `maxDropsPerStep`, `snapshotCadenceMs` and `roundMs`, the sender its expiry and its refusal from
+its own; a sender with a slower cadence or a larger limit than the asker assumes can send a snapshot the asker has
+stopped waiting for (`round-timeout`, detail `snapshot`).
 
 The receiver takes a snapshot only in the round of its own `want` (`stale-round` otherwise, decided before the
 snapshot is strictly read), only from the
@@ -233,12 +244,15 @@ asked) until that delay has passed or the replica's approval state changed (a de
 The backoff key covers only `replica.approval`: an approval hook that depends on other app state (a setting, a
 role) can change its answer without the key changing, and the snapshot then stays blocked until the delay
 (at most `snapshotBackoffMaxMs`) has passed.
-The app acts by deciding the held change; a taken snapshot clears the backoff. The state is a few numbers in RAM.
+The app acts by deciding the held change; a taken snapshot clears the backoff, nothing else does: the strikes are reset only when a snapshot is taken. The backoff recognises the approval state by a 32-bit FNV hash of the held entries (`approvalKey`): a stream of unrelated approval changes (any change of the state changes the key) lifts the block each time, so it defeats the backoff, and a collision hides a change. The state is a few numbers in RAM.
 
 **Queue priority.** A queued snapshot does not block the peer's other messages: at each drop call the next
 message of the peer is the oldest queued non-snapshot message while the step's small budget
 (`maxDropsPerStep` minus the bulk rate) lasts, then the snapshot. A frame counts against the budget only when the
-relay took it; a frame the relay refuses ends exactly that message (the one tried in that call), nobody else's.
+relay took it; a frame the relay refuses ends exactly that message (the one tried in that call), nobody else's. One
+failed `drop` call is different: whatever the error class (also `retry`), every message tried in that call is
+discarded (`drop-failed`), a snapshot among them, which then costs up to a new `want` and a new snapshot (a window
+later at the earliest). This is not softened.
 Each message keeps its frames in order and its own expiry. A snapshot taken is listed in
 `report.caughtUp` (`set`, `from`, `added`), counts in `applied`, and the next ask pulls what lies above the
 base. Taking the same snapshot again adds nothing (`added` 0). Everything in "What a snapshot cannot prove"

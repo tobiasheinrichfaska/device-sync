@@ -1107,12 +1107,20 @@ async function run(
     // a long message goes out over several steps: it lives that long, or is not made at all
     let ttlMs: number | undefined;
     if (spread) {
-      const span = Math.ceil(total / bulkFramesPerStep(lim)) * lim.snapshotCadenceMs;
-      if (span > FRAMING_LIMITS.holdMs) {
+      const rate = bulkFramesPerStep(lim);
+      // its own transfer, from its first frame to its last, is what the receiver holds (`holdMs`, swept at `>=`
+      // from the first frame); one cadence of jitter is part of the span
+      const span = Math.ceil(total / rate) * lim.snapshotCadenceMs;
+      if (span >= FRAMING_LIMITS.holdMs) {
         note('answer-too-large', peer.device, 'cadence');
         return false;
       }
-      ttlMs = Math.max(lim.outboxMs, span);
+      // it also waits for the snapshot frames queued ahead of it (one FIFO of the peer's snapshots)
+      const ahead = (state.outbox.get(peer.device) ?? []).reduce(
+        (n, q) => (q.bulk ? n + q.frames.length - q.next : n),
+        0,
+      );
+      ttlMs = Math.max(lim.outboxMs, Math.ceil((ahead + total) / rate) * lim.snapshotCadenceMs);
     }
     if (queuedFrames(state, peer.device) + total > lim.maxQueuedFrames) {
       note('outbox-full', peer.device);
@@ -1120,7 +1128,9 @@ async function run(
     }
     const stamped =
       ttlMs === undefined ? queued : queued.map((q) => ({ ...q, ttlMs, bulk: true as const }));
-    state.outbox.set(peer.device, [...(state.outbox.get(peer.device) ?? []), ...stamped]);
+    const list = [...(state.outbox.get(peer.device) ?? []), ...stamped];
+    stampSmall(lim, list);
+    state.outbox.set(peer.device, list);
     return true;
   }
 
@@ -1267,6 +1277,25 @@ function bulkFramesPerStep(lim: SyncLimits): number {
   return Math.max(1, Math.floor(lim.maxDropsPerStep / 2));
 }
 
+/**
+ * While a snapshot is queued for a peer, its small messages get only the rest of each step's drops
+ * (`maxDropsPerStep` minus the bulk rate), so a small message of N frames behind M small frames needs
+ * `ceil((M + N) / share)` steps: its time to live is stretched to that (never shortened, never past the framing's
+ * hold minus a cadence, where the receiver would drop it anyway).
+ */
+function stampSmall(lim: SyncLimits, list: readonly Queued[]): void {
+  if (!list.some((q) => q.bulk)) return;
+  const share = Math.max(1, lim.maxDropsPerStep - bulkFramesPerStep(lim));
+  const cap = FRAMING_LIMITS.holdMs - lim.snapshotCadenceMs;
+  let ahead = 0;
+  for (const q of list) {
+    if (q.bulk) continue;
+    ahead += q.frames.length - q.next;
+    const need = Math.min(Math.ceil(ahead / share) * lim.snapshotCadenceMs, cap);
+    q.ttlMs = Math.max(q.ttlMs ?? lim.outboxMs, need);
+  }
+}
+
 /** A short value of the replica's approval state: it changes when a change is held, decided or leaves. */
 function approvalKey(replica: Replica): string {
   let h = 2166136261;
@@ -1310,9 +1339,8 @@ export function queueFile(
   if (queuedFrames(state, device) + frames.length > lim.maxQueuedFrames) {
     return { ok: false, reason: 'outbox-full' };
   }
-  state.outbox.set(device, [
-    ...(state.outbox.get(device) ?? []),
-    { frames, queuedMs: nowMs, next: 0 },
-  ]);
+  const list = [...(state.outbox.get(device) ?? []), { frames, queuedMs: nowMs, next: 0 }];
+  stampSmall(lim, list);
+  state.outbox.set(device, list);
   return { ok: true };
 }
