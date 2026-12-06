@@ -779,6 +779,14 @@ against the code AND against an independent derivation written from this text wi
   spelling (spaces, other member order, escapes, a duplicate or unknown member, a `__proto__` member,
   non-canonical base64url, a leading zero in a number, a byte order mark) is refused. Reading is bounded
   before parsing (the cap is a function of the limits) and answers `undefined`, never throws.
+- **Exception: members inside a change.** The log layer's JSON readers (`parseChange`, hence
+  `parseSyncMessage(Text)`, exchange files and packets, the channel body, snapshots, stored replicas and
+  the removal notice) read a change as an object: the order of its members is not checked, and where a
+  reader does not rebuild the text (channel body, packets, exchange files) neither is white space between
+  tokens. The outer frame is still exact (member list and order). This is safe because no id, check
+  value, hash link or signature is computed from received bytes: `check`, `prev` and `sig` are computed
+  from the parsed fields and the fixed signed text, and ids and receipt keys come from the envelope, a
+  separate strict format. Two spellings of one change are one change (`tests/log/spelling.test.ts`).
 - **Refusals are codes** (`reason`), never sentences, and a refusal leaves every state exactly as it was.
 
 ## Session

@@ -206,7 +206,7 @@ to the code (`tests/docs.test.ts`, `tests/core/docs-session.test.ts`, `tests/pos
 
 ### 3.7 Parsers and resource limits
 
-- **Claim.** Every parser reads exactly one spelling, refuses unknown members, duplicate keys, lone
+- **Claim.** Every parser reads exactly one spelling (exception: the member order of a change object, see `docs/wire-format.md`, "One spelling"), refuses unknown members, duplicate keys, lone
   surrogates, `__proto__`-like names, non-canonical base64url, oversized or over-deep input before doing
   work, never throws on foreign input, and returns fresh copies. Work and memory are bounded by limits
   that are data. An honest history larger than a limit never becomes impossible to sync (partial sessions).

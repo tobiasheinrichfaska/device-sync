@@ -1,7 +1,7 @@
 // What an envelope of a channel carries: one compact JSON text, members in this order:
 //   {"v":1,"stand":<version vector of the sender's replica of the channel>,"changes":[<change>,...]}
 // The channel itself and the author are not in the body: they are in the envelope, under its signature.
-// The reader is strict (one member list, duplicate keys refused, every change read by the log's
+// The reader is strict (one member list, but the members inside a change may come in any order; duplicate keys refused, every change read by the log's
 // parser, bounded before it parses) and never throws.
 import { hasDuplicateKeys } from '../core/json.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
