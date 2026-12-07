@@ -101,6 +101,11 @@ export function readLeaderMessage(data: unknown): LeaderMessage | undefined {
 /** The text put on the channel. */
 export const writeLeaderMessage = (m: LeaderMessage): unknown => ({ v: 1, ...m });
 
+/** A clock reading the machine can use: a finite number. Anything else changes nothing and claims nothing. */
+export const usableClock = (now: unknown): now is number =>
+  typeof now === 'number' && Number.isFinite(now) && Math.abs(now) <= Number.MAX_SAFE_INTEGER;
+const usable = usableClock;
+
 const step = (
   state: LeaderState,
   send: LeaderMessage[],
@@ -124,6 +129,9 @@ const follower = (now: number, leaderId: string | undefined, claimHeard?: number
  * would not answer, and its lease would still be running.
  */
 export function leaderStart(cfg: LeaderConfig, now: number): LeaderStep {
+  // An unusable clock reading: a follower whose silence counts from the first usable reading (a `lastSeen` in
+  // the future counts as now), no timer, never a claim.
+  if (!usable(now)) return step(follower(Number.POSITIVE_INFINITY, undefined), [], undefined);
   const s = follower(now, undefined);
   return step(s, [], s.lastSeen + cfg.timeoutMs);
 }
@@ -140,10 +148,14 @@ const beat = (cfg: LeaderConfig, s: LeaderState, now: number): LeaderStep =>
   step({ ...s, leaseFrom: now }, [{ t: 'beat', id: cfg.id }], now + cfg.heartbeatMs);
 
 export function leaderTick(cfg: LeaderConfig, s: LeaderState, now: number): LeaderStep {
+  if (!usable(now)) return step(s, [], undefined);
   switch (s.role) {
     case 'released':
       return step(s, [], undefined);
     case 'follower':
+      // Started on an unusable reading (`lastSeen` infinite): silence counts from this first usable one.
+      if (!Number.isFinite(s.lastSeen))
+        return step({ ...s, lastSeen: now }, [], now + cfg.timeoutMs);
       // A reading in the future (the clock went back) counts as now.
       if (now >= Math.min(s.lastSeen, now) + cfg.timeoutMs) {
         const c: LeaderState = { ...s, role: 'candidate', claimAt: now, leaderId: undefined };
@@ -182,6 +194,7 @@ export function leaderMessage(
   m: LeaderMessage,
   now: number,
 ): LeaderStep {
+  if (!usable(now)) return step(s, [], undefined);
   if (m.id === cfg.id || s.role === 'released') return step(s, [], wakeOf(cfg, s, now));
   if (leaseGone(cfg, s, now)) {
     // A leader whose lease ran out (or lies in the future) (a paused tab) is a follower before it reads anything: a beat of the

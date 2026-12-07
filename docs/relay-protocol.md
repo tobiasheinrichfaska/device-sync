@@ -658,6 +658,8 @@ until `forget()`; so does a credential store that cannot be read, or holds a tex
 understand (it could be a mark of a newer format): `enrol` answers `storage` and sends nothing, `forget()` clears it.
 The package wipes nothing (keys, data, screens are the app's, in the hook).
 
+**Client clock and credential store (client conventions).** The client never throws for a clock that is not a usable time (not finite, negative or beyond the year 9999): `renewIfDue` answers `renewed: false` and a blocked mark takes the day `1970-01-01`, the `onBlocked` hook still runs. All `set` and `remove` calls of one client on its `CredentialStore` are serialised in call order (one at a time), so a store whose writes would take effect out of order cannot leave credentials after a forget that answered `ok`; a store call that never settles holds back the later writes of that client. Several tabs still need one client per store or a lock (`createSingleListener`).
+
 **Invitation links and the reply (client conventions, not part of the protocol).** An invitation link of the
 trust layer may carry the relay's own invitation `e2` (`relayInvitation`): the new device takes it in at the
 relay and gets its role from it. A validator (`relayInvitationValidator`) refuses the whole link when the `e2` is
@@ -667,6 +669,17 @@ the inviter through the relay with a message in clear text (`inviteReply.ts`: on
 characters, nothing secret: only the inviter can check the HMAC proof inside), at most one copy per 30 seconds
 (the relay holds a message that long), repeated until the invitation ends or the app says it arrived; the
 inviting device takes at most 5 replies per sender in 10 minutes and 20 per batch of collected messages.
+
+| `INVITE_REPLY_LIMITS` | Value   | Meaning                                            |
+| --------------------- | ------- | -------------------------------------------------- |
+| `maxTextChars`        | 2000    | longest reply text                                 |
+| `intervalMs`          | 30 000  | one copy at most this often                        |
+| `perSenderMax`        | 5       | replies taken from one sender per window           |
+| `windowMs`            | 600 000 | the window of `perSenderMax`                       |
+| `perBatchMax`         | 20      | replies taken from one batch of collected messages |
+| `maxRemembered`       | 500     | entries the inviter's inbox remembers              |
+
+`nextReplyAction` and `stepReply` stop (`expired`) when `nowMs` or `intervalMs` is not a safe integer, as `startReply` refuses to start one.
 
 ## Order of checks, revision 2
 

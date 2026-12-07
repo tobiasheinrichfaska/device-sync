@@ -717,7 +717,7 @@ escapes, more than 2000 bytes). `time` and `role` are mandatory.
 
 Valid for **120 000 ms** after `time` (inclusive: now - time <= 120 000), renewed by the showing
 device every **30 000 ms**, with a **60 000 ms** look-ahead for clocks (time - now <= 60 000).
-Otherwise `expired` / `ahead`; a wrong signature is `changed`.
+Otherwise `expired` / `ahead`; a wrong signature is `changed`. A `now` that is not a finite number is refused as `expired` (fail closed).
 
 ### Invitation
 
@@ -726,12 +726,12 @@ It is text after `#join=` (a link, pasted text or QR); the part before is any pa
 
 ```
 <page>#join=<base64url(JSON)>
-{"m":"<appId>-invite:2","device":"…","name":"…","sig":"…","dh":"…","role":"…","code":"…","until":<ms>[,"newName":"…"][,"relayId":"…"][,"private":true]}
+{"m":"<appId>-invite:2","device":"…","name":"…","sig":"…","dh":"…","role":"…","code":"…","until":<ms>[,"newName":"…"][,"relayId":"…"][,"relayInvitation":"…"][,"private":true]}
 ```
 
 `device`, `name`, `sig`, `dh` are the inviting device; `code` is the one-time code (16 random bytes,
 22 characters, canonical base64url); `newName` is the name suggested for the new device; `relayId`
-the inviter's. Payload at most 2000 characters; same strictness as above (one spelling only).
+the inviter's; `relayInvitation` (optional, between `relayId` and `private`) is the relay's own invitation `e2` for the new device (taken only when an app validator accepts it, `docs/relay-protocol.md`). Payload at most 2000 characters; same strictness as above (one spelling only).
 
 The new device answers with its introduction and a **proof**: HMAC-SHA-256, keyed by the 16 code bytes,
 over the text
@@ -1158,13 +1158,14 @@ twice is one reader. Steps:
 Making is refused with a code, changing nothing: `bad-author` (device id unusable, or the signing key is not an ECDSA private key that can sign),
 `bad-channel`, `bad-day`, `bad-input` (the content is not bytes), `bad-random` (the source is not a
 function, throws or gives the wrong number of bytes), `no-recipients`, `too-many-recipients` (more than
-`maxFans` readers listed), `bad-recipient` (not a point, or not on the curve), `too-large` (the content or
+`maxFans` entries in the list as passed, duplicates counted), `bad-recipient` (not a point, or not on the curve), `too-large` (the content or
 the finished text is over the limit), `crypto-failure`.
 
 **Order of the checks** (the first that fails is the code): (1) `bad-author` (device id unusable, key not
 an ECDSA private key with `sign`), (2) `bad-channel`, (3) `bad-day`, (4) `bad-input`, (5) `bad-random`
 when `random` is not a function, (6) `no-recipients` (not an array, or empty), (7) `too-many-recipients`
-(the length of the list as passed, duplicates counted, over `maxFans`), (8) `bad-recipient` for the
+(the length of the list as passed, duplicates counted, over `maxFans`: a recipient listed twice gets ONE slot
+but both entries count here), (8) `bad-recipient` for the
 shape of every listed entry (not a string, or not 65 bytes starting with 0x04), (9) `too-large` when the
 **content** is longer than `floor(maxEnvelopeBytes * 3 / 4)` bytes (8250 at the default
 `maxEnvelopeBytes` of 11000), (10) `bad-recipient` again when a point is not on the curve, (11)
@@ -1229,7 +1230,7 @@ is one SHA-256 per slot that opened.
 | `maxFans`          | 64 slots     | Readers plus padding; rounded down to a multiple of 8, 8 to 4 096      |
 
 A partial override (`resolveEnvelopeLimits`) takes own, safe, non-negative integers only; anything else keeps
-the default. The largest content that fits depends on the number of readers: with the default limits and ONE reader it is
+the default. A `maxEnvelopeBytes` below 1028 refuses every envelope (even the smallest sealed envelope is longer: `too-large` when sealing, nothing is read), so such a limit is a configuration error, not a way to disable only large content. The largest content that fits depends on the number of readers: with the default limits and ONE reader it is
 about 5 600 bytes (5 619 with short ids) (the wire text is base64url of the sealed content, 4/3 larger, plus the header, the ephemeral
 key, the nonce and the fan of slots, which grows with the readers up to `maxFans`). More readers, a longer
 device id or channel name leave less room. The tests pin the exact boundary for one reader
@@ -1310,7 +1311,7 @@ not: clocks differ). `addEnvelopes(mailbox, incoming, today, { from })` works in
    newest and stopping at the first envelope that does not fit; the order of what stays is kept. Every
    step above is linear: the days are bucketed (at most about 32 different days are carried).
 
-`pruneMailbox` does steps 2 and 5. `keepNewest(mailbox, n)` keeps the newest n; `storeMailbox(write,
+`pruneMailbox` does steps 2 and 5. `keepNewest(mailbox, n)` keeps the newest n (`Infinity` keeps all; `NaN` or a negative number keeps none); `storeMailbox(write,
 mailbox)` writes with a callback and, when a write fails, halves the mailbox (newest stay) and tries again,
 at most 8 writes in all (`STORE_ATTEMPTS`: 2000 envelopes are tried at 2000, 1000, 500 ... 15, not down to
 nothing). It never throws and never answers with a bare number: the result is `{ ok: true, kept, dropped,
@@ -1412,7 +1413,7 @@ one-id messages costs a linear amount, and the memory per session is bounded.
 | `maxTheirIds`     | 4 000 ids         | Most ids the other side may announce in one session           |
 
 plus `maxEnvelopeBytes` and `maxFans` from the envelope. `resolvePostLimits` takes a partial override of
-own, safe, non-negative integers only; anything else keeps the default. Where several apps share one
+own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below 1028) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per `today`: when the `today` passed in changes (also when the clock steps BACK to an earlier day) the count of that day starts again, so a clock moved back and forth gives a neighbour a fresh quota. Where several apps share one
 mailbox store, the app id keeps them apart: ids, check values and every message carry it.
 
 ### What the mailbox protects, and what it does not

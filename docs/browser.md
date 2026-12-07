@@ -217,7 +217,7 @@ where it can be seen: a leader whose lease starts after `now` has no valid lease
 down at its next tick or message before it answers anything, and a candidate whose claim lies in the future drops
 it, a follower counts silence from `min(lastSeen, now)`; so a stale leader (a clock one day back) never overlaps a
 new tab and no timer is set a day ahead. A step back that leaves the lease start at or before `now` is not seen (the machine keeps no
-earlier clock reading): that lease is believed for up to the size of the step longer than `timeoutMs`. Prefer Web Locks; this is the fallback. A new tab does not ask "is
+earlier clock reading): that lease is believed for up to the size of the step longer than `timeoutMs`. **A clock that is not a finite number is unusable**: the machine ignores such a reading (no claim, no beat, no state change; a start gives a follower whose silence counts from the first usable reading), `isLeader()` is false, and the listener asks again after one heartbeat. Timer delays are clamped to 1 ms up to 2^31-1 ms, so a huge or negative clock difference cannot make a timer storm. Prefer Web Locks; this is the fallback. A new tab does not ask "is
 there a leader": a paused leader would not answer while its lease still ran.
 
 ## Camera and audio

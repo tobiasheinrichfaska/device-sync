@@ -9,6 +9,7 @@ import {
   leaderStart,
   leaderTick,
   readLeaderMessage,
+  usableClock,
   writeLeaderMessage,
   type LeaderConfig,
   type LeaderState,
@@ -209,9 +210,20 @@ function withChannel(
     }
     if (timerSet) timers.clear(handle);
     timerSet = false;
-    if (s.wake !== undefined) {
-      handle = timers.set(tick, Math.max(0, s.wake - clock()));
-      timerSet = true;
+    if (s.state.role !== 'released') {
+      // A timer delay is always a finite number of at least 1 ms and at most 2^31-1 (a larger value would fire
+      // at once and loop); a clock that is not a finite number is unusable: the machine does nothing, and this
+      // asks again after one heartbeat instead of storming.
+      const now = clock();
+      const usable = usableClock(now);
+      if (s.wake !== undefined || !usable) {
+        const raw = usable && s.wake !== undefined ? s.wake - now : cfg.heartbeatMs;
+        const delay = Number.isFinite(raw)
+          ? Math.min(2_147_483_647, Math.max(1, raw))
+          : cfg.heartbeatMs;
+        handle = timers.set(tick, delay);
+        timerSet = true;
+      }
     }
     if (s.lost) safe(o.onLose);
     if (s.gained) safe(o.onGain);

@@ -40,8 +40,8 @@ const rights: RightsOptions<TrustView> = {
 5. **Refusal.** One refused change refuses the batch (one false change and nothing is taken, as always): the
    session ends `forged`, the reason is `not-allowed` (from `mayWrite`), `delete-not-allowed` (from
    `allowFinalDelete`) or `field-rules`, and `detail` carries the app's code. A hook answers `true` (allow),
-   `false` (refuse), or a text of 1 to 120 characters (refuse with that code). A throw, or any other answer,
-   refuses with the code `invalid-rule-answer`; a `view` or `rank` that throws, or a rank that is not a whole
+   `false` (refuse), or a text of 1 to 120 characters (refuse with that code). A throw, or any other answer (`undefined` included: a hook that forgets to return refuses),
+   refuses with the code `invalid-rule-answer` (a hook that is not given at all allows; `fieldRules` alone treats `undefined` as no objection); a `view` or `rank` that throws, or a rank that is not a whole
    number, refuses every change of the batch with the same code.
 6. **Together with the plain hooks.** The plain hooks still run first, per change, against the state before
    the batch; both must allow. Giving `rights.allowFinalDelete` lifts the default refusal of every final

@@ -217,9 +217,15 @@ export function deliveredToday(mailbox: Mailbox, today: string): Readonly<Record
   return out;
 }
 
-/** The mailbox with only its newest `count` envelopes (by day), in their old order. */
+/**
+ * The mailbox with only its newest `count` envelopes (by day), in their old order. `Infinity` keeps all
+ * (unbounded); `NaN`, a negative number or a value that is not a number keeps none.
+ */
 export function keepNewest(mailbox: Mailbox, count: number): Mailbox {
-  const limit = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  const limit =
+    count === Number.POSITIVE_INFINITY
+      ? Number.POSITIVE_INFINITY
+      : Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
   if (mailbox.items.length <= limit) return mailbox;
   const stay = new Set(
     newestFirst(mailbox.items, (e) => e.day)

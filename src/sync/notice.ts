@@ -10,9 +10,11 @@ import type { SyncState } from './state.ts';
 
 /**
  * True when `span` ms have passed since `since`, or when the clock stands BEFORE `since` (it was set
- * back: the step cannot know how long it has been, so the waiting is over rather than stalled).
+ * back: the step cannot know how long it has been, so the waiting is over rather than stalled). A time that
+ * is not a finite number counts as elapsed too: a removed device is told again rather than never.
  */
 export function elapsed(nowMs: number, since: number, span: number): boolean {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(since) || !Number.isFinite(span)) return true;
   return nowMs < since || nowMs - since >= span;
 }
 

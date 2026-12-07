@@ -61,7 +61,7 @@ const INVALID = 'invalid-rule-answer';
 function answerOf(call: () => unknown): { readonly ok: true } | { readonly detail?: string } {
   try {
     const answer = call();
-    if (answer === true || answer === undefined) return { ok: true };
+    if (answer === true) return { ok: true };
     if (answer === false) return {};
     if (typeof answer === 'string' && answer.length >= 1 && answer.length <= 120) {
       return { detail: answer };

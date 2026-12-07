@@ -298,7 +298,8 @@ export type EnvelopeSealed =
   | { readonly ok: false; readonly reason: EnvelopeSealRefusal };
 
 /**
- * Seals `body` for the recipients. A recipient listed twice is one reader; the fan is padded with
+ * Seals `body` for the recipients. A recipient listed twice is one reader (one slot), but the list as passed,
+ * repeats included, may not be longer than `maxFans` (`too-many-recipients`); the fan is padded with
  * random slots to a multiple of 8 and shuffled. Refusals are codes; nothing is changed by a refusal.
  */
 export async function sealEnvelope(params: EnvelopeSealParams): Promise<EnvelopeSealed> {
@@ -322,6 +323,7 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
   if (!(body instanceof Uint8Array)) return refuse('bad-input');
   if (typeof random !== 'function') return refuse('bad-random');
   if (!Array.isArray(recipients) || recipients.length === 0) return refuse('no-recipients');
+  // The length of the list AS PASSED counts against `maxFans`, repeats included (pinned by the vectors).
   if (recipients.length > lim.maxFans) return refuse('too-many-recipients');
   const readers: string[] = [];
   const seen = new Set<string>();

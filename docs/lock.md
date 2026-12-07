@@ -131,18 +131,19 @@ read the stored state must treat the device as locked, never as open: `lockStatu
 `locked` with the reason `unreadable`; `lockCheck` does the same with `state: undefined` (nothing to store) and never
 hands the wipe instruction out, not even at a contact (a failed read alone must not erase; without a state there is
 no `wipeOn` and no `wiped` mark; the app reads the state again, and a readable locked state hands it out as usual); `recordLockContact`, `lockSetDays` and `applyLockOrder` answer `not-a-state`.
+A `now` that is not a usable time (NaN, infinite, negative, not a safe integer) is treated the same way by `lockStatus` and `lockCheck`: locked (a reason the state already holds, `removed`, `operator`, `clock` or `expired`, is kept; otherwise `unreadable`), `lockCheck` returns the state unchanged and never hands out the wipe (a bad clock reading alone must not erase). `lockObserve` returns the state unchanged for such a `now` (it observes nothing), so it stays consistent: the next valid reading is judged against the stored `high`.
 
 ## Limits
 
-| Limit                   | Value                               |
-| ----------------------- | ----------------------------------- |
-| `maxDays` ceiling       | 3650                                |
-| Other sources per state | 7 (`maxSources` 8 counts the main)  |
-| Source name             | `[a-z][a-z0-9:_-]{0,39}`            |
-| State text              | at most 2 000 characters            |
-| Order text              | at most 1 200 characters            |
-| `slackMs`               | 0 to 86 400 000 (default 600 000)   |
-| `skewMs`                | 0 to 2 592 000 000 (default 0: off) |
+| Limit                   | Value                                          |
+| ----------------------- | ---------------------------------------------- |
+| `maxDays` ceiling       | 3650                                           |
+| Other sources per state | 7 (`maxSources` 8 counts the main)             |
+| Source name             | `[a-z][a-z0-9:_-]{0,39}` (`maxSourceChars` 40) |
+| State text              | at most 2 000 characters                       |
+| Order text              | at most 1 200 characters                       |
+| `slackMs`               | 0 to 86 400 000 (default 600 000)              |
+| `skewMs`                | 0 to 2 592 000 000 (default 0: off)            |
 
 ## Codes
 

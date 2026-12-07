@@ -499,7 +499,7 @@ with losses, duplicates, reordering, lost collect answers, forged `from` and clo
 asserts that the three devices converge, with no refusals.
 
 A clock set back ends a wait instead of stalling it: an ask window (`askWindowMs`), a snapshot window or approval backoff (`snapshotWindowMs`, `snapBlock`), a framing transfer (`holdMs`; a step back of at most `clockStepBackMs` is jitter and drops nothing, see `docs/relay-protocol.md`), a round, a snapshot wait, an idle pause and the
-`retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`), and so
+`retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`; a time that is not a finite number counts as over as well, so a removed device is told again), and so
 does a queued frame whose queue time lies in the future of the clock (it expires as `outbox-expired`, so
 it does not count against the outbox bound for ever). The
 rate windows (asks, snapshot attempts) still count a negative elapsed time as

@@ -106,13 +106,22 @@ export type ReplyAction =
   | { readonly do: 'wait'; readonly waitMs: number }
   | { readonly do: 'stop'; readonly reason: 'expired' | 'acknowledged' };
 
-/** What to do now: send, wait this long, or stop. */
+/** What to do now: send, wait this long, or stop (also for a `nowMs` or `intervalMs` that is not a safe integer). */
 export function nextReplyAction(
   state: ReplyState,
   nowMs: number,
   intervalMs: number = INVITE_REPLY_LIMITS.intervalMs,
 ): ReplyAction {
   if (state.acknowledged === true) return { do: 'stop', reason: 'acknowledged' };
+  // A time that is not a safe integer (NaN, infinite) stops the reply, like `startReply` refuses to start one.
+  if (
+    !Number.isSafeInteger(nowMs) ||
+    !Number.isSafeInteger(intervalMs) ||
+    intervalMs < 0 ||
+    !Number.isSafeInteger(state.until)
+  ) {
+    return { do: 'stop', reason: 'expired' };
+  }
   if (nowMs >= state.until) return { do: 'stop', reason: 'expired' };
   if (state.lastSendMs === undefined || nowMs < state.lastSendMs) return { do: 'send' };
   const wait = state.lastSendMs + intervalMs - nowMs;

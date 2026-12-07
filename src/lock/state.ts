@@ -222,7 +222,13 @@ const UNREADABLE: LockStatus = Object.freeze({
  */
 export function lockStatus(state: LockState | undefined, now: number): LockStatus {
   if (!isUsable(state)) return UNREADABLE;
-  const eff = effective(state, isTime(now) ? now : 0);
+  // A clock reading that is not a usable time cannot show the deadline has not passed: locked, fail closed.
+  if (!isTime(now)) {
+    // A reason already stored (removed, operator, clock, expired) stays; otherwise the open state is not trusted.
+    const known = lockStatus(state, state.high);
+    return known.status === 'locked' ? known : UNREADABLE;
+  }
+  const eff = effective(state, now);
   const elapsedMs = elapsedAt(state, eff);
   const msLeft = Math.max(0, state.maxDays * DAY_MS - elapsedMs);
   const deadline = state.local + state.maxDays * DAY_MS;
@@ -487,6 +493,8 @@ export function lockCheck<T>(
     const wipe = undefined;
     return { status: UNREADABLE, state: undefined, wipe };
   }
+  // An unusable `now` locks (reason `unreadable`) and never hands out the wipe; the state is returned unchanged.
+  if (!isTime(now)) return { status: lockStatus(state, now), state, wipe: undefined };
   const observed = lockObserve(state, now);
   const status = lockStatus(observed, now);
   let wipe: T | undefined;

@@ -4,6 +4,7 @@
 // in a result, an error or a log. Retries are bounded, with backoff, and only for kinds the protocol
 // calls retryable (and, for a request that is not safe to repeat, only where nothing was stored).
 import { base64url } from '../core/encoding.ts';
+import { createWriteQueue } from '../core/queue.ts';
 import { kindOfToken, LOCAL_KINDS, type KindClass, type LocalKind } from './kinds.ts';
 import { ENDPOINTS, RECOMMENDED_POLL, RELAY_LIMITS } from './limits.ts';
 import {
@@ -263,8 +264,17 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 
-/** The day `YYYY-MM-DD` (UTC) of a time in ms. */
-const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+/** Latest time `new Date(ms).toISOString()` spells with a four-digit year (9999-12-31T23:59:59.999Z). */
+const MAX_DAY_MS = 253_402_300_799_999;
+
+/** The day `YYYY-MM-DD` (UTC) of a time in ms; undefined for a clock that is not a usable time (never throws). */
+const dayOf = (ms: number): string | undefined =>
+  typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= MAX_DAY_MS
+    ? new Date(ms).toISOString().slice(0, 10)
+    : undefined;
+
+/** The day written into a blocked mark when the clock gives none. */
+const NO_DAY = '1970-01-01';
 
 /** Whole days from `fromDay` to `toDay` (both `YYYY-MM-DD`). */
 const daysBetween = (fromDay: string, toDay: string): number =>
@@ -399,12 +409,22 @@ export class RelayClient {
 
   // ── credentials ─────────────────────────────────────────────────────────────────────────────────
 
-  /** Runs one write of the credential store and counts it while it is in flight. */
+  /** Every `set`/`remove` of this client's store goes through this queue: one at a time, in call order. */
+  private readonly writes = createWriteQueue();
+
+  /**
+   * Runs one write of the credential store and counts it from the call until it has settled. Writes are
+   * serialised (a store whose `set`/`remove` take effect out of order cannot leave credentials after an
+   * `ok` forget); `act` must not call `writeStore` itself (a deadlock). A store call that never settles
+   * holds back every later write of this client.
+   */
   private async writeStore(act: () => Promise<void> | void): Promise<void> {
     this.writing += 1;
     this.generation += 1;
     try {
-      await act();
+      await this.writes.enqueue(async () => {
+        await act();
+      });
     } finally {
       this.writing -= 1;
       this.generation += 1;
@@ -519,8 +539,14 @@ export class RelayClient {
       }
     }
     if (this.told.has(creds.device)) return;
+    // The day first: a clock that throws or gives no day must not lose the mark or the hook.
+    let day = NO_DAY;
+    try {
+      day = dayOf(this.o.clock()) ?? NO_DAY;
+    } catch {
+      // keep NO_DAY
+    }
     this.told.add(creds.device);
-    const day = dayOf(this.o.clock());
     try {
       await this.writeStore(() => this.o.store.set(writeBlockedMark(creds.device, day)));
       if (mine) this.unsaved = undefined;
@@ -1264,7 +1290,15 @@ export class RelayClient {
     if (c === 'storage') return local('storage');
     if (c === 'blocked') return local('blocked-mark');
     if (c === undefined) return local('no-credentials');
-    const left = daysBetween(dayOf(this.o.clock()), c.until);
+    let today: string | undefined;
+    try {
+      today = dayOf(this.o.clock());
+    } catch {
+      today = undefined;
+    }
+    // A clock that is not a usable time cannot say a renewal is due: nothing is renewed.
+    if (today === undefined) return { ok: true, value: { renewed: false, until: c.until } };
+    const left = daysBetween(today, c.until);
     if (left >= RELAY_LIMITS.renewBelowDays)
       return { ok: true, value: { renewed: false, until: c.until } };
     const r = await this.renew(opts);

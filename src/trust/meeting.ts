@@ -110,12 +110,14 @@ export function parseMeetingCode(o: ProtocolOptions, bytes: Uint8Array): Meeting
 export type MeetingCheck =
   { readonly ok: true } | { readonly ok: false; readonly reason: 'expired' | 'ahead' | 'changed' };
 
-/** Whether a scanned code is from now and signed by the device it names. */
+/** Whether a scanned code is from now and signed by the device it names. A `now` that is not a finite number is refused as `expired`. */
 export async function checkMeetingCode(
   o: ProtocolOptions,
   code: MeetingCode,
   now: number,
 ): Promise<MeetingCheck> {
+  // A `now` that is not a finite number cannot show the code is from now: refuse as expired (fail closed).
+  if (typeof now !== 'number' || !Number.isFinite(now)) return { ok: false, reason: 'expired' };
   if (now - code.time > MEETING_VALID_MS) return { ok: false, reason: 'expired' };
   if (code.time - now > MEETING_AHEAD_MS) return { ok: false, reason: 'ahead' };
   const key = await importPublicKey(code.introduction.sig, 'sig');

@@ -72,7 +72,8 @@ export type DirectEvent =
 
 export type DirectAction = 'create-offer' | 'apply-offer' | 'apply-answer' | 'close';
 
-export type DirectRefusal = 'unexpected' | 'wrong-role' | 'wrong-session' | 'bad-session';
+export type DirectRefusal =
+  'unexpected' | 'wrong-role' | 'wrong-session' | 'bad-session' | 'bad-time';
 
 export interface DirectStepResult {
   readonly state: DirectState;
@@ -106,6 +107,11 @@ const failed = (s: DirectState, failure: DirectFailure): DirectStepResult => ({
 export function directStep(s: DirectState, e: DirectEvent, c: HandshakeConfig): DirectStepResult {
   if (TERMINAL.has(s.phase)) return { state: s, actions: [] };
   const refuse = (refusal: DirectRefusal): DirectStepResult => ({ state: s, actions: [], refusal });
+  // A clock reading that is not a finite number would make a deadline NaN or infinite that never times
+  // out: such an event is refused (`bad-time`) and changes nothing; the next good reading goes on.
+  if ('now' in e && !(typeof e.now === 'number' && Number.isFinite(e.now) && e.now >= 0)) {
+    return refuse('bad-time');
+  }
   const go = (
     phase: DirectPhase,
     now: number,

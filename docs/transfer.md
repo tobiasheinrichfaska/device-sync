@@ -121,7 +121,7 @@ callee `idle`, `awaiting-offer`, `gathering`, `connecting`, `open`; `closed` and
 everything. Each waiting phase has a deadline from the configuration (`offerMs`, `setupMs`, `answerMs`,
 `connectMs`); a text that does not fit (wrong role, another session) is **refused and changes nothing**, so a
 stray text does not end a handshake. The adapter arms one timer for the current deadline and sends the machine
-a `tick`. Time must come from a clock that does not jump back (`performance.now`).
+a `tick`. Time must come from a clock that does not jump back (`performance.now`). An event whose `now` is not a finite, non-negative number is refused with `bad-time` and changes nothing (no deadline can become NaN or infinite and never time out).
 
 Messages over the channel are opaque bytes up to 4 MiB, cut into chunks of at most 16 KiB (what every browser
 passes unsplit): version 1, message id (4), chunk index (2), chunk count (2), data. All chunks but the last are
@@ -201,7 +201,7 @@ still waits there.
 | `add` outcomes           | `new`, `redundant`, `repeat`, `other-transfer`, `done`, `check-failed` (these are values, not failures)                                                                               |
 | tone functions           | `bad-app-id`, `bad-payload`, `bad-byte`, `bad-rate`, `bad-samples` (also: encoder output too long), `not-found`                                                                       |
 | direct texts             | `bad-app-id`, `not-text`, `too-long`, `bad-marker`, `bad-format`, `bad-role`, `bad-session`, `bad-sdp`                                                                                |
-| handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`                                                                                                                            |
+| handshake refusals       | `unexpected`, `wrong-role`, `wrong-session`, `bad-session`, `bad-time`                                                                                                                |
 | handshake failures       | `offer-timeout`, `gather-timeout`, `answer-timeout`, `connect-timeout`, `ice-failed`, `channel-closed`, `setup-failed`                                                                |
 | `createDirect`           | `bad-app-id`, `bad-config`, `bad-session`, `bad-stun`                                                                                                                                 |
 | `DirectConnection`       | `bad-state`, `no-candidates`, `closed`, `timeout` (a read that waited too long), `not-open`, `send-failed`, `send-timeout`                                                            |
