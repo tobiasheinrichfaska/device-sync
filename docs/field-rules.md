@@ -31,7 +31,7 @@ throws, or answers anything but `undefined` or a text of 1 to 120 characters, re
 cost is the app's.
 
 `state` is the replica as it was before the batch or piece the change arrives in, never the half
-merged one: all devices decide alike whatever the order inside one session. So a rule must not rely on
+merged one (also for a change that waited for its author's key inside the batch): all devices decide alike whatever the order inside one session. So a rule must not rely on
 an earlier change of the same session being visible (one that creates a record and one that changes it
 arrive together; decide ownership from the record id or the author, as `mayWrite` does).
 

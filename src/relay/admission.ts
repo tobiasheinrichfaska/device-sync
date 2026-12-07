@@ -199,7 +199,11 @@ export interface EnrolAnswerR2 {
   readonly info?: RelayInfo;
 }
 
-const dayOfS = (s: number): string => new Date(s * 1000).toISOString().slice(0, 10);
+// '' (never a calendar day) for a time the Date object cannot hold, so a reader never throws.
+const dayOfS = (s: number): string => {
+  const d = new Date(s * 1000);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+};
 
 /**
  * Answer of `einschreiben` (201) to a request that carried our key: the certificate must be for this
@@ -305,10 +309,12 @@ export function readUpgradeAnswer(
   if (end === undefined || !isCalendarDay(o['bis']) || o['bis'] !== dayOfS(end)) return undefined;
   const info = readInfo(o);
   if (info === null) return undefined;
+  const until = dayOfS(c.endS);
+  if (!isCalendarDay(until)) return undefined;
   return {
     device,
     access: o['zertifikat'] as string,
-    until: dayOfS(c.endS),
+    until,
     group: c.group,
     role: c.role,
     ...(info ? { info } : {}),

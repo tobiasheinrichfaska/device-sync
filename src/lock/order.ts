@@ -6,7 +6,7 @@ import { allowsOnly } from '../core/hook.ts';
 import { marker } from '../core/markers.ts';
 import { signText, verifyText } from '../core/signature.ts';
 import { field, hasMembers, isDeviceText, isPlain, parseJson } from '../core/secure.ts';
-import type { LockState } from './state.ts';
+import { isUsable, type LockState } from './state.ts';
 
 /** Version of the order text (its marker and signed text). */
 export const ORDER_VERSION = 1;
@@ -40,9 +40,6 @@ export type OrderRefusal =
 /** Without a clock: no counter above 2^47 (about 4400 years of milliseconds). With `now`: at most a day ahead of it. */
 export const MAX_ORDER_COUNTER = 2 ** 47;
 export const ORDER_AHEAD_MS = 24 * 60 * 60 * 1000;
-
-const isUsableOpState = (s: unknown): s is LockState =>
-  typeof s === 'object' && s !== null && Number.isSafeInteger((s as LockState).opN);
 
 const isCounter = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 1;
@@ -142,7 +139,7 @@ export async function applyLockOrder(
   p: ApplyOrderParams,
 ): Promise<ApplyOrderResult> {
   try {
-    if (!isUsableOpState(state)) return { ok: false, reason: 'not-a-state' };
+    if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
     if (
       !isDeviceText(p.self) ||
       typeof p.mayOperate !== 'function' ||

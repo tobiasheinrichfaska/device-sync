@@ -43,6 +43,7 @@ import {
   resolvePostLimits,
   type Mailbox,
 } from '../post/index.ts';
+import { prioritisedEnvelopes } from '../post/prioritise.ts';
 import {
   judgeRemovalNotice,
   looksLikeRemovalNotice,
@@ -442,7 +443,12 @@ export async function makeExchangeFile(
   const carries = carryRule ? allowsOnly(() => carryRule(rosterPeer, trust)) : true;
   if (cfg.post && carries) {
     const box = pruneMailbox(appId, params.held?.mailbox ?? EMPTY_MAILBOX, today, postLim);
-    envelopes = (box ?? EMPTY_MAILBOX).items.slice(-lim.maxExchangeEnvelopes);
+    const items = (box ?? EMPTY_MAILBOX).items;
+    // the same choice as the relay path (`postStep` `maxSend`): the current days first, newest within a day
+    envelopes =
+      items.length > lim.maxExchangeEnvelopes
+        ? prioritisedEnvelopes(items, lim.maxExchangeEnvelopes, today)
+        : items;
   }
   const roundLimits = (changes: number, chars: number): Partial<LogLimits> => ({
     ...cfg.log,

@@ -199,7 +199,7 @@ export function nonceFor(n: number) {
 /**
  * Opens the session between this device and a known peer. Refused (a code, never a throw) when
  * anything about the two sides does not fit: ids, keys, hellos, a mirrored hello, a key off the
- * curve, an ephemeral pair that was used already. An invalid `appId` is a TypeError (programming error).
+ * curve, an ephemeral pair that was used already. An invalid `appId` throws an Error (programming error).
  */
 export async function openSession(params: SessionParams): Promise<SessionOpening> {
   const { appId, own, peer, ephemeral, ownHello, peerHello } = params;

@@ -44,7 +44,7 @@ record. Every value is a plain object with a version member:
 - `{ v: 1, kind: 'wrapkey', key }`: one non-extractable AES-256-GCM `CryptoKey`.
 
 Names are 1 to 100 characters of `A-Z a-z 0-9 . _ : -`, not starting with a punctuation character. The names
-this package's callers use are in `RECORD_NAMES`: `device-keys`, `device-id`, `relay-credential`.
+this package's callers use are in `RECORD_NAMES`: `device-keys`, `device-id`, `relay-credential`, `group-wrap-key`.
 
 ### Reading is strict and never throws
 
@@ -231,7 +231,7 @@ there a leader": a paused leader would not answer while its lease still ran.
 function the caller gives (a video element and a canvas, an audio graph) and always stops every track: on
 `stop`, when `attach` throws, and when `stop` came before the permission prompt was answered (the stream
 that arrives late is stopped at once and the start answers `stopped`). A camera frame reader or frame handler
-that throws surfaces its error but does not end the polling: the next frame is scheduled first. A track that throws on `stop` does
+that throws never escapes the timer callback (the optional `onProblem` callback is told) and does not end the polling: the next frame is scheduled first. A track that throws on `stop` does
 not keep the others running. `mediaErrorCode` reads only the `name` of the error and maps it:
 `NotAllowedError`, `SecurityError` to `denied`; `NotFoundError`, `OverconstrainedError` to `not-found`;
 `NotReadableError`, `TrackStartError`, `AbortError` to `in-use`; anything else to `failed`. A missing

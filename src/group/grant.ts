@@ -330,10 +330,18 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
   const keys = params.which === 'all' ? state.keys.filter(live) : [current];
   const grants: IssuedGrant[] = [];
   const skipped: string[] = [];
-  for (const to of recipients as { device: string; dh: string; sig: string }[]) {
+  const toList = recipients as { device: string; dh: string; sig: string }[];
+  // One audience per held key for every grant of it (the held audience and all recipients), so the
+  // recipients each see the others as holders.
+  const audiences = new Map<GroupKey, string[]>();
+  for (const held of keys) {
+    const audience = sortedIds([...held.audience, ...toList.map((r) => r.device)]);
+    if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
+    audiences.set(held, audience);
+  }
+  for (const to of toList) {
     for (const held of keys) {
-      const audience = sortedIds([...held.audience, to.device]);
-      if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
+      const audience = audiences.get(held) as string[];
       const text = await signedGrant(appId, own, to.device, {
         ...held,
         set: state.dataSet,

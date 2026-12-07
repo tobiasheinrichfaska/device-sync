@@ -603,6 +603,25 @@ describe('invitations, the device list and blocking: only with a certificate', (
     expect(value(await member.client.invite()).role).toBe('lb:art');
   });
 
+  it('an invitation whose role is not the role asked for is refused as malformed', async () => {
+    const server = serverForR2();
+    const good = await r2Harness({}, server);
+    await enrolWithProof(good, 'buero');
+    const e2 = value(await good.client.invite({ role: 'lb:art' })).invitation;
+    const h = await r2Harness(
+      { store: good.store, signer: good.signer },
+      server,
+      () => () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ einladung: e2.replace('.lb:art.', '.ohne.'), gueltigS: 600 }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ),
+    );
+    expect(fail(await h.client.invite({ role: 'lb:art' })).kind).toBe('malformed');
+  });
+
   it("an answer that is not for this device's group, or that gives an e1 to a certificate, is refused as malformed", async () => {
     const server = serverForR2();
     const good = await r2Harness({}, server);

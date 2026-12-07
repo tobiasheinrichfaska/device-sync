@@ -211,7 +211,7 @@ function isOthers(v: unknown): boolean {
   return true;
 }
 
-function isUsable(s: unknown): s is LockState {
+export function isUsable(s: unknown): s is LockState {
   try {
     return isUsableShape(s);
   } catch {

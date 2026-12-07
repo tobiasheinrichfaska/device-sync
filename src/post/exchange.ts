@@ -10,11 +10,11 @@ import { maxMessageChars, resolvePostLimits, type PostLimits } from './limits.ts
 import {
   addEnvelopes,
   dayChecks,
-  prioritisedDays,
   pruneMailbox,
   type Mailbox,
   type MailboxRefusal,
 } from './mailbox.ts';
+import { prioritisedEnvelopes } from './prioritise.ts';
 
 export type PostMessage =
   | { readonly t: 'days'; readonly days: Readonly<Record<string, string>> }
@@ -114,18 +114,6 @@ export interface PostSession {
 export const postDone = (session: PostSession): boolean => session.sent && session.finished;
 
 /** Cut into messages of at most `pieceChars` and `maxPerMessage` items; always at least one. */
-/** The `cap` envelopes of highest trimming priority (current days first), in ascending day order. */
-function prioritisedEnvelopes(items: readonly Envelope[], cap: number, today: string): Envelope[] {
-  const days = prioritisedDays([...new Set(items.map((e) => e.day))], today);
-  const rank = new Map(days.map((d, i) => [d, i]));
-  return [...items]
-    .map((e, i) => ({ e, i }))
-    .sort((x, y) => (rank.get(x.e.day) as number) - (rank.get(y.e.day) as number) || y.i - x.i)
-    .slice(0, cap)
-    .sort((x, y) => (x.e.day < y.e.day ? -1 : x.e.day > y.e.day ? 1 : x.i - y.i))
-    .map((x) => x.e);
-}
-
 function cut<T>(items: readonly T[], size: (item: T) => number, lim: PostLimits): T[][] {
   const out: T[][] = [];
   let now: T[] = [];

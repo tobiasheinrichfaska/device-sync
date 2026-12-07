@@ -322,6 +322,8 @@ export class DirectConnection {
   /** Callee: takes the offer text and makes the answer text. */
   async acceptOffer(text: string): Promise<Result<string>> {
     if (this.o.role !== 'callee') return fail('bad-state');
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
     if (this.state.phase === 'idle') this.step({ t: 'begin', now: this.now() });
     const t = readDirectText(this.o.appId, text);
     if (!t.ok) return t;
@@ -345,6 +347,8 @@ export class DirectConnection {
   /** Caller: takes the answer text and starts connecting. */
   async acceptAnswer(text: string): Promise<Result<null>> {
     if (this.o.role !== 'caller') return fail('bad-state');
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
     const t = readDirectText(this.o.appId, text);
     if (!t.ok) return t;
     const r = this.step({ t: 'remote-text', now: this.now(), text: t.value });

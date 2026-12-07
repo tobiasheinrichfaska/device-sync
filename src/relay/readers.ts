@@ -37,7 +37,10 @@ export function readAccess(
 }
 
 /** The UTC day `YYYY-MM-DD` of a time in seconds. */
-const dayOfSeconds = (s: number): string => new Date(s * 1000).toISOString().slice(0, 10);
+const dayOfSeconds = (s: number): string => {
+  const d = new Date(s * 1000);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+};
 
 /** An invitation `e1.<app>.<end>.<random>.<mac>`: its app, or undefined. */
 export function readInvitation(text: unknown): { readonly app: string } | undefined {
@@ -376,7 +379,7 @@ export function readStoredState(text: unknown, appId: string): StoredState | und
     const c = readCertificate(access);
     if (!c || c.app !== appId || c.device !== device || !isDevice(device)) return undefined;
     if (group !== c.group || role !== c.role || !isCalendarDay(until)) return undefined;
-    if (until !== new Date(c.endS * 1000).toISOString().slice(0, 10)) return undefined;
+    if (until !== dayOfSeconds(c.endS)) return undefined;
     return {
       kind: 'credentials',
       credentials: { device, access: access as string, until, group: c.group, role: c.role },

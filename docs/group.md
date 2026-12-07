@@ -54,8 +54,7 @@ HKDF-derived key. An independent `node:crypto` derivation (`tests/group/referenc
   `openRotationRequest` answers `stale: true` when that is below the holder's epoch (nothing to do).
   Whether to rotate is the app's decision.
 - **A device that joined** gets keys from a holder with `issueGrants`: `current` only (it reads data from
-  the join on) or `all` (it reads the retained history too). The audience of a forwarded key grows by the
-  recipient, so `needsRotation(...).missing` empties.
+  the join on) or `all` (it reads the retained history too). The audience of a forwarded key grows by all recipients of one `issueGrants` call (one audience per key for every grant of it), so `needsRotation(...).missing` empties.
 - **Audience.** Every grant says which devices were given the key (sorted ids; the author, the sender
   and the recipient are in it). It is the author's own claim, used to find honest mistakes (a removal
   that came after a rotation: the removed device is in the audience of the current key; a trusted device

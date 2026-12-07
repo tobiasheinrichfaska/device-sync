@@ -84,6 +84,9 @@ describe('docs/browser.md against the code', () => {
     expect(DOC).toContain('schema version 1');
     expect(DOC).toContain("{ v: 1, kind: 'text', text }");
     for (const name of Object.values(RECORD_NAMES)) expect(DOC).toContain(`\`${name}\``);
+    // the schema section lists every name the callers use
+    const schema = DOC.slice(DOC.indexOf('RECORD_NAMES'), DOC.indexOf('RECORD_NAMES') + 200);
+    for (const name of Object.values(RECORD_NAMES)) expect(schema).toContain(name);
     expect(DOC).toContain('at most 8 192 characters');
     expect(DOC).toContain('1 to 4 096');
     expect(DOC).toContain('1 to 1 048 576');

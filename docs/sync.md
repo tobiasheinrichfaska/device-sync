@@ -175,7 +175,7 @@ The file is sealed for ONE device (`sealFile`) and its payload is one compact JS
 - `stand` is this device's own stand of the set (the other answers with a file of its own); `pieces` are the
   changes the other lacks according to `memory` (the answer of the log protocol to a stand, cut at the answer
   budget, `more` when cut), signed, gapless per device, an erased change with its deletion.
-- `post` is the newest `maxExchangeEnvelopes` envelopes of the mailbox; `notice` is an opaque text of at most
+- `post` is at most `maxExchangeEnvelopes` envelopes of the mailbox, chosen as in the relay exchange (current days first, newest within a day); `notice` is an opaque text of at most
   `maxNoticeChars` that the package never reads (a slot for an app message, for example about a removal).
 - **Stand memory** (`StandMemory`, `rememberStand`, `readStandMemory`): per peer and set the last stand heard.
   Only stands received are remembered, never "what I sent" (a file may be lost). A newly received stand replaces
@@ -548,8 +548,7 @@ A clock set back ends a wait instead of stalling it: an ask window (`askWindowMs
 `retellMs` delay that began in the future of the clock count as over (`elapsed` in `notice.ts`; a time that is not a finite number counts as over as well, so a removed device is told again), and so
 does a queued frame whose queue time lies in the future of the clock (it expires as `outbox-expired`, so
 it does not count against the outbox bound for ever). The
-rate windows (asks, snapshot attempts) still count a negative elapsed time as
-inside the window, so they last at most as long as the step back. A device removed while a step runs gets
+rate windows (asks, snapshot attempts) end the same way (`elapsed()` counts a clock set back as over). A device removed while a step runs gets
 only the notice from that step's drain, never queued sync content. In an exchange file the main part is
 taken first and the trust is derived again from it, so a set part signed by a device the same file
 introduces is taken in the same file. The stand memory forgets the peer touched earliest, also for

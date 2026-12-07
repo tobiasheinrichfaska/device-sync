@@ -156,6 +156,12 @@ export interface JudgeContext extends JudgeOptions {
   readonly state: Replica;
   /** What `KeySource.keyFor` is asked against, when it is not `state` (see `KeySource.selfVerifying`). */
   readonly keyState?: Replica;
+  /**
+   * What the app's rule hooks (`mayWrite`, `allowFinalDelete`, `fieldRules`) see, when it is not
+   * `state`: the replica as it was before the batch, so a change that waited for a key is judged
+   * against the same state as one that did not.
+   */
+  readonly ruleState?: Replica;
 }
 
 /** A batch sorted out: what to take, what waits, how many are false (then nothing is taken). */
@@ -417,7 +423,7 @@ async function judgeOne(
   if (
     change.kind === 'delete' &&
     (context.allowFinalDelete
-      ? !allowsFinalDelete(context.allowFinalDelete, change, context.state)
+      ? !allowsFinalDelete(context.allowFinalDelete, change, context.ruleState ?? context.state)
       : !context.rights?.allowFinalDelete)
   ) {
     return no('delete-not-allowed');
@@ -428,7 +434,7 @@ async function judgeOne(
     let answer: unknown;
     let threw = false;
     try {
-      answer = context.mayWrite(change.device, change, context.state);
+      answer = context.mayWrite(change.device, change, context.ruleState ?? context.state);
     } catch {
       threw = true;
     }
@@ -445,7 +451,7 @@ async function judgeOne(
     }
   }
   if (context.fieldRules && change.kind !== 'redacted') {
-    const answer = ruleAnswer(context.fieldRules, change, context.state);
+    const answer = ruleAnswer(context.fieldRules, change, context.ruleState ?? context.state);
     if (answer !== undefined) return no('field-rules', answer);
   }
   return { verdict: 'checked', text };
@@ -989,7 +995,11 @@ export async function settle(
         }
       }
       const todo = ready ? pending.filter((c) => ready.has(c.device)) : pending;
-      const judged = await judgeEach({ ...options, state: upTo, keyState }, todo, seen);
+      const judged = await judgeEach(
+        { ...options, state: upTo, keyState, ruleState: state },
+        todo,
+        seen,
+      );
       const rejections: Rejection[] = [];
       judged.forEach((j, i) => {
         if (j.verdict === 'false') {

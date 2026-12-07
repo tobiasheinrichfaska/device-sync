@@ -1651,6 +1651,10 @@ export class RelayClient {
           return undefined;
         }
         if (a.group === undefined && cert) return undefined;
+        // The role asked for is the role the invitation carries (the relay refuses, never changes it).
+        if (opts.role !== undefined && a.group !== undefined && a.role !== opts.role) {
+          return undefined;
+        }
         return a;
       },
       repeatable: false,

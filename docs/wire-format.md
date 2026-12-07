@@ -844,8 +844,8 @@ the ephemeral pair), `bad-own` also when the "ephemeral" pair has the same publi
 secret would be a static one: no forward secrecy), `wrong-device` (the peer's hello names another device than `peer.device`),
 `same-device`, `mirrored` (both hellos carry the same ephemeral point: a message fed back), `bad-peer-key`
 (not a point), `same-key` (the peer's static point is this device's own), `bad-point` (the peer's
-ephemeral point is not on the curve), `ephemeral-reused`, `crypto-failure`. An invalid app id is a
-`TypeError` (programming error). **One ephemeral pair opens one session**: the same pair would derive the
+ephemeral point is not on the curve), `ephemeral-reused`, `crypto-failure`. An invalid app id throws an
+`Error` (programming error). **One ephemeral pair opens one session**: the same pair would derive the
 same keys again and a second session would repeat nonces; the library remembers the pair (in memory, per
 process) and refuses a second use. A refused opening leaves the pair usable (it is marked only when a
 session is made).

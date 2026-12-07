@@ -44,7 +44,8 @@ const rights: RightsOptions<TrustView> = {
    refuses with the code `invalid-rule-answer` (a hook that is not given at all allows; `fieldRules` alone treats `undefined` as no objection); a `view` or `rank` that throws, or a rank that is not a whole
    number, refuses every change of the batch with the same code.
 6. **Together with the plain hooks.** The plain hooks still run first, per change, against the state before
-   the batch; both must allow. Giving `rights.allowFinalDelete` lifts the default refusal of every final
+   the batch (also for a change that had to wait for its author's key inside the same batch, so a device that
+   knew the key up front and one that learned it from the batch decide alike); both must allow. Giving `rights.allowFinalDelete` lifts the default refusal of every final
    deletion (it is the app's rule then); without it a final deletion is refused as before.
 7. **Cost.** One merge of the batch, one `view`, one sort, one fold per allowed change (a collection is copied
    once, when first touched): linear in the batch (8000 changes in a few milliseconds, `tests/trust/rights.test.ts`).
