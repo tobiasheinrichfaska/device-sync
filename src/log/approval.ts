@@ -155,6 +155,14 @@ export function mergeApproved(
       heldDeletes.add(recordKey(entry.change));
     }
   }
+  // Records whose final deletion applies in THIS call (decision apply, or an earlier approval): an erased
+  // change for such a record need not wait, however the batch was cut.
+  const applyingDeletes = new Set<string>();
+  for (const entry of entries.values()) {
+    if (entry.decision === 'approved' && entry.change.kind === 'delete') {
+      applyingDeletes.add(recordKey(entry.change));
+    }
+  }
   for (const change of sorted) {
     if (change.kind === 'redacted') continue;
     // A write to a deleted record never keeps its content: merge erases it, nobody is asked.
@@ -165,8 +173,10 @@ export function mergeApproved(
     let decision = ask(options.hook, change, replica);
     // A final deletion cannot be rejected, only held (see `docs/approval.md`).
     if (decision === 'reject' && change.kind === 'delete') decision = 'hold';
-    if (decision === 'apply') pass.push(change);
-    else if (decision === 'reject') {
+    if (decision === 'apply') {
+      pass.push(change);
+      if (change.kind === 'delete') applyingDeletes.add(recordKey(change));
+    } else if (decision === 'reject') {
       pass.push(redacted(change));
       rejectedKeys.push(keyOf(change));
     } else {
@@ -176,7 +186,9 @@ export function mergeApproved(
   }
   for (const change of sorted) {
     if (change.kind !== 'redacted') continue;
-    if (heldDeletes.has(recordKey(change)) && !isDeleted(replica, change)) park(change);
+    const rk = recordKey(change);
+    if (heldDeletes.has(rk) && !applyingDeletes.has(rk) && !isDeleted(replica, change))
+      park(change);
     else {
       pass.push(change);
       companions.add(change);
@@ -186,7 +198,14 @@ export function mergeApproved(
   // Decided entries go through with the batch; a rejected one as an erased change.
   let feed = [...pass];
   for (const entry of entries.values()) {
-    if (entry.change.kind === 'redacted') companions.add(entry.change);
+    if (entry.change.kind === 'redacted') {
+      companions.add(entry.change);
+      // a parked erased change whose record is deleted by a change applying in this call goes through now
+      // (the deletion may stand behind it in its author's numbers: waiting would be a deadlock)
+      if (entry.decision === 'hold' && applyingDeletes.has(recordKey(entry.change))) {
+        feed.push(entry.change);
+      }
+    }
     if (entry.decision === 'approved') feed.push(entry.change);
     else if (entry.decision === 'rejected') feed.push(redacted(entry.change));
   }

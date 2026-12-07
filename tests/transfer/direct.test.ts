@@ -550,6 +550,24 @@ describe('configuration', () => {
   });
 });
 
+describe('closeReason after a failure', () => {
+  it('a failed connection does not report peer-closed', async () => {
+    const time = new VirtualTime();
+    const a = make('caller', time, { failIce: true });
+    const b = make('callee', time, { failIce: true });
+    const off = await a.c.makeOffer();
+    if (!off.ok) throw new Error(off.reason);
+    const ans = await b.c.acceptOffer(off.value);
+    if (!ans.ok) throw new Error(ans.reason);
+    await a.c.acceptAnswer(ans.value);
+    await settle();
+    await settle();
+    expect(a.c.status().phase).toBe('failed');
+    expect(a.c.status().failure).toBe('ice-failed');
+    expect(a.c.closeReason()).toBeUndefined();
+  });
+});
+
 /** Makes the fake connection never come up (the answer is applied but nothing connects). */
 function WORLD_DROP(side: Side): void {
   side.peer.setRemoteDescription = () => Promise.resolve();

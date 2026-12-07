@@ -35,7 +35,7 @@ otherwise one answer a year ahead, from a hostile or confused time source, would
 time and every later genuine answer would be `time-went-back`. The same tolerance holds the other way: a server time
 that lags behind the device clock's elapsed time since the last contact by more than a day (or `skewMs`, when
 larger) is refused (`time-stale`), because a genuine old answer kept back by a network attacker or a thief would
-otherwise renew the deadline for a whole period. A slow server clock stays accepted up to that tolerance per
+otherwise renew the deadline for a whole period. The lag is measured against the device clock as observed since the last contact (`local`), not against the clock guard's inflated high-water mark, so a forward clock jump that was set right again does not make every genuine answer `time-stale` (a `revive` lock can take the next answer). A slow server clock stays accepted up to that tolerance per
 contact; an answer delivered less than a day late can still be used (the delay is bounded by the tolerance). The first contact is measured from the
 enrolment time passed to `lockStart`, which the app must take from a source it believes. A device clock set back by
 more than that allowance while offline sees its next genuine answer refused (it stays locked by time: the safe

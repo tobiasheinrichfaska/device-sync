@@ -130,6 +130,14 @@ function checkInvariants(replica: Replica, union: readonly Change[], seed: numbe
   for (const device of Object.keys(tips)) expect(replica.vector[device]).toBeGreaterThan(0);
 }
 
+/**
+ * What a batch cut cannot change: the data and the held decisions. Parked erased changes are left out:
+ * they are a waiting cache that comes again with its deletion (docs/approval.md), so how many of them are
+ * stored legitimately depends on the cut.
+ */
+const settled = (r: Replica): string =>
+  stable(r) + canonical((r.approval?.entries ?? []).filter((e) => e.change.kind !== 'redacted'));
+
 /** Everything that can still change: the data and what is held. */
 const progress = (r: Replica): string => stable(r) + canonical(r.approval ?? null);
 
@@ -200,6 +208,36 @@ describe('seeded schedules: random decisions, any cut, same result', () => {
     console.log(
       `approval schedules: 300 seeds, ${held} holds, ${rejected} rejections, ${withDeletion} with a deletion`,
     );
+  });
+
+  it('one mergeApproved call reaches its fixpoint: any cut into calls ends in the same state', () => {
+    let differing = 0;
+    for (let seed = 3000; seed < 3300; seed += 1) {
+      const z = schedule(seed);
+      const union = [...z.log];
+      if (union.length < 3) continue;
+      const hook = hookFor(seed);
+      const whole = mergeApproved(emptyReplica('r'), union, { hook }).replica;
+      // feeding the same batch again changes nothing: the call stopped at its fixpoint
+      const again = mergeApproved(whole, union, { hook }).replica;
+      expect(settled(again), `seed ${seed}: whole call not at fixpoint`).toBe(settled(whole));
+      checkInvariants(whole, union, seed);
+      // the batch cut at random, in a random order of pieces, then everything once more
+      const rand = prng(seed * 13 + 5);
+      let cut = emptyReplica('r');
+      let rest = [...union];
+      while (rest.length > 0) {
+        const n = 1 + Math.floor(rand() * 5);
+        const piece = rest.splice(0, n);
+        cut = mergeApproved(cut, piece, { hook }).replica;
+        checkInvariants(cut, union, seed);
+      }
+      // one extra call with everything is the only allowance
+      cut = mergeApproved(cut, union, { hook }).replica;
+      expect(settled(cut), `seed ${seed}: cut differs from whole`).toBe(settled(whole));
+      if (union.some((c) => c.kind === 'delete')) differing += 1;
+    }
+    expect(differing).toBeGreaterThan(50);
   });
 
   it('whole answers and the state through JSON at every step reach the same data', () => {

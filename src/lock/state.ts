@@ -398,7 +398,13 @@ export function recordContact(
     // last contact by more than the same tolerance is an old genuine answer kept back and delivered late; it
     // would renew the deadline for a whole period. A server clock that runs slow stays accepted up to that
     // tolerance per contact.
-    if (-ahead > Math.max(state.skewMs, REMOTE_AHEAD_MS))
+    // Staleness is measured against the device clock as observed (`local` since the last contact), NOT
+    // against `eff`: after a forward clock jump that was set right again `high` stays inflated, and measuring
+    // from it would refuse every genuine answer for the length of the jump (a `revive` lock could not recover).
+    // A clock set back gives an elapsed time of 0 here (nothing is stale then), the clock guard handles that.
+    const seen = Math.max(0, local - state.local);
+    const behind = seen - (at - state.at);
+    if (behind > Math.max(state.skewMs, REMOTE_AHEAD_MS))
       return { ok: false, reason: 'time-stale' };
   }
   if (

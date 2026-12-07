@@ -187,7 +187,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
   };
   for (const envelope of params.envelopes) {
     const id = typeof envelope === 'string' ? undefined : envelope.id;
-    if (id !== undefined && knownId(id)) {
+    if (id !== undefined && (knownId(id) || inCall.has(id))) {
       skipped += 1;
       continue;
     }
@@ -332,7 +332,47 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     byChannel.set(w.entry.channel, [...(byChannel.get(w.entry.channel) ?? []), w]);
   for (const [channel, group] of byChannel) {
     let rest = group;
-    for (let attempt = 0; attempt < 4 && rest.length > 0; attempt += 1) {
+    for (let attempt = 0; attempt < 6 && rest.length > 0; attempt += 1) {
+      // First pass: envelopes that are not waiting on the state (a gap, a deletion in another envelope)
+      // are judged and merged before the state-refused ones (`not-allowed`), whose right may be granted
+      // by them; so the result does not depend on the order the envelopes came in.
+      const stateless = rest.filter((w) => !w.stateRefused);
+      if (stateless.length > 0 && stateless.length < rest.length) {
+        const base = Object.hasOwn(replicas, channel)
+          ? (replicas[channel] as Replica)
+          : emptyReplica(own.device);
+        const firstAll = new Map<string, Change>();
+        for (const w of stateless)
+          for (const c of w.changes)
+            if (c.seq > seen(base.vector, c.device)) firstAll.set(`${c.device}\u0000${c.seq}`, c);
+        const first = await judgeBatch(channel, base, [...firstAll.values()]);
+        if (first === undefined) break;
+        if (first.rejected > 0) {
+          const bad = new Set(
+            first.rejections.map((r) => `${r.change.device}\u0000${r.change.seq}`),
+          );
+          const keep = rest.filter(
+            (w) => w.stateRefused || !w.changes.some((c) => bad.has(`${c.device}\u0000${c.seq}`)),
+          );
+          if (keep.length === rest.length) break;
+          rest = keep;
+          continue;
+        }
+        const merged = merge(base, first.accepted);
+        if (first.pending.length > 0 || merged.held.length > 0) break; // they still wait: so does the rest
+        if (merged.applied > 0) replicas[channel] = merged.replica;
+        appliedTotal += merged.applied;
+        let left = merged.applied;
+        for (const w of stateless) {
+          const share = Math.min(left, w.changes.length);
+          left -= share;
+          const at = waiting.indexOf(w.problem);
+          if (at >= 0) waiting.splice(at, 1);
+          taken.push({ ...w.entry, applied: share });
+        }
+        rest = rest.filter((w) => w.stateRefused);
+        continue;
+      }
       const replica = Object.hasOwn(replicas, channel)
         ? (replicas[channel] as Replica)
         : emptyReplica(own.device);

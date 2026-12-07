@@ -34,6 +34,7 @@ const ENTRY = [
   'FrameAssembler',
   'GROUP_LIMITS',
   'HANDSHAKE_DEFAULTS',
+  'HELD_AHEAD_DAYS',
   'INVITATION_MS',
   'INVITE_REPLY_LIMITS',
   'KeyStoreError',

@@ -216,7 +216,8 @@ export const emptyReplyInbox: ReplyInbox = { taken: [] };
  * is not already remembered, and while the batch has not already given `perBatchMax`; what is over a limit
  * is dropped (it is public, unauthenticated text: the sender can send it again). Messages that are not replies
  * come back in `rest`, in order and untouched, for the rest of the driver. The inbox is bounded and forgets
- * by time. Never throws.
+ * by time. With an unusable `nowMs` no reply is taken and every message, replies included, comes back in
+ * `rest`. Never throws.
  */
 export function takeInviteReplies(
   appId: string,
@@ -249,11 +250,11 @@ export function takeInviteReplies(
   const rest: CollectedMessage[] = [];
   for (const m of Array.isArray(messages) ? messages : []) {
     const text = readInviteReply(appId, m?.content);
-    if (text === undefined) {
+    // A clock that is no usable time takes nothing, but the reply messages are kept in `rest` (not lost).
+    if (text === undefined || !usable) {
       rest.push(m);
       continue;
     }
-    if (!usable) continue;
     if (replies.length >= INVITE_REPLY_LIMITS.perBatchMax) continue;
     const mine = taken.filter((t) => t.from === m.from);
     if (mine.length >= INVITE_REPLY_LIMITS.perSenderMax) continue;

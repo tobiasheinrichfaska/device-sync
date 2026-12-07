@@ -48,6 +48,13 @@ export const POST_LIMITS: PostLimits = Object.freeze({
 /** Envelopes with a day this far ahead of today are still taken (clocks differ a little). */
 export const FUTURE_DAYS = 2;
 
+/**
+ * A HELD envelope (or acknowledgement) dated further ahead than this is dropped when the mailbox is
+ * pruned: a clock that was wrong once (stepped forward) must not keep items for ever. Ordinary skews
+ * (days to weeks, up to a year) survive and expire normally at their day plus `postDays`.
+ */
+export const HELD_AHEAD_DAYS = 365;
+
 /** The defaults with a partial override on top (own, safe, non-negative integers only). */
 export function resolvePostLimits(override?: Partial<PostLimits>): PostLimits {
   const out = overrideNumbers({ ...POST_LIMITS }, override);

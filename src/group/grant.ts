@@ -398,7 +398,12 @@ export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
   };
   // A key that only removed devices delivered and that is above the incoming epoch would shadow a grant a
   // trusted device made after dropping it (see `rotateGroup`); a full state drops them all to make room.
-  if (!trust.removed.includes(own.device)) {
+  // A grant of a key already held changes nothing and must never evict anything (a replayed genuine
+  // old grant would otherwise delete held higher-epoch keys whose signers were removed later, and with
+  // them the data under those keys). Only a key that is new to this state may drop the planted ones above it.
+  const probe = addKey(state, key, lim);
+  const replay = probe.ok && probe.change === 'same';
+  if (!replay && !trust.removed.includes(own.device)) {
     state = dropRemovedSigners(state, trust, grant.epoch + 1);
   }
   let added = addKey(state, key, lim);

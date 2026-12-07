@@ -101,6 +101,11 @@ An erased change of a record is applied only together with the record's deletion
 - a write that is held for a record which then gets deleted loses its content on the spot: the entry
   becomes an erased change and is applied, nobody is asked, no content is kept in the state. A write
   to an already deleted record is not asked either;
+- an erased change parked behind a held deletion goes through as soon as another deletion of its record
+  applies in a call (in the same call, or a later one even when that deletion stands behind it in its
+  author's numbers). The result of `mergeApproved` therefore does not depend on how the incoming changes
+  were cut into calls; only which erased changes are kept parked as a waiting cache may differ
+  (`tests/log/approval-property.test.ts`).
 - if a deletion does not fit into the bounds, its erased changes do not pass without it.
 
 ## What is deliberately not covered

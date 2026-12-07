@@ -90,3 +90,12 @@ describe('base64url speed and equivalence (review: table driven, linear)', () =>
     expect(performance.now() - t0).toBeLessThan(3000);
   });
 });
+
+describe('fromBase64url with a value that is not a string', () => {
+  it('throws a TypeError instead of reading it as empty', () => {
+    for (const bad of [undefined, null, 5, {}, [], ['AA'], new Uint8Array(2), true]) {
+      expect(() => fromBase64url(bad as never)).toThrow(TypeError);
+    }
+    expect(fromBase64url('')).toEqual(new Uint8Array(0));
+  });
+});

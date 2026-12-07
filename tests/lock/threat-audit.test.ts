@@ -145,3 +145,41 @@ describe('a stale genuine server answer cannot renew the deadline', () => {
     expect(r).toMatchObject({ ok: true, counted: true });
   });
 });
+
+describe('a fixed forward clock jump does not make genuine answers stale', () => {
+  const REVIVE = { ...SERVER, revive: true };
+  it('after the jump is set right again a genuine answer is counted and revives', () => {
+    const s0 = start(REVIVE, 0, 0);
+    // the clock jumps 30 days ahead for a moment: high stays inflated
+    const jumped = lockObserve(s0, 30 * DAY_MS);
+    // set right again: one day of real time since the contact
+    const back = lockObserve(jumped, 1 * DAY_MS);
+    expect(back.clock).toBe(true);
+    const r = recordLockContact(back, 'server', 1 * DAY_MS, 1 * DAY_MS);
+    expect(r).toMatchObject({ ok: true, counted: true });
+    if (r.ok) expect(r.state.clock).toBe(false);
+  });
+  it('the stale-replay attack stays refused, with or without revive, also after a jump', () => {
+    for (const cfg of [SERVER, REVIVE]) {
+      const s = start(cfg, 0, 0);
+      expect(recordLockContact(s, 'server', 1 * DAY_MS, 9.9 * DAY_MS)).toEqual({
+        ok: false,
+        reason: 'time-stale',
+      });
+      const jumped = lockObserve(s, 30 * DAY_MS);
+      // real device clock 9.9 days after the contact, an answer a day old
+      expect(recordLockContact(jumped, 'server', 1 * DAY_MS, 9.9 * DAY_MS)).toEqual({
+        ok: false,
+        reason: 'time-stale',
+      });
+    }
+  });
+  it('boundary after a jump: exactly a day behind the observed clock is accepted, one unit more refused', () => {
+    const jumped = lockObserve(start(REVIVE, 0, 0), 30 * DAY_MS);
+    expect(recordLockContact(jumped, 'server', 1 * DAY_MS, 2 * DAY_MS).ok).toBe(true);
+    expect(recordLockContact(jumped, 'server', 1 * DAY_MS - 1, 2 * DAY_MS)).toEqual({
+      ok: false,
+      reason: 'time-stale',
+    });
+  });
+});

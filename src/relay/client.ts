@@ -1077,6 +1077,10 @@ export class RelayClient {
    */
   enrol(how: Enrolment, opts: { signal?: AbortSignal } = {}): Promise<RelayResult<EnrolValue>> {
     if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
+    // A caller that is already aborted starts no new flight (it would burn a one-time proof for nobody);
+    // joining a flight that runs is fine.
+    const flying = this.enrolling && this.enrollingForgets === this.forgets;
+    if (!flying && signalOf(opts)?.aborted) return Promise.resolve(local('aborted'));
     // An enrolment that began before a `forget()` is never shared with a call after it: that one is
     // superseded and stores nothing, so the later call runs its own with its own proof.
     // The flight belongs to the client, not to the caller that started it: it runs without any caller's
@@ -1347,6 +1351,7 @@ export class RelayClient {
     opts: { signal?: AbortSignal } = {},
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
     if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
+    if (!this.renewing && signalOf(opts)?.aborted) return Promise.resolve(local('aborted'));
     // Shared flight without any caller's signal (see `enrol`): one caller's abort detaches only that caller.
     let flight = this.renewing;
     if (!flight) {
@@ -1841,8 +1846,19 @@ export class RelayClient {
         failures = 0;
         // A handler that fails does not stop the loop; the messages are the handler's to keep. One that
         // never settles is cut by the abort and by the time budget (`timeoutMs`), like every other step.
-        const handled = await this.step(newScope(opts.signal), async () => onBatch(r.value));
-        if (!handled.ok && opts.signal.aborted) return local('aborted');
+        // Handlers never overlap: the next collect waits until this handler has settled (its failure
+        // is ignored). Only the caller's abort ends the wait, so a handler that never settles cannot
+        // hold the loop past an abort, and a slow one is never run twice at once.
+        const handler: Promise<true> = (async () => {
+          try {
+            await awaitHook(onBatch(r.value));
+          } catch {
+            /* the handler's failure does not stop the loop */
+          }
+          return true as const;
+        })();
+        const handled = await this.untilAborted(handler, opts.signal);
+        if (handled === 'aborted' || opts.signal.aborted) return local('aborted');
         let busy = false;
         try {
           const answer: unknown = opts.busy?.();

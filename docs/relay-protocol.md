@@ -634,12 +634,14 @@ the read and the write is not noticed (the store has no compare-and-set).
 
 **Shared flights.** `enrol` and `renew` calls made while one runs get that one's answer. The flight belongs to the
 client, not to the caller that started it: it carries no caller's abort signal (each request is cut after `timeoutMs`),
-and every caller races only its own signal, so one caller's abort answers `aborted` to that caller only. `poll` races
-the `onBatch` handler against the caller's abort and the call budget `timeoutMs`: a handler that never settles does not
-hold the loop after an abort. `collectAll` runs `maxCalls` (1 to 1000), `maxMessages` and `maxBytes` through the same
+and every caller races only its own signal, so one caller's abort answers `aborted` to that caller only. `poll` waits
+for the `onBatch` handler to settle before the next collect, so handlers never overlap (a slow handler is not cut by
+`timeoutMs` and run a second time); only the caller's abort ends the wait, so a handler that never settles does not
+hold the loop after an abort. `enrol`, `renew` with an already aborted signal answer `aborted` before any request when
+no flight runs (no one-time proof is spent); joining a running flight is unchanged. `collectAll` runs `maxCalls` (1 to 1000), `maxMessages` and `maxBytes` through the same
 number validation as the other options (not a finite number gives the default). `invite` with a non-object option or a
 non-string role is `bad-argument`. `takeInviteReplies` never throws: a stored inbox of a wrong shape is read as far as it
-fits, and a clock that is not a finite number takes no reply and keeps the memory as it is (the per-sender limit is not
+fits, and a clock that is not a finite number takes no reply, returns every message (replies included) in `rest` and keeps the memory as it is (the per-sender limit is not
 reset); `planDay` answers the empty text for an unusable time, and `repeatBlocks` with a `today` that is no day reports
 nothing and keeps the plan.
 

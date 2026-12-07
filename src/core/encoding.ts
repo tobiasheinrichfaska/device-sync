@@ -41,9 +41,11 @@ export function base64url(bytes: Uint8Array): string {
 /**
  * Strict inverse of `base64url`: only [A-Za-z0-9_-]; anything else (padding, spaces) throws, and so does
  * a text whose spare bits (the last character's unused low bits) are not zero: one spelling per byte string.
- * A length of 1 modulo 4 cannot be the encoding of any byte string and throws.
+ * A length of 1 modulo 4 cannot be the encoding of any byte string and throws. A value that is not a
+ * string throws a `TypeError`.
  */
 export function fromBase64url(text: string): Uint8Array {
+  if (typeof text !== 'string') throw new TypeError('not base64url: a string is required');
   const len = text.length;
   const rest = len % 4;
   if (rest === 1) throw new Error('not base64url');

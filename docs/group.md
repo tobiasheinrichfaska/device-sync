@@ -146,7 +146,7 @@ compromised signer that planted keys at high epochs (two per epoch, each up to `
 cannot make a full state block the rotation after its removal; only when that frees nothing does it answer
 `prune-first`: the app must `pruneGroup` and rotate again. `acceptGrant` does the same when the state is full,
 and drops such keys that sit above the incoming epoch (they would shadow a grant a trusted device made
-after dropping them). Nothing else is dropped without being asked, so data under an honest removed device's
+after dropping them) only for a key that is new to the state: a replayed grant of a key already held changes nothing and drops nothing. Nothing else is dropped without being asked, so data under an honest removed device's
 key stays readable; data readable only under a dropped planted key is lost (whoever planted it could read it
 anyway). An app may call `dropRemovedSigners` itself after a removal. A key (epoch, key id) is held
 as one entry only: a copy under another author (the author is the forwarder's claim) is merged into it, the

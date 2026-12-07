@@ -12,7 +12,7 @@ import {
 } from '../core/envelope.ts';
 import { FORMAT_VERSION, marker } from '../core/markers.ts';
 import { field, isDeviceText, isPlain, readBytes } from '../core/secure.ts';
-import { FUTURE_DAYS, resolvePostLimits, type PostLimits } from './limits.ts';
+import { FUTURE_DAYS, HELD_AHEAD_DAYS, resolvePostLimits, type PostLimits } from './limits.ts';
 
 /** How many envelopes each other device brought on one day. Null-prototype: a device id is a key. */
 export interface Delivered {
@@ -99,6 +99,17 @@ function newestFirst<T>(items: readonly T[], dayOf: (item: T) => string): T[] {
     .flatMap((day) => buckets.get(day) as T[]);
 }
 
+/**
+ * Trimming order: items dated today or earlier, newest first; then items dated after today, nearest
+ * first. An item from a clock that ran ahead never evicts an item that is current.
+ */
+function trimOrder(items: readonly Envelope[], today: string): Envelope[] {
+  const current: Envelope[] = [];
+  const ahead: Envelope[] = [];
+  for (const e of items) (e.day > today ? ahead : current).push(e);
+  return [...newestFirst(current, (e) => e.day), ...newestFirst(ahead, (e) => e.day).reverse()];
+}
+
 function update(
   appId: string,
   mailbox: Mailbox,
@@ -113,9 +124,14 @@ function update(
   if (incoming.length > lim.maxEnvelopes) return { ok: false, reason: 'too-many' };
   const dn = dayNumbers();
   const t = dn(today);
-  // What is held is dropped only when too old. Dated ahead is refused on intake only: a clock that is
-  // wrong (stepped back) must not destroy what was sealed or received in the days it lost.
-  const notExpired = (day: string): boolean => t - dn(day) < lim.postDays;
+  // What is held is dropped when too old, or when dated more than `HELD_AHEAD_DAYS` ahead (a clock
+  // that was wrong once must not keep items for ever). Dated ahead by less is refused on intake only:
+  // a clock that is wrong (stepped back) must not destroy what was sealed or received in the days it
+  // lost. When trimming, items dated after today come last (see `newestCurrentFirst`).
+  const notExpired = (day: string): boolean => {
+    const age = t - dn(day);
+    return age < lim.postDays && age >= -HELD_AHEAD_DAYS;
+  };
   const isCurrent = (day: string): boolean => {
     const age = t - dn(day);
     return age < lim.postDays && age >= -FUTURE_DAYS;
@@ -167,7 +183,7 @@ function update(
     stay = new Set<string>();
     let count = 0;
     let sum = 0;
-    for (const e of newestFirst(all, (x) => x.day)) {
+    for (const e of trimOrder(all, today)) {
       if (count + 1 > lim.maxEnvelopes || sum + e.text.length > lim.maxChars) break;
       stay.add(e.id);
       count += 1;

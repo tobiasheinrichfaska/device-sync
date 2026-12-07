@@ -1313,7 +1313,7 @@ not: clocks differ). `addEnvelopes(mailbox, incoming, today, { from })` works in
 
 1. refuse with a code, changing nothing: `bad-day` (today is not a day), `bad-supplier` (`from` is not a
    device id), `bad-input` (`incoming` is not a list), `too-many` (more than `maxEnvelopes` in one call);
-2. drop what is too old or acknowledged from the mailbox (and acknowledgements older than `postDays`); what is dated AHEAD is never dropped here (a clock that is wrong must not destroy what was sealed or received: the ahead-limit applies to incoming envelopes only, so a held item dated three days ahead stays until it expires);
+2. drop what is too old or acknowledged from the mailbox (and acknowledgements older than `postDays`); what is dated AHEAD is dropped here only when it is more than `HELD_AHEAD_DAYS` (365) ahead (a clock that is wrong once must not destroy what was sealed or received, so a held item dated three days to a year ahead stays until it expires, while one from a clock set far into the future does not stay for ever; the 2-day ahead limit applies to incoming envelopes only). When trimming to `maxEnvelopes`/`maxChars`, items dated after today come LAST (nearest day first), so an item from a forward clock never evicts an item dated today or earlier;
 3. for each incoming envelope: skip it if its id is already there or acknowledged, or its day is not
    carried; count it as `invalid` if it is not an envelope of this app with exactly that id and day (an
    object this package made or read is trusted, but only within the limits of this call: its size and its
