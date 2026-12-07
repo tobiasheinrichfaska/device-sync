@@ -40,10 +40,13 @@ Anything built against an earlier checkout must be checked against these.
 - **Sync driver, refused peers:** a peer and set whose rounds are refused as `forged` (anything but
   `forged:own-history`) twice in a row are asked again only after a doubling wait (`refusedFreeRounds` 2,
   `refusedBackoffMs` 10 s, `refusedBackoffMaxMs` 10 min); a round without refusal clears it. New limits.
-- **Sync driver, refused-round back-off:** a strike is counted only when the culprit of the refusal is the
-  peer itself (or none is named), never when it is a third device whose signed change an honest peer merely
-  relayed. The back-off holds back the ordinary ask only; a wanted snapshot is not delayed by it.
-  `docs/sync.md`, test in `tests/sync/refused-backoff.test.ts`.
+- **Sync driver, refused-round back-off:** a strike is counted for every integrity refusal (`bad-check`,
+  `bad-signature`, `bad-prev`, `unsigned`, `unknown-member`, `equivocation`) whoever the change claims to be
+  from (the named device is only the claimed author, so a peer that tampers with a genuine change of a third
+  device is still struck). A policy refusal (`not-allowed`, `delete-not-allowed`, `never-erase`, `field-rules`,
+  `redacted-without-deletion`) that names a third device costs the relaying peer no strike. The back-off holds
+  back the ordinary ask only; a wanted snapshot is not delayed by it. `docs/sync.md`, tests in
+  `tests/sync/refused-backoff.test.ts`.
 - **Transfer, `drain()`:** a channel that is not open with unsent data (`bufferedAmount` above 0), or a queued
   send that failed because the connection closed or the send threw, now answers `closed` / `send-failed` instead
   of `ok`; a closed channel with nothing unsent stays `ok`. Tests in `tests/transfer/direct.test.ts`.

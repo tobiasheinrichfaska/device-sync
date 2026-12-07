@@ -141,4 +141,62 @@ describe('a peer whose rounds are refused', () => {
     expect(a.replica.collections.notes?.b1).toBeDefined();
     expect(a.replica.collections.notes?.h1).toBeDefined();
   }, 60000);
+
+  it("a peer that tampers with a third device's signed change is struck although the culprit is the third device", async () => {
+    // A never talks to B directly; H relays B's change but alters its content (signature kept)
+    let members: Member[] = [];
+    const w = await world(['A', 'B', 'H'], {
+      relayWrap: (inner, i) =>
+        i !== 0
+          ? inner
+          : ({
+              deviceId: () => inner.deviceId(),
+              collectAll: async (o: Parameters<typeof inner.collectAll>[0]) => {
+                const got = await inner.collectAll(o);
+                if (!got.ok) return got;
+                const bid = members[1]!.relayId;
+                return {
+                  ok: true,
+                  value: {
+                    ...got.value,
+                    messages: got.value.messages.filter((m) => m.from !== bid),
+                    present: got.value.present.filter((p) => p !== bid),
+                  },
+                };
+              },
+              drop: inner.drop.bind(inner),
+            } as typeof inner),
+    });
+    members = w.members;
+    const [a, b, h] = w.members as [Member, Member, Member];
+    for (let i = 0; i < 3; i += 1) for (const m of w.members) await step(w, m);
+    note(b, 'b1', 'genuine');
+    for (let i = 0; i < 4; i += 1) {
+      await step(w, b);
+      await step(w, h);
+      w.advance(1000);
+    }
+    expect(h.replica.collections.notes?.b1).toBeDefined();
+    // H alters the content, keeps the signature
+    h.replica = {
+      ...h.replica,
+      log: h.replica.log.map((c) =>
+        c.device === b.id && c.collection === 'notes' ? { ...c, fields: { text: 'tampered' } } : c,
+      ),
+    };
+    let refused = 0;
+    for (let i = 0; i < 300; i += 1) {
+      for (const m of [a, h]) {
+        const r = await step(w, m);
+        if (m === a && r.events.some((e) => e.code === 'round-refused' && e.device === h.id))
+          refused += 1;
+      }
+      w.advance(20_000);
+    }
+    expect(a.replica.collections.notes?.b1).toBeUndefined();
+    const back = a.state.peers.get(h.id)?.sets.get('main')?.refusedBack;
+    expect(back?.strikes).toBeGreaterThan(SYNC_LIMITS.refusedFreeRounds);
+    // bounded: far fewer refused rounds than the 300 steps
+    expect(refused).toBeLessThan(60);
+  }, 120000);
 });

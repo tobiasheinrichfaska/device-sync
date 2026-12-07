@@ -82,6 +82,14 @@ import { isDivergenceRefusal, readDirect, type Divergence } from './file.ts';
 
 /** A peer and set whose rounds are refused as `forged:own-history` (this device was restored from an old state). */
 const OWN_HISTORY = 'forged:own-history';
+/** Refusal reasons that judge a valid signed change by the app's rules: not the fault of whoever relayed it. */
+const POLICY_REFUSALS: ReadonlySet<string> = new Set([
+  'not-allowed',
+  'delete-not-allowed',
+  'never-erase',
+  'field-rules',
+  'redacted-without-deletion',
+]);
 
 export interface Restored {
   readonly peer: string;
@@ -924,13 +932,18 @@ async function run(
         noteDiverged(peer.device, ctx.name, failure, step.session.subjectDevice);
         return note('diverged', peer.device, step.session.subjectDevice ?? failure);
       }
-      // a strike only when the culprit is the peer itself (or none is named): an honest peer that merely
-      // relayed a change of a third device must not be delayed for what that device signed
+      // A strike for every integrity refusal (bad check, bad signature, bad chain link ...): the peer delivered
+      // damaged content whoever the change claims to be from (`refusalDevice` is the CLAIMED author, so a hostile
+      // peer that tampers with a genuine change of a third device must not escape by it). No strike for a POLICY
+      // refusal (`not-allowed`, `delete-not-allowed`, `never-erase`, `field-rules`) that names a third device:
+      // that is a valid, signed change an honest peer merely relayed.
       const culprit = step.session.refusalDevice;
+      const reason = step.session.refusalReason;
+      const policy = reason !== undefined && POLICY_REFUSALS.has(reason);
       if (
         failure.startsWith('forged:') &&
         failure !== OWN_HISTORY &&
-        (culprit === undefined || culprit === peer.device)
+        (!policy || culprit === undefined || culprit === peer.device)
       ) {
         const strikes = Math.min((ps.refusedBack?.strikes ?? 0) + 1, 32);
         const over = strikes - lim.refusedFreeRounds;

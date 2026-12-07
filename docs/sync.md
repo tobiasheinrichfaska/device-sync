@@ -422,9 +422,12 @@ in a row with one peer and set, the next ask waits `refusedBackoffMs`, doubling 
 (for example after a rule changed) is back at full cadence with its first good round; the asks FROM that peer
 are still answered, and nothing in the checks is relaxed. A hostile peer therefore costs a bounded, falling
 amount of work, and it cannot slow the rounds with any other peer (the memory is per peer and set).
-A strike is counted only when the culprit of the refusal is the peer itself (the refusal names the peer's own
-device, or names none): when the refused change was signed by a THIRD device that an honest peer merely relayed,
-the peer is not delayed and recovers with its first good round once the hook allows that device. The wait holds
+A strike is counted for every integrity refusal (`bad-check`, `bad-signature`, `bad-prev`, `unsigned`, `unknown-member`,
+`equivocation`) whoever the change claims to be from, because the named device is only the CLAIMED author: a hostile
+peer that alters a genuine change of a third device (signature kept) is refused with that device as culprit and is
+still struck. A POLICY refusal (`not-allowed`, `delete-not-allowed`, `never-erase`, `field-rules`,
+`redacted-without-deletion`) that names a third device gets no strike: that is a valid, signed change an honest peer
+merely relayed, and the peer recovers with its first good round once the hook allows that device. The wait holds
 back the ordinary ask only; a wanted snapshot (`SyncConfig.snapshot`) is requested at its own pace (the snapshot
 window and snapshot back-off), so a back-off never delays a catch-up. Honest disagreement (two devices with different `mayWrite` answers) backs off the same way and ends only with a
 round that ends without refusal.
