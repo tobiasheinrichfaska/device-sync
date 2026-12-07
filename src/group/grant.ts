@@ -5,6 +5,7 @@
 import { base64url, fromBase64url } from '../core/encoding.ts';
 import { openFile, readFileHeader, sealFile } from '../core/file.ts';
 import { importPublicKey } from '../core/keys.ts';
+import { marker } from '../core/markers.ts';
 import { signText, verifyText } from '../core/signature.ts';
 import { compareUtf8, isDeviceText } from '../core/secure.ts';
 import { KEY_BYTES, deriveKeyId } from './derive.ts';
@@ -203,6 +204,16 @@ export interface RotateParams {
   readonly limits?: Partial<GroupLimits>;
 }
 
+/** An app id the markers accept; checked first so `rotateGroup` answers a code, never throws. */
+const appIdOk = (appId: unknown): boolean => {
+  try {
+    marker(appId as string, 'gkey');
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const FULL: readonly string[] = ['too-many-keys', 'epoch-full', 'epoch-jump'];
 
 export interface RotateResult {
@@ -223,7 +234,7 @@ export async function rotateGroup(
   const { appId, own, trust, random } = params;
   let { state } = params;
   const lim = resolveGroupLimits(params.limits);
-  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet))
+  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet) || !appIdOk(appId))
     return { ok: false, reason: 'bad-input' };
   if (trust.selfRemoved === true || trust.removed.includes(own.device)) {
     return { ok: false, reason: 'self-removed' };

@@ -159,8 +159,8 @@ All texts are compact JSON, members in this order, strings as `JSON.stringify` w
 accepts exactly this spelling (it re-encodes what it read and compares), canonical unpadded base64url,
 and refuses everything else. Only the text or value argument is guarded this way (a refusal is a
 result, not an exception); the `appId` argument must be valid: a wrong one throws `invalid appId` in `parseGrant`,
-`parseRequest`, `readGroupState`, `storeGroupState` and `readMailbox`, but `encryptGroup` and
-`decryptGroup` answer `bad-input` and `readGroupDataHeader` answers `undefined` (they never throw).
+`parseRequest`, `readGroupState`, `storeGroupState` and `readMailbox`, but `encryptGroup`,
+`decryptGroup` and `rotateGroup` answer `bad-input` and `readGroupDataHeader` answers `undefined` (they never throw).
 
 Grant payload (the plaintext of the encrypted file for one device; format version 3, signed):
 
