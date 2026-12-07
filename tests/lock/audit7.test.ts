@@ -151,3 +151,13 @@ describe('a counted server answer restores a lock after a corrected forward cloc
     expect(fresh).toMatchObject({ ok: true, counted: true });
   });
 });
+
+describe('contact from another source observes the clock', () => {
+  it('records a set-back clock', () => {
+    const s = start(PEER, 10 * DAY_MS);
+    const r = recordLockContact(s, 'other', 7 * DAY_MS, 7 * DAY_MS);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.counted).toBe(false);
+    expect(r.state.clock).toBe(true);
+  });
+});

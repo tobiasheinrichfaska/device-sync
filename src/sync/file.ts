@@ -176,12 +176,12 @@ function writePayload(
   envelopes: readonly Envelope[],
   notice: string | null,
 ): Uint8Array {
-  const sets = [...parts].map(
-    ([name, p]) =>
-      `${JSON.stringify(name)}:{"stand":${JSON.stringify(p.stand)},"pieces":${JSON.stringify(p.pieces)}}`,
-  );
+  // One object, one JSON.stringify: it writes integer-like names ("7", "2024") first in ascending order,
+  // exactly as JSON.parse yields them, which the strict reader's compact-form check compares against.
+  const sets = dict<{ stand: SetPart['stand']; pieces: SetPart['pieces'] }>();
+  for (const [name, p] of parts) sets[name] = { stand: p.stand, pieces: p.pieces };
   return utf8.encode(
-    `{"m":"${fileMark(appId)}","sets":{${sets.join(',')}},"post":[${envelopes
+    `{"m":"${fileMark(appId)}","sets":${JSON.stringify(sets)},"post":[${envelopes
       .map((e) => e.text)
       .join(',')}],"notice":${JSON.stringify(notice)}}`,
   );

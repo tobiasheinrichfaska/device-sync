@@ -383,7 +383,7 @@ export function recordContact(
       ok: true,
       counted: false,
       why: 'other-source',
-      state: { ...state, high: eff, others },
+      state: { ...lockObserve(state, local), others },
     };
   }
   if (state.kind === 'device' && at !== local) return { ok: false, reason: 'bad-input' };
