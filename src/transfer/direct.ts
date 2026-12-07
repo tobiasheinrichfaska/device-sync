@@ -299,7 +299,7 @@ export class DirectConnection {
         if (this.peer.iceGatheringState === 'complete') done();
       };
       this.peer.addEventListener('icegatheringstatechange', check);
-      handle = this.o.timers.set(done, this.o.gatherWaitMs ?? 5_000);
+      handle = this.o.timers.set(done, timerDelay(this.o.gatherWaitMs, 5_000));
       this.stopGather = done;
       check();
     });
@@ -525,7 +525,7 @@ export class DirectConnection {
       ch.addEventListener('close', gone);
       handle = this.o.timers.set(
         () => finish(fail('send-timeout')),
-        this.o.sendTimeoutMs ?? 60_000,
+        timerDelay(this.o.sendTimeoutMs, 60_000),
       );
       check();
     });

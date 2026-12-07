@@ -122,6 +122,10 @@ export interface DecryptParams {
   readonly text: string;
   readonly context?: string;
   readonly limits?: Partial<GroupLimits>;
+  /** The same `usable` as `encryptGroup` was given: `current` is computed with the same chooser. */
+  readonly usable?: (key: GroupKey) => boolean;
+  /** The same `trust` as `encryptGroup` was given (`preferredKeyFor`); without it a planted high-epoch key still counts as the current one. */
+  readonly trust?: { readonly removed: readonly string[] };
 }
 
 /** Which epoch and key id a text names, read strictly without any key; undefined if it is not group data (also for an invalid `appId`). Never throws. */
@@ -149,6 +153,9 @@ export async function decryptGroup(params: DecryptParams): Promise<Decrypted> {
   if (!key) return { ok: false, reason: 'unknown-key', epoch: data.epoch, kid: data.kid };
   try {
     const info = dataInfo(appId, state.dataSet, key.epoch, key.kid);
+    const chosen = params.trust
+      ? preferredKeyFor(state, params.trust, params.usable)
+      : preferredKey(state, params.usable);
     const aes = await messageKey(fromBase64url(key.key), data.salt, info);
     const plain = new Uint8Array(
       await crypto.subtle.decrypt(
@@ -163,7 +170,7 @@ export async function decryptGroup(params: DecryptParams): Promise<Decrypted> {
       plaintext: plain,
       epoch: key.epoch,
       kid: key.kid,
-      current: preferredKey(state)?.kid === key.kid,
+      current: chosen?.kid === key.kid,
     };
   } catch {
     return { ok: false, reason: 'cannot-open' };

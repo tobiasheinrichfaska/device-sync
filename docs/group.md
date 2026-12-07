@@ -77,7 +77,7 @@ Two devices that rotate at the same time both make epoch e+1 with different keys
 function of the keys a device holds:
 
 1. `preferredKey` is the key of the **highest epoch**; among the keys of that epoch the one whose
-   **author id is lowest in UTF-8 byte order** (not locale order). `encryptGroup` (and `preferredKey`) take an optional `usable` predicate: the app passes it to leave out keys by a device it found removed, so a removed author's key no longer wins the epoch and new data is not readable by it; default: all keys. Decryption is unaffected.
+   **author id is lowest in UTF-8 byte order** (not locale order). `encryptGroup` (and `preferredKey`) take an optional `usable` predicate: the app passes it to leave out keys by a device it found removed, so a removed author's key no longer wins the epoch and new data is not readable by it; default: all keys. Decryption is unaffected, except the `current` flag of `decryptGroup`: it takes the same optional `usable` and `trust` and computes `current` with the same chooser (`preferredKeyFor` with `trust`, else `preferredKey`), so a message just encrypted under the trust-chosen key reads `current: true`; without them `current` compares with the plain `preferredKey`.
 2. **No candidate is ever thrown away.** A device decrypts with the key the message names (epoch and key
    id), so data under the losing key stays readable by everyone who holds it. The rule only decides which
    key NEW data uses, and devices that hold the same keys choose the same key whatever the order the

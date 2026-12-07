@@ -189,6 +189,10 @@ The file is sealed for ONE device (`sealFile`) and its payload is one compact JS
   dropped (`dropped`), envelopes pass the mailbox's quota. A file has no replay protection: taking one twice is
   harmless (idempotent).
 - A set the recipient may not read (`mayExchange`) is not put into the file at all.
+- **A file the reader would refuse is not made.** The reader takes at most 64 pieces per set. An indivisible
+  group (an erased change, its author's earlier numbers and the deletion) larger than that many pieces cannot
+  be cut; `makeExchangeFile` halves the answer budget as for the file size and, when a set still needs more
+  than 64 pieces, answers `too-large` (the relay path says `answer-too-large` for the same answer).
 - **Removed recipient**: a file for a device whose removal counts is the removal notice (the sealed payload of
   `docs/sync.md`, "Removal notice"), nothing else (`removalNotice: true`; no data, no envelopes, and the `notice`
   slot stays for trusted recipients). `takeExchangeFile` recognises a notice payload, judges it apart on a

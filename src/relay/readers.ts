@@ -371,6 +371,8 @@ export function readStoredState(text: unknown, appId: string): StoredState | und
     if (!isDevice(device) || !isCalendarDay(until) || typeof access !== 'string') return undefined;
     const a = readAccess(access);
     if (!a || a.app !== appId || a.device !== device) return undefined;
+    // `until` is the end day of the access, as the answers the client stored it from guarantee
+    if (until !== dayOfSeconds(a.endS)) return undefined;
     return { kind: 'credentials', credentials: { device, access, until } };
   }
   if (o['v'] === 2) {

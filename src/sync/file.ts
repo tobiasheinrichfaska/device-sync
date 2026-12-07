@@ -461,6 +461,7 @@ export async function makeExchangeFile(
     const parts = new Map<string, SetPart>();
     let count = 0;
     let more = false;
+    let tooManyPieces = false;
     for (const name of allowed) {
       const replica = replicas.get(name) as Replica;
       const started = startSession(replica).send[0];
@@ -491,10 +492,14 @@ export async function makeExchangeFile(
         count += piece.changes.length;
         more ||= piece.more === true;
       }
+      // the reader refuses a set with more than MAX_PIECES pieces: never make such a file
+      if (pieces.length > MAX_PIECES) tooManyPieces = true;
       parts.set(name, { stand: started, pieces });
     }
-    const payload = writePayload(appId, parts, envelopes, params.notice ?? null);
-    if (payload.length <= lim.maxExchangeFileBytes) {
+    const payload = tooManyPieces
+      ? undefined
+      : writePayload(appId, parts, envelopes, params.notice ?? null);
+    if (payload && payload.length <= lim.maxExchangeFileBytes) {
       const nonce = nonceOf(cfg, 12);
       if (!nonce) return refuse('bad-input');
       const sealed = await sealFile({

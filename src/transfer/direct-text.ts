@@ -112,7 +112,7 @@ export function readDirectText(
   try {
     const bytes = fromBase64url(body);
     if (base64url(bytes) !== body) return fail('bad-format');
-    sdp = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    sdp = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return fail('bad-format');
   }

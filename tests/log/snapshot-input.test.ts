@@ -1,6 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { generateDeviceKeys } from '../../src/core/index.ts';
-import { catchUp, emptyReplica, snapshot, type CatchUpOptions } from '../../src/log/index.ts';
+import {
+  catchUp,
+  emptyReplica,
+  parseSnapshot,
+  snapshot,
+  type CatchUpOptions,
+} from '../../src/log/index.ts';
 
 // `snapshot()` answers a code for a bad app id or data set name; it never rejects.
 describe('snapshot input checks', () => {
@@ -45,4 +51,13 @@ describe('snapshot input checks', () => {
       expect(r.ok).toBe(false);
     }
   });
+  it.each(['constructor', '__proto__', 'prototype'])(
+    'a producer named %s is refused by the reader',
+    async (name) => {
+      const good = await snapshot(replica, { appId: 'syncdemo', dataSet: 'main', signingKey: key });
+      if (!good.ok) throw new Error('setup');
+      expect(parseSnapshot(good.snapshot)).toBeDefined();
+      expect(parseSnapshot({ ...good.snapshot, producer: name })).toBeUndefined();
+    },
+  );
 });

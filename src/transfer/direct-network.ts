@@ -68,7 +68,7 @@ function readIpv6(a: string): number[] | undefined {
  */
 export function addressKind(address: string): { family: Family; scope: Scope } | undefined {
   if (typeof address !== 'string' || address.length > 100) return undefined;
-  const a = address.trim().replace(/^\[|\]$/g, '');
+  const a = address.replace(/^\[|\]$/g, '');
   if (/^[0-9a-z-]+\.local$/i.test(a)) return { family: 'mdns', scope: 'local' };
   const local = (text: string): Scope =>
     LOCAL_ADDRESSES.some((r) => r.test(text)) ? 'local' : 'public';

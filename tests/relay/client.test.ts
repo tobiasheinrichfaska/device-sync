@@ -652,7 +652,7 @@ describe('expired access and re-enrolment', () => {
       v: 1,
       device: `geraet-${'0'.repeat(32)}`,
       access: `z1.alpha.geraet-${'0'.repeat(32)}.1999999999.${'A'.repeat(43)}`,
-      until: '2030-01-01',
+      until: '2033-05-18',
     });
     const r = fail(await h.client.ping());
     expect(r.kind).toBe('access-invalid');

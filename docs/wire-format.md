@@ -1240,7 +1240,7 @@ is one SHA-256 per slot that opened.
 | `maxFans`          | 64 slots     | Readers plus padding; rounded down to a multiple of 8, 8 to 4 096      |
 
 A partial override (`resolveEnvelopeLimits`) takes own, safe, non-negative integers only; anything else keeps
-the default. A `maxEnvelopeBytes` below 1028 refuses every envelope (even the smallest sealed envelope is longer: `too-large` when sealing, nothing is read), so such a limit is a configuration error, not a way to disable only large content. The largest content that fits depends on the number of readers: with the default limits and ONE reader it is
+the default. A `maxEnvelopeBytes` below about 1000 refuses every envelope (the exact smallest envelope depends on the app id and the ids; about 987 characters for app id `ab`, author `a`, channel `c`, an empty body and one reader, more with longer ids; even the smallest is longer: `too-large` when sealing, nothing is read), so such a limit is a configuration error, not a way to disable only large content. The largest content that fits depends on the number of readers: with the default limits and ONE reader it is
 about 5 600 bytes (5 619 with short ids) (the wire text is base64url of the sealed content, 4/3 larger, plus the header, the ephemeral
 key, the nonce and the fan of slots, which grows with the readers up to `maxFans`). More readers, a longer
 device id or channel name leave less room. The tests pin the exact boundary for one reader
@@ -1429,7 +1429,7 @@ one-id messages costs a linear amount, and the memory per session is bounded.
 | `maxTheirIds`     | 4 000 ids         | Most ids the other side may announce in one session           |
 
 plus `maxEnvelopeBytes` and `maxFans` from the envelope. `postStep`'s `maxSend` (not a wire member) must be a non-negative safe integer; anything else (NaN, negative, fractional, Infinity) sends nothing. `resolvePostLimits` takes a partial override of
-own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below 1028) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per record of the latest day seen: a later `today` starts a fresh count, a clock stepped back by up to `FUTURE_DAYS` keeps counting in the same record (no fresh quota); a record dated further ahead than that is a clock glitch and starts fresh. When acknowledgements are trimmed to `maxAcknowledged`, those dated beyond `FUTURE_DAYS` ahead go first. Where several apps share one
+own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below about 1000, the exact smallest envelope depends on the app id and the ids) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per record of the latest day seen: a later `today` starts a fresh count, a clock stepped back by up to `FUTURE_DAYS` keeps counting in the same record (no fresh quota); a record dated further ahead than that is a clock glitch and starts fresh. When acknowledgements are trimmed to `maxAcknowledged`, those dated beyond `FUTURE_DAYS` ahead go first. Where several apps share one
 mailbox store, the app id keeps them apart: ids, check values and every message carry it.
 
 ### What the mailbox protects, and what it does not
