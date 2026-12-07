@@ -87,8 +87,10 @@ low 16 bits of CRC-32 over the domain marker `<appId>-tone:1`, the length and th
 A plan is usable when `repeats` is an integer from 1 to `TONE_REPEATS_MAX` (1000, far above any realistic value; it only bounds the render loop), `toneMs`, `stepHz` and `baseHz` are positive finite numbers, `gapMs` and `fadeMs` are finite and not negative (0 is valid: no gap; a fade of 0 still keeps one sample) and `amplitude` is finite. Anything else is answered `bad-rate`, which therefore also covers an unusable tone plan.
 
 The decoder (and the browser layer's `readSamples`) takes at most `BROWSER_LIMITS.samplesMax` (1_048_576)
-samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` therefore
-refuses with `bad-samples` a message that would not leave that room, so its output is never refused by
+samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` and
+`synthesizeByte` therefore refuse with `bad-samples` a message that would not leave that room (the size is
+checked before anything is allocated, so a plan like 1e9 ms never throws) and a plan whose tone rounds to fewer
+than 16 samples (a tone that short makes no usable output; at 44100 Hz that is under 0.37 ms), so their output is never refused by
 `decodeToneMessage`. The longest payload per sampling rate (the `audible` plan from 8000 Hz; the `ultrasonic` plan only from 43045 Hz, and 96000 and 192000 hold for both):
 
 | Rate (Hz)                   | Longest payload (octets) |

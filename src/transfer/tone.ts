@@ -66,6 +66,9 @@ export function toneHz(plan: TonePlan, tone: number): number {
   return plan.baseHz + tone * plan.stepHz;
 }
 
+/** Fewest samples of one tone the encoder makes (the decoder needs a few periods to see a tone). */
+const TONE_SAMPLES_MIN = 16;
+
 /** Most repeats of a plan; far above any realistic value (the shipped plans use 2). */
 const TONE_REPEATS_MAX = 1000;
 
@@ -138,6 +141,25 @@ function render(
   return out;
 }
 
+/**
+ * Checks the size of a render before it is allocated: a tone must have at least `TONE_SAMPLES_MIN`
+ * samples (a shorter one decodes to nothing) and the total plus one second of lead-in must fit the
+ * decoder's `samplesMax`, so what the encoder makes is never refused by the decoder (`bad-samples`).
+ */
+function renderSize(
+  octets: number,
+  plan: TonePlan,
+  sampleRate: number,
+): TransferResult<number, ToneReason> {
+  const toneLen = Math.round((plan.toneMs / 1000) * sampleRate);
+  if (toneLen < TONE_SAMPLES_MIN) return fail('bad-samples');
+  const gapLen = Math.round((plan.gapMs / 1000) * sampleRate);
+  const total = plan.repeats * octets * 3 * toneLen + (plan.repeats - 1) * gapLen;
+  if (!Number.isFinite(total) || total + sampleRate > BROWSER_LIMITS.samplesMax)
+    return fail('bad-samples');
+  return pass(total);
+}
+
 /** One byte as tones (the acknowledgement of the earlier implementation). */
 export function synthesizeByte(
   byte: number,
@@ -146,6 +168,8 @@ export function synthesizeByte(
 ): TransferResult<Float32Array<ArrayBuffer>, ToneReason> {
   if (!Number.isInteger(byte) || byte < 0 || byte > 255) return fail('bad-byte');
   if (!rateFits(plan, sampleRate)) return fail('bad-rate');
+  const size = renderSize(1, plan, sampleRate);
+  if (!size.ok) return size;
   return pass(render([byte], plan, sampleRate));
 }
 
@@ -184,12 +208,8 @@ export function encodeToneMessage(
   const m = messageBytes(appId, payload);
   if (!m.ok) return m;
   if (!rateFits(plan, sampleRate)) return fail('bad-rate');
-  // The decoder takes at most `samplesMax` samples; keep one second of room for a lead-in, so what the
-  // encoder makes is never refused by the decoder (`bad-samples`). At high rates a long message is refused.
-  const once = m.value.length * 3 * Math.round((plan.toneMs / 1000) * sampleRate);
-  const total =
-    plan.repeats * once + (plan.repeats - 1) * Math.round((plan.gapMs / 1000) * sampleRate);
-  if (total + sampleRate > BROWSER_LIMITS.samplesMax) return fail('bad-samples');
+  const size = renderSize(m.value.length, plan, sampleRate);
+  if (!size.ok) return size;
   return pass(render([...m.value], plan, sampleRate));
 }
 
