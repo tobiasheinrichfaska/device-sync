@@ -4,7 +4,7 @@ import { allowsOnly, swallowThenable } from '../core/hook.ts';
 // author is checked against the trust layer and the app's role rule, and every change is judged by its
 // signature and the app's rights before it is merged. One bad envelope is dropped and named; the others
 // still count. Nothing here decides which role may write which channel: that is the `mayWrite` hook.
-import { openEnvelope, type Envelope } from '../core/index.ts';
+import { openEnvelope, readEnvelope, type Envelope, type EnvelopeLimits } from '../core/index.ts';
 import {
   emptyReplica,
   merge,
@@ -97,6 +97,8 @@ export interface OpenChannelParams {
     channel: string,
   ) => Pick<JudgeOptions, 'allowFinalDelete' | 'quota' | 'special' | 'fieldRules' | 'mayWrite'>;
   readonly log?: ParseOptions;
+  /** Envelope limits (as `sealChannel` takes them): the same raised limits must be given on both sides. */
+  readonly limits?: Partial<EnvelopeLimits>;
 }
 
 /**
@@ -192,7 +194,8 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     }
   };
   for (const envelope of params.envelopes) {
-    const id = typeof envelope === 'string' ? undefined : envelope.id;
+    const id =
+      typeof envelope === 'string' ? readEnvelope(appId, envelope, params.limits)?.id : envelope.id;
     if (id !== undefined && (knownId(id) || inCall.has(id))) {
       skipped += 1;
       continue;
@@ -203,6 +206,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
         appId,
         own: { agreement },
         envelope,
+        ...(params.limits ? { limits: params.limits } : {}),
         authorKey: async (from) => {
           try {
             return await params.authorKey(from);

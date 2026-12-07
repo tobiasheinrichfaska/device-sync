@@ -1043,7 +1043,9 @@ the optional extra members of `GET /gesund` (`v`, `faehigkeiten`, `verfahren`, `
 - A **step** is `{ "name"?, "control"?, "request"?, "expect"?, "capture"?, "repeat"? }`. A request is
   `{ "method", "path", "headers"?, "body"? }`; a body is `{ "json": value }`, `{ "text": string }` or
   `{ "generate": { "prefix", "fill", "count", "suffix" } }` (prefix, then `fill` repeated `count` times,
-  then suffix, for oversize bodies).
+  then suffix, for oversize bodies). A request may also carry `alignMs` (audit 56): before the step's placeholders
+  are made, the runner waits as for `possession.alignMs`, for a token whose end time is tested at the second
+  (a proof, a founder ticket).
 - **Placeholders** in strings, `{{kind:arg:arg}}`: `device:NAME` (a fresh device id per case, remembered
   by name; `NAME#` is fresh at every use; a literal device id is kept), `access:APP:DEVICE:OFFSET:SECRET[:NAME]`
   (an access signed with the named secret, ending `OFFSET` seconds after the server's now, made once under
@@ -1084,7 +1086,12 @@ header). The runner needs nothing from the server for any of it.
 exactly the limit and one byte more, exactly the byte limit of a collect (messages that fill it) and one byte less,
 the 301st request of one device (and another device that is not held back), the 121st second of the possession
 time (121 seconds behind; 120 ahead is taken), the 21st password try, the third device of a relay that may know
-two. The signed time and the server's clock are whole seconds, so a request that crosses a second boundary
+two, a proof that ends 360 seconds ahead and 361 (300 + 60), a founder ticket 3660 and 3661 (3600 + 60), a push
+endpoint of 900 and 901 characters, an authorisation header of 1024 and 1025, an encrypted push of 4096 and 4097
+bytes. The lifetime and the margin of a proof (and of a founder ticket) cannot be told apart from outside, only
+their sum, so one pair of steps pins each sum (steps with `alignMs: 20`; the broken variants move either part by
+one). Not pinned: the per-hour limits (`enrolProofPerHour`, `enrolInvitePerHour`, `invitePerHour`, `blocksPerHour`
+and the like, needing a runner that counts an hour; `ringPerHour` is pinned at 60 already). The signed time and the server's clock are whole seconds, so a request that crosses a second boundary
 between signing and checking moves the difference by one; the three steps at the possession limit therefore carry
 `alignMs: 20`: before the runner takes the signed time it waits (at most about a second, real time, by the clock it
 was given) until the millisecond within the second is in `[alignMs, alignMs + 300)`, so a request that completes
@@ -1103,10 +1110,10 @@ keeps this list true.
 it against the in-memory reference server in `tests/relay/reference-server.ts`, which implements exactly
 this document and nothing hidden. That server is **not shipped in the package**: it lives in the
 repository checkout only (the package ships the runner and the case files), so an implementer clones the
-repository to run it. CI also shows that the runner fails against thirty-one deliberately broken
+repository to run it. CI also shows that the runner fails against forty-one deliberately broken
 variants of it (nineteen faults, such as a missing header, a loose content type or a global instead of a
-per-device request limit, and twelve servers with a number that is one off: body limits, waiting time,
-presence time, request limit). Opt-in, outside CI, `npm run test:relay-real` runs the same
+per-device request limit, and twenty-two servers with a number that is one off: body limits, waiting time,
+presence time, request limit, proof lifetime and clock margin, the three ring limits). Opt-in, outside CI, `npm run test:relay-real` runs the same
 cases and the client against the real Node relay server (see "Verification against the existing relay").
 
 ## Verification against the existing relay
@@ -1117,12 +1124,12 @@ run (`npm run test:relay-real`, opt-in, outside `npm test` and CI; `RELAY_REAL_P
 the server's source; `tests/relay-real/`):
 
 - **The server as deployed** (`node src/server.ts` with its own environment variables, real clocks, real
-  limits, no test interface): all 65 cases that need no test interface pass; the 12 that need one are skipped.
+  limits, no test interface): all 65 cases that need no test interface pass; the 16 that need one are skipped.
 - **The same server code with a test interface.** The real server has none, so a small harness
   (`tests/relay-real/harness.ts`) builds it from its own modules with the clock, the limits and the push
   service that its constructor already takes as parameters (a clock that moves, lowered limits, a stand-in
-  for the push service) and a control port. HTTP layer, checks, tokens and counters are the real code. 76 of
-  the 77 cases pass; the one that differs is the wire word for "the relay is full" (open point 9).
+  for the push service) and a control port. HTTP layer, checks, tokens and counters are the real code. 80 of
+  the 81 cases pass; the one that differs is the wire word for "the relay is full" (open point 9).
 - **Unusual requests** (94 probes: JSON shapes, header spellings, paths, methods, preflights, every endpoint
   with malformed members) went to the real server and to the reference server; the answers (status,
   kind, CORS and fixed headers) are identical. The only differences are the extra `/gesund` members and the
@@ -1149,8 +1156,8 @@ real server's, not the document's: the wire word for "the relay is full" (open p
 server through the same harness (HTTP layer, checks, tokens, certificates, possession, counters and block list
 are the real code; apps, developer key and passwords from the fixture; header names read from the server's
 own source): 55 of 55, none skipped; the three cases added later (possession time boundary, password tries,
-a block held for 89 days and 23 hours) pass as well, 58 of 58. The reference server passes the same cases and
-the runner fails thirteen broken variants of it (eight faults and five numbers that are one off). The package's client was run against the real server for revision 2 as well (see
+a block held for 89 days and 23 hours) pass as well, as does the founder ticket time boundary added in audit 56: 59 of 59. The reference server passes the same cases and
+the runner fails seventeen broken variants of it (eight faults and nine numbers that are one off). The package's client was run against the real server for revision 2 as well (see
 `tests/relay-real/admission.real.test.ts`). The cases were written from the interface document and the source,
 and the real server agreed with them without a change of the document; the points where the source and the
 interface document were silent are open points 15 to 25.
@@ -1250,7 +1257,7 @@ then a client and a conformance run MUST NOT rely on any particular answer.
 
 For the owner of the existing relay servers. Like those of version 1 they are NOT decided here; until they are, a
 client and a conformance run MUST NOT rely on a particular answer. What this document does say about revision 2 is
-what the existing server does (read from its source and its written interface, and checked by 58 conformance
+what the existing server does (read from its source and its written interface, and checked by 59 conformance
 cases against the running server, see "Verification against the existing relay").
 
 15. **Names of the two headers.** The existing servers name the possession header and the version header after

@@ -8138,6 +8138,307 @@
           "name": "the third is refused"
         }
       ]
+    },
+    {
+      "name": "a proof may end 360 seconds ahead (300 and 60 for clocks), 361 is refused",
+      "spec": "Tokens / proof",
+      "steps": [
+        {
+          "name": "361 seconds ahead",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "nachweis": "{{proof:alpha:+361:main:pb1}}"
+              }
+            },
+            "alignMs": 20
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "nachweis-abgelaufen"
+            }
+          }
+        },
+        {
+          "name": "360 seconds ahead",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "nachweis": "{{proof:alpha:+360:main:pb2}}"
+              }
+            },
+            "alignMs": 20
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "zugang": {
+                "$type": "string",
+                "pattern": "^z1\\.alpha\\.geraet-[0-9a-f]{32}\\.[1-9][0-9]{0,11}\\.[A-Za-z0-9_-]{43}$"
+              },
+              "bis": {
+                "$type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a push endpoint of 900 characters is taken, one more is refused",
+      "spec": "Endpoints / klingeln",
+      "needs": ["push-stub", "reset"],
+      "steps": [
+        {
+          "name": "901 characters",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"endpunkt\":\"https://fcm.googleapis.com/",
+                "fill": "a",
+                "count": 874,
+                "suffix": "\",\"vapid\":\"vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ttl\":900,\"dringlichkeit\":\"high\",\"inhalt\":\"AAAA\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
+          "name": "900 characters",
+          "control": {
+            "setPushResult": 201
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"endpunkt\":\"https://fcm.googleapis.com/",
+                "fill": "a",
+                "count": 873,
+                "suffix": "\",\"vapid\":\"vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ttl\":900,\"dringlichkeit\":\"high\",\"inhalt\":\"AAAA\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "dienst": 201,
+              "ms": {
+                "$type": "integer",
+                "min": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a push authorisation header of 1024 characters is taken, one more is refused",
+      "spec": "Endpoints / klingeln",
+      "needs": ["push-stub", "reset"],
+      "steps": [
+        {
+          "name": "1025 characters",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"endpunkt\":\"https://fcm.googleapis.com/x\",\"vapid\":\"vapid t=aaa.bbb.",
+                "fill": "c",
+                "count": 918,
+                "suffix": ", k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ttl\":900,\"dringlichkeit\":\"high\",\"inhalt\":\"AAAA\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
+          "name": "1024 characters",
+          "control": {
+            "setPushResult": 201
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"endpunkt\":\"https://fcm.googleapis.com/x\",\"vapid\":\"vapid t=aaa.bbb.",
+                "fill": "c",
+                "count": 917,
+                "suffix": ", k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ttl\":900,\"dringlichkeit\":\"high\",\"inhalt\":\"AAAA\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "dienst": 201,
+              "ms": {
+                "$type": "integer",
+                "min": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an encrypted push of 4096 bytes is taken, one more is refused",
+      "spec": "Endpoints / klingeln",
+      "needs": ["push-stub", "reset"],
+      "steps": [
+        {
+          "name": "4097 bytes",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"endpunkt\":\"https://fcm.googleapis.com/x\",\"vapid\":\"vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ttl\":900,\"dringlichkeit\":\"high\",\"inhalt\":\"",
+                "fill": "A",
+                "count": 5463,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
+          "name": "4096 bytes",
+          "control": {
+            "setPushResult": 201
+          },
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "generate": {
+                "prefix": "{\"endpunkt\":\"https://fcm.googleapis.com/x\",\"vapid\":\"vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ttl\":900,\"dringlichkeit\":\"high\",\"inhalt\":\"",
+                "fill": "A",
+                "count": 5462,
+                "suffix": "\"}"
+              }
+            }
+          },
+          "expect": {
+            "status": 200,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "dienst": 201,
+              "ms": {
+                "$type": "integer",
+                "min": 0
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -167,6 +167,16 @@ describe('conformance runner against broken servers', () => {
     { presenceMs: 29_000 },
     { requestsPerMinute: RELAY_LIMITS.requestsPerMinute + 1 },
     { requestsPerMinute: RELAY_LIMITS.requestsPerMinute - 1 },
+    { proofMaxSeconds: RELAY_LIMITS.proofMaxSeconds + 1 },
+    { proofMaxSeconds: RELAY_LIMITS.proofMaxSeconds - 1 },
+    { proofSkewSeconds: RELAY_LIMITS.proofSkewSeconds + 1 },
+    { proofSkewSeconds: RELAY_LIMITS.proofSkewSeconds - 1 },
+    { ringEndpointMax: RELAY_LIMITS.ringEndpointMax + 1 },
+    { ringEndpointMax: RELAY_LIMITS.ringEndpointMax - 1 },
+    { ringVapidMax: RELAY_LIMITS.ringVapidMax + 1 },
+    { ringVapidMax: RELAY_LIMITS.ringVapidMax - 1 },
+    { ringContentMax: RELAY_LIMITS.ringContentMax + 1 },
+    { ringContentMax: RELAY_LIMITS.ringContentMax - 1 },
   ];
   for (const limits of wrongLimits) {
     it(`fails on a server with ${JSON.stringify(limits)}`, async () => {

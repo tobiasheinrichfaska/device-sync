@@ -62,7 +62,7 @@ attempts); the cost is bounded by the mailbox limits.
 
 ```ts
 openChannel({ appId, own: { device, agreements: [pair, ...] }, envelopes, replicas?, channels?, already?,
-              authorKey, keys, mayWrite, judge?, log? })
+              authorKey, keys, mayWrite, judge?, log?, limits? })
 // -> { replicas, taken: ChannelEntry[], rejected, waiting, skipped, applied }
 ```
 
@@ -92,6 +92,13 @@ Per envelope, in this order:
    cannot be checked yet (`pending`) or a gap makes the envelope wait (`pending`, `held`);
 8. merged; the envelope is **taken** (`ChannelEntry`: id, day, channel, author, the author's stand, changes
    applied).
+
+`limits` (`Partial<EnvelopeLimits>`, as `sealChannel` takes it) reaches the envelope layer on opening; the same raised
+limits must be given on both sides. Note that `sealChannel` does not cap the number of changes of a body by the
+receiver's `log.maxChanges` (default of `readChannelBody`): a sender that raises `maxEnvelopeBytes` must make sure
+the receiver's `log` limits take as many changes, or the envelope is `rejected` as `bad-body`. An envelope handed in
+as text reports its real id in `waiting` and `rejected` (read before it is opened); only a text that is no envelope
+at all has the empty id.
 
 One bad envelope never costs the others: they are judged one by one, each against the replica as the earlier
 ones left it. A hook that throws counts as "no". A `judge(channel)` that throws, answers with a Promise or other
@@ -159,7 +166,7 @@ are **rebuilt from the log** on reading, so a stored value that disagrees with i
 - the clock is a whole number not below any change (`bad-clock`);
 - with a snapshot `base` (`docs/snapshot.md`): a vector of whole numbers, naming only devices the vector names, no
   number above the vector, the tail change at each base number present, the numbers above it gapless
-  (`bad-base`);
+  (`bad-base`); the stored log is put into causal order on reading (every change after its predecessor and the changes its `knew` names, stable, a cycle appended as stored), so an answer to a stand sends dependent changes together (audit 56);
 - the approval state by `readApprovalState` (`bad-approval`), none of its changes already in the log
   (`approval-overlap`).
 

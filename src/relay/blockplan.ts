@@ -136,7 +136,7 @@ function clampToday(plan: readonly BlockPlanEntry[], today: string): string {
  * One round: reports what is due. A refusal for lack of rights (`role-not-allowed`, `device-unknown`) or a
  * full list counts as reported (it would be the same again); any other failure (the net, the relay busy)
  * ends the round and the rest follows at the next one. → the new plan, how many were reported, how many
- * are still open today.
+ * are still due today (all of them, not capped at `perRound`).
  */
 export async function repeatBlocks(
   client: Pick<RelayClient, 'block'>,
@@ -158,7 +158,11 @@ export async function repeatBlocks(
     else if (!accepted(r)) break;
     current = markReported(current, [device], today);
   }
-  return { plan: current, reported, open: dueBlocks(current, { today }).length };
+  return {
+    plan: current,
+    reported,
+    open: dueBlocks(current, { today, max: BLOCK_PLAN.maxEntries }).length,
+  };
 }
 
 /**

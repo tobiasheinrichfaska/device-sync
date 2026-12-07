@@ -6183,6 +6183,97 @@
           }
         }
       ]
+    },
+    {
+      "name": "a founder ticket may end 3660 seconds ahead (3600 and 60 for clocks), 3661 is refused",
+      "spec": "Revision 2 / enrol",
+      "needs": ["reset"],
+      "steps": [
+        {
+          "name": "3661 seconds ahead",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://multi.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "gruender": "{{founder:multi:3:3661:main:fb1}}",
+                "geraetSchluessel": "{{devicekey:k1}}"
+              }
+            },
+            "alignMs": 20
+          },
+          "expect": {
+            "status": 403,
+            "headers": {
+              "access-control-allow-origin": "https://multi.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "entwickler-abgelaufen"
+            }
+          }
+        },
+        {
+          "name": "3660 seconds ahead",
+          "request": {
+            "method": "POST",
+            "path": "/v1/einschreiben",
+            "headers": {
+              "Origin": "https://multi.example",
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "json": {
+                "gruender": "{{founder:multi:3:3660:main:fb2}}",
+                "geraetSchluessel": "{{devicekey:k1}}"
+              }
+            },
+            "alignMs": 20
+          },
+          "expect": {
+            "status": 201,
+            "headers": {
+              "access-control-allow-origin": "https://multi.example"
+            },
+            "body": {
+              "geraet": {
+                "$type": "string",
+                "pattern": "^geraet-[0-9a-f]{32}$"
+              },
+              "zertifikat": {
+                "$type": "string",
+                "pattern": "^c1\\.multi\\.3\\.geraet-[0-9a-f]{32}\\.buero\\.[A-Za-z0-9_-]{87}\\.[1-9][0-9]{0,11}\\.[A-Za-z0-9_-]{43}$"
+              },
+              "mandant": "3",
+              "rolle": "buero",
+              "bis": {
+                "$type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "v": {
+                "$type": "integer",
+                "min": 2,
+                "max": 99
+              },
+              "faehigkeiten": {
+                "$type": "array"
+              },
+              "verfahren": {
+                "angeboten": ["zertifikat"],
+                "bevorzugt": "zertifikat",
+                "einschreiben": ["einladung2", "gruender", "passwort"]
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -7,7 +7,7 @@ import { allowsOnly } from '../core/hook.ts';
 // be 1..n without a gap and the stored vector must name exactly n (docs/channel.md, "Replica at rest").
 import { hasDuplicateKeys } from '../core/json.ts';
 import { readApprovalState } from './approval.ts';
-import { merge, mergeRetained, byDeviceThenSeq } from './merge.ts';
+import { merge, mergeRetained } from './merge.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import type { ApprovalState, Change, Replica, VersionVector } from './types.ts';
 import { count, dict, isPlain, own } from './validate.ts';
@@ -193,13 +193,7 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
 
   let replica: Replica;
   if (base) {
-    replica = mergeRetained(
-      emptyReplica(device),
-      [...log].sort(byDeviceThenSeq),
-      vector,
-      clock,
-      base,
-    );
+    replica = mergeRetained(emptyReplica(device), causalOrder(log), vector, clock, base, true);
   } else {
     const merged = merge(emptyReplica(device), log);
     if (merged.held.length > 0 || merged.applied !== log.length) return fail('gap');
@@ -224,6 +218,75 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
     replica = { ...replica, approval: read.state };
   }
   return { ok: true, replica };
+}
+
+/**
+ * The changes of the log in an order where every change follows its predecessor of the same device
+ * and the changes its `knew` names (the order an answer to a stand relies on: any prefix applies).
+ * Stable: the stored order is kept wherever it already is causal; a cycle (a hostile file) is
+ * appended in stored order, the judging of a session handles it.
+ */
+function causalOrder(log: readonly Change[]): Change[] {
+  const index = new Map<string, number>();
+  log.forEach((c, i) => index.set(`${c.device}\u0000${c.seq}`, i));
+  const waiting = new Array<number>(log.length).fill(0);
+  const dependents = new Map<number, number[]>();
+  const need = (i: number, device: string, seq: number): void => {
+    const j = index.get(`${device}\u0000${seq}`);
+    if (j === undefined || j === i) return;
+    waiting[i] = (waiting[i] ?? 0) + 1;
+    const list = dependents.get(j);
+    if (list) list.push(i);
+    else dependents.set(j, [i]);
+  };
+  log.forEach((c, i) => {
+    need(i, c.device, c.seq - 1);
+    for (const [d, n] of Object.entries(c.knew ?? {})) need(i, d, n);
+  });
+  const out: Change[] = [];
+  const done = new Array<boolean>(log.length).fill(false);
+  // A min-heap over stored positions keeps the result stable.
+  const ready: number[] = [];
+  const push = (v: number): void => {
+    ready.push(v);
+    let c = ready.length - 1;
+    while (c > 0) {
+      const p = (c - 1) >> 1;
+      if (ready[p]! <= ready[c]!) break;
+      [ready[p], ready[c]] = [ready[c]!, ready[p]!];
+      c = p;
+    }
+  };
+  const pop = (): number => {
+    const top = ready[0]!;
+    const last = ready.pop()!;
+    if (ready.length > 0) {
+      ready[0] = last;
+      let p = 0;
+      for (;;) {
+        const l = 2 * p + 1;
+        let m = p;
+        if (l < ready.length && ready[l]! < ready[m]!) m = l;
+        if (l + 1 < ready.length && ready[l + 1]! < ready[m]!) m = l + 1;
+        if (m === p) break;
+        [ready[p], ready[m]] = [ready[m]!, ready[p]!];
+        p = m;
+      }
+    }
+    return top;
+  };
+  for (let i = 0; i < log.length; i += 1) if (waiting[i] === 0) push(i);
+  while (ready.length > 0) {
+    const i = pop();
+    done[i] = true;
+    out.push(log[i]!);
+    for (const k of dependents.get(i) ?? []) {
+      waiting[k] = (waiting[k] ?? 1) - 1;
+      if (waiting[k] === 0) push(k);
+    }
+  }
+  for (let i = 0; i < log.length; i += 1) if (!done[i]) out.push(log[i]!);
+  return out;
 }
 
 export type StoreReplicaResult =

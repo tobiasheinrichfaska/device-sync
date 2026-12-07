@@ -362,7 +362,8 @@ export function byDeviceThenSeq(a: Change, b: Change): number {
  * caller). They are NOT a gapless run: what lies between them is covered by `vector`, which is the
  * snapshot's stand, so nothing is held back for a gap or a `knew`. Deletions take effect after the
  * writes (a deletion wins over any write whatever their order), and the log keeps the changes ordered
- * by device and number. The caller has dropped everything this replica already holds.
+ * by device and number unless `keepOrder` is set (the caller passes them in an order it vouches for, for
+ * example a causal one). The caller has dropped everything this replica already holds.
  */
 export function mergeRetained(
   replica: Replica,
@@ -370,6 +371,7 @@ export function mergeRetained(
   vector: Replica['vector'],
   clock: number,
   base: NonNullable<Replica['base']>,
+  keepOrder = false,
 ): Replica {
   const log: Change[] = [...replica.log];
   const collections = copyDict(replica.collections) as Record<string, Record<string, StoredRecord>>;
@@ -385,7 +387,7 @@ export function mergeRetained(
   const touched = new Map<string, Map<string, Set<string>>>();
   const deleted = new Set<string>();
   const deletions: Change[] = [];
-  const sorted = [...retained].sort(byDeviceThenSeq);
+  const sorted = keepOrder ? retained : [...retained].sort(byDeviceThenSeq);
   for (const change of sorted) {
     const position = log.length;
     const record = editor.record(change.collection, change.id);

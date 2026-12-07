@@ -99,6 +99,12 @@ export interface ConformanceStep {
     readonly possession?: PossessionSpec;
     /** Revision 2: adds the version header with this number. */
     readonly version?: number;
+    /**
+     * For a time boundary of a minted token (a proof, a founder ticket): before the step's placeholders are
+     * made, wait as for `possession.alignMs` (the millisecond within the second of the server's clock in
+     * `[alignMs, alignMs + 300)`), so a request that completes within 680 ms cannot cross a second.
+     */
+    readonly alignMs?: number;
   };
   readonly expect?: Expectation;
   /** JSON pointers into the answer body; the string found is kept under that name. */
@@ -490,6 +496,7 @@ async function runStep(
   const times = Math.max(1, step.repeat ?? 1);
   for (let round = 1; round <= times; round += 1) {
     const tag = times > 1 ? `${label} #${round}` : label;
+    if (step.request.alignMs !== undefined) await alignToSecond(env.nowMs, step.request.alignMs);
     const path = (await expand(step.request.path, env)) as string;
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(step.request.headers ?? {})) {

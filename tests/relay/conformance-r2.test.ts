@@ -97,6 +97,10 @@ describe('revision 2: the runner fails broken servers', () => {
     { blockHoldDays: RELAY_LIMITS.blockHoldDays - 1 },
     { passwordTriesPerHour: RELAY_LIMITS.passwordTriesPerHour + 1 },
     { passwordTriesPerHour: RELAY_LIMITS.passwordTriesPerHour - 1 },
+    { founderMaxSeconds: RELAY_LIMITS.founderMaxSeconds + 1 },
+    { founderMaxSeconds: RELAY_LIMITS.founderMaxSeconds - 1 },
+    { founderSkewSeconds: RELAY_LIMITS.founderSkewSeconds + 1 },
+    { founderSkewSeconds: RELAY_LIMITS.founderSkewSeconds - 1 },
   ];
   for (const limits of wrongLimits) {
     it(`fails on a server with ${JSON.stringify(limits)}`, async () => {
