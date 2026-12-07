@@ -198,6 +198,41 @@ describe('over a lock manager', () => {
     l.release();
   });
 
+  it('retry delays are clamped: NaN is the default, 0 and negative are 1 ms, huge is 2^31-1', async () => {
+    const delays: number[] = [];
+    const cases: Array<[unknown, unknown, number]> = [
+      [Number.NaN, Number.NaN, 1000],
+      [0, 5, 1],
+      [-50, -50, 1],
+      [1e12, 1e15, 2_147_483_647],
+      [Infinity, 60_000, 1000],
+    ];
+    for (const [retryMs, maxRetryMs, first] of cases) {
+      const locks = new FakeLocks();
+      locks.rejectWith = { name: 'SecurityError' };
+      delays.length = 0;
+      const timers = {
+        set: (_fn: () => void, ms: number) => {
+          delays.push(ms);
+          return delays.length;
+        },
+        clear: () => undefined,
+      };
+      const l = listen({
+        name: 'app',
+        locks: locks.tab('a'),
+        timers,
+        retryMs: retryMs as number,
+        maxRetryMs: maxRetryMs as number,
+        ...recorder(),
+      });
+      await flush();
+      expect(delays[0]).toBe(first);
+      expect(Number.isFinite(delays[0])).toBe(true);
+      l.release();
+    }
+  });
+
   it('release stops the retrying', async () => {
     const locks = new FakeLocks();
     locks.rejectWith = { name: 'SecurityError' };

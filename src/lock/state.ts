@@ -102,6 +102,13 @@ export interface LockConfig {
   readonly opFloor?: number;
 }
 
+/**
+ * A clock reading may be fractional (`performance.timeOrigin + performance.now()`): a finite
+ * non-negative number is floored to whole milliseconds before it is checked. NaN, infinities,
+ * negative numbers and numbers beyond the safe integers stay as they are and are refused.
+ */
+const whole = (n: unknown): unknown =>
+  typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : n;
 const isTime = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= MAX_TIME;
 const isDays = (n: unknown): n is number =>
@@ -117,6 +124,8 @@ export const isSourceName = (s: unknown): s is string => typeof s === 'string' &
  * device clock now (equal for kind `device`).
  */
 export function lockStart(config: LockConfig, at: number, local: number = at): LockResult {
+  at = whole(at) as number;
+  local = whole(local) as number;
   if (!isTime(at) || !isTime(local)) return { ok: false, reason: 'bad-input' };
   if (
     !isSourceName(config.source) ||
@@ -221,6 +230,7 @@ const UNREADABLE: LockStatus = Object.freeze({
  * `undefined`) counts as locked, reason `unreadable`; this never throws.
  */
 export function lockStatus(state: LockState | undefined, now: number): LockStatus {
+  now = whole(now) as number;
   if (!isUsable(state)) return UNREADABLE;
   // A clock reading that is not a usable time cannot show the deadline has not passed: locked, fail closed.
   if (!isTime(now)) {
@@ -254,6 +264,7 @@ export function lockStatus(state: LockState | undefined, now: number): LockStatu
  * result; a device whose clock is set back before the app ever looked again cannot be stopped.
  */
 export function lockObserve(state: LockState, now: number): LockState {
+  now = whole(now) as number;
   if (!isUsable(state) || !isTime(now)) return state;
   const eff = effective(state, now);
   const expired = state.expired || elapsedAt(state, eff) > state.maxDays * DAY_MS;
@@ -315,6 +326,9 @@ export function recordContact(
   local: number = at,
   info: ContactInfo = {},
 ): ContactResult {
+  at = whole(at) as number;
+  local = whole(local) as number;
+  if (info.created !== undefined) info = { ...info, created: whole(info.created) as number };
   if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   if (!isSourceName(source) || !isTime(at) || !isTime(local)) {
     return { ok: false, reason: 'bad-input' };
@@ -432,6 +446,7 @@ export function lockSetDays(
   warnDays: number,
   now?: number,
 ): LockResult {
+  if (now !== undefined) now = whole(now) as number;
   if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   if (now !== undefined && !isTime(now)) return { ok: false, reason: 'bad-input' };
   if (!isDays(maxDays) || !isDays(warnDays) || warnDays > maxDays) {
@@ -493,6 +508,7 @@ export function lockCheck<T>(
     const wipe = undefined;
     return { status: UNREADABLE, state: undefined, wipe };
   }
+  now = whole(now) as number;
   // An unusable `now` locks (reason `unreadable`) and never hands out the wipe; the state is returned unchanged.
   if (!isTime(now)) return { status: lockStatus(state, now), state, wipe: undefined };
   const observed = lockObserve(state, now);

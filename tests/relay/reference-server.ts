@@ -51,6 +51,7 @@ export type Defect =
   | 'reuse-wrong-kind'
   | 'drop-no-order'
   | 'preflight-for-all'
+  | 'preflight-weak'
   | 'type-any-application'
   | 'no-charset'
   | 'set-cookie'
@@ -842,8 +843,10 @@ export function createReferenceServer(config: RefConfig) {
           'Access-Control-Allow-Headers':
             revision === 2 && defect !== 'preflight-no-headers'
               ? `authorization, content-type, ${headerNames.possession}, ${headerNames.version}`
-              : 'authorization, content-type',
-          'Access-Control-Max-Age': '600',
+              : defect === 'preflight-weak'
+                ? 'authorization'
+                : 'authorization, content-type',
+          ...(defect === 'preflight-weak' ? {} : { 'Access-Control-Max-Age': '600' }),
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
           Vary: 'Origin',

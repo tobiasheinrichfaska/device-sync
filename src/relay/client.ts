@@ -55,7 +55,12 @@ import {
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Where the client keeps its credentials: one text. Injected; the package assumes no `localStorage`. */
+/**
+ * Where the client keeps its credentials: one text. Injected; the package assumes no `localStorage`.
+ * `set` and `remove` must settle (resolve or reject, never hang) and must not call back into the client
+ * (no `enrol`, `forget`, `saveCredentials` or any request from inside them): the client writes through
+ * one queue, so a write that waits for another client call would wait for itself for good.
+ */
 export interface CredentialStore {
   get(): Promise<string | undefined> | string | undefined;
   set(text: string): Promise<void> | void;

@@ -129,6 +129,7 @@ const follower = (now: number, leaderId: string | undefined, claimHeard?: number
  * would not answer, and its lease would still be running.
  */
 export function leaderStart(cfg: LeaderConfig, now: number): LeaderStep {
+  if (usable(now)) now = Math.floor(now);
   // An unusable clock reading: a follower whose silence counts from the first usable reading (a `lastSeen` in
   // the future counts as now), no timer, never a claim.
   if (!usable(now)) return step(follower(Number.POSITIVE_INFINITY, undefined), [], undefined);
@@ -138,7 +139,10 @@ export function leaderStart(cfg: LeaderConfig, now: number): LeaderStep {
 
 /** Whether this peer holds a lease at `now`. The one question an app asks before it acts as the leader. */
 export const isLeaseValid = (cfg: LeaderConfig, s: LeaderState, now: number): boolean =>
-  s.role === 'leader' && now >= s.leaseFrom && now < s.leaseFrom + cfg.timeoutMs;
+  s.role === 'leader' &&
+  usable(now) &&
+  Math.floor(now) >= s.leaseFrom &&
+  Math.floor(now) < s.leaseFrom + cfg.timeoutMs;
 
 /** A leader whose lease is over, or does not yet exist (it starts after `now`: the clock went back). */
 const leaseGone = (cfg: LeaderConfig, s: LeaderState, now: number): boolean =>
@@ -149,6 +153,7 @@ const beat = (cfg: LeaderConfig, s: LeaderState, now: number): LeaderStep =>
 
 export function leaderTick(cfg: LeaderConfig, s: LeaderState, now: number): LeaderStep {
   if (!usable(now)) return step(s, [], undefined);
+  now = Math.floor(now);
   switch (s.role) {
     case 'released':
       return step(s, [], undefined);
@@ -161,7 +166,13 @@ export function leaderTick(cfg: LeaderConfig, s: LeaderState, now: number): Lead
         const c: LeaderState = { ...s, role: 'candidate', claimAt: now, leaderId: undefined };
         return step(c, [{ t: 'claim', id: cfg.id, at: now }], now + cfg.delayMs);
       }
-      return step(s, [], Math.min(s.lastSeen, now) + cfg.timeoutMs);
+      // Keep the earlier of the two: after a step back the silence counts from the new, lower reading,
+      // so the takeover is due `timeoutMs` after it (not after the old, higher one).
+      return step(
+        { ...s, lastSeen: Math.min(s.lastSeen, now) },
+        [],
+        Math.min(s.lastSeen, now) + cfg.timeoutMs,
+      );
     case 'candidate':
       if (now < s.claimAt || now > s.claimAt + cfg.delayMs + cfg.lateMs) {
         // The timer ran far later than it may (a paused tab): what was heard meanwhile is not known to
@@ -195,6 +206,7 @@ export function leaderMessage(
   now: number,
 ): LeaderStep {
   if (!usable(now)) return step(s, [], undefined);
+  now = Math.floor(now);
   if (m.id === cfg.id || s.role === 'released') return step(s, [], wakeOf(cfg, s, now));
   if (leaseGone(cfg, s, now)) {
     // A leader whose lease ran out (or lies in the future) (a paused tab) is a follower before it reads anything: a beat of the
@@ -216,7 +228,7 @@ export function leaderMessage(
         // that claim decides, and a claim of mine would ignore it).
         return leaderTick(cfg, { ...s, lastSeen: now - cfg.timeoutMs, leaderId: undefined }, now);
       }
-      return step(s, [], wakeOf(cfg, s, now));
+      return step({ ...s, lastSeen: Math.min(s.lastSeen, now) }, [], wakeOf(cfg, s, now));
     case 'candidate':
       if (m.t === 'beat') return step(follower(now, m.id), [], now + cfg.timeoutMs);
       if (m.t === 'claim' && better(m, { at: s.claimAt, id: cfg.id }))

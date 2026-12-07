@@ -50,7 +50,7 @@ describe('status boundaries', () => {
     const kept = lockSetDays(s, 30, 20, late);
     if (!kept.ok) throw new Error();
     expect(lockStatus(kept.state, late)).toMatchObject({ status: 'locked', reason: 'expired' });
-    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5])
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 2 ** 53])
       expect(lockSetDays(s, 30, 20, bad)).toEqual({ ok: false, reason: 'bad-input' });
   });
   it('refuses bad configuration', () => {
@@ -198,7 +198,7 @@ describe('an unusable clock reading fails closed', () => {
   it('a contact at a reading that is no time changes nothing and a removal still locks', () => {
     const s = start({ ...PEER, revive: true });
     const locked = lockObserve(s, 11 * DAY_MS);
-    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5]) {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 2 ** 53]) {
       for (const state of [s, locked]) {
         expect(recordLockContact(state, 'peer', bad, bad, { peer: 'a' })).toEqual({
           ok: false,

@@ -115,8 +115,20 @@ function withLocks(
     set: (fn, ms) => setTimeout(fn, ms),
     clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
   };
+  // Delays are clamped as on the channel path: a finite number of at least 1 ms and at most 2^31-1 (a
+  // larger value would fire at once and loop); anything that is not a finite number is the default.
+  const delayOf = (n: unknown, fallback: number): number =>
+    typeof n === 'number' && Number.isFinite(n)
+      ? Math.min(2_147_483_647, Math.max(1, n))
+      : fallback;
   const pause = (): number =>
-    Math.min(o.maxRetryMs ?? 60_000, (o.retryMs ?? 1000) * 2 ** Math.min(failures - 1, 20));
+    delayOf(
+      Math.min(
+        delayOf(o.maxRetryMs, 60_000),
+        delayOf(o.retryMs, 1000) * 2 ** Math.min(failures - 1, 20),
+      ),
+      60_000,
+    );
   // A rejected request (not an abort by `release`) is reported and made again after a bounded, growing pause:
   // a listener that gave up for good would leave the device without any listener.
   const retryLater = (): void => {

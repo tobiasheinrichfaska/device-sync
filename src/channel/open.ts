@@ -7,6 +7,7 @@ import {
   emptyReplica,
   merge,
   readChanges,
+  type Change,
   seen,
   type JudgeOptions,
   type KeySource,
@@ -130,6 +131,24 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       return false;
     }
   };
+  interface Later {
+    readonly problem: ChannelProblem;
+    readonly entry: ChannelEntry;
+    readonly changes: readonly Change[];
+  }
+  const later: Later[] = [];
+  const judgeBatch = (channel: string, replica: Replica, news: readonly Change[]) => {
+    const extra = params.judge?.(channel);
+    return readChanges(replica, news, {
+      appId,
+      dataSet: channel,
+      keys: params.keys,
+      ownDevice: own.device,
+      ...extra,
+      mayWrite: (author, change, state) =>
+        may(author, channel) && (extra?.mayWrite ? extra.mayWrite(author, change, state) : true),
+    });
+  };
   for (const envelope of params.envelopes) {
     const id = typeof envelope === 'string' ? undefined : envelope.id;
     if (id !== undefined && params.already?.has(id)) {
@@ -191,18 +210,32 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       ? (replicas[channel] as Replica)
       : emptyReplica(own.device);
     const news = body.changes.filter((c) => c.seq > seen(replica.vector, c.device));
-    const extra = params.judge?.(channel);
-    const judged = await readChanges(replica, news, {
-      appId,
-      dataSet: channel,
-      keys: params.keys,
-      ownDevice: own.device,
-      ...extra,
-      mayWrite: (author, change, state) =>
-        may(author, channel) && (extra?.mayWrite ? extra.mayWrite(author, change, state) : true),
-    });
+    const judged = await judgeBatch(channel, replica, news);
     if (judged.rejected > 0) {
       const first = judged.rejections[0];
+      // An erased change whose deletion sits in another envelope is not a forgery: it waits for the
+      // deletion (and the changes between), which the retry below judges together with it.
+      if (judged.rejections.every((r) => r.reason === 'redacted-without-deletion')) {
+        const problem: ChannelProblem = {
+          id: opened.id,
+          code: 'pending',
+          detail: 'redacted-without-deletion',
+        };
+        waiting.push(problem);
+        later.push({
+          problem,
+          entry: {
+            id: opened.id,
+            day: opened.day,
+            channel,
+            from: opened.from,
+            stand: body.stand,
+            applied: 0,
+          },
+          changes: body.changes,
+        });
+        continue;
+      }
       rejected.push({
         id: opened.id,
         code: 'bad-change',
@@ -215,18 +248,71 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     const merged = merge(replica, judged.accepted);
     if (merged.applied > 0) replicas[channel] = merged.replica;
     appliedTotal += merged.applied;
-    if (judged.pending.length > 0 || merged.held.length > 0) {
-      waiting.push({ id: opened.id, code: judged.pending.length > 0 ? 'pending' : 'held' });
-      continue;
-    }
-    taken.push({
+    const entry: ChannelEntry = {
       id: opened.id,
       day: opened.day,
       channel,
       from: opened.from,
       stand: body.stand,
       applied: merged.applied,
-    });
+    };
+    if (judged.pending.length > 0 || merged.held.length > 0) {
+      const problem: ChannelProblem = {
+        id: opened.id,
+        code: judged.pending.length > 0 ? 'pending' : 'held',
+      };
+      waiting.push(problem);
+      if (merged.held.length > 0 || judged.pending.length > 0)
+        later.push({ problem, entry, changes: body.changes });
+      continue;
+    }
+    taken.push(entry);
+  }
+  // Waiting envelopes of one channel are judged together once: a final deletion cut across envelopes
+  // (the erased changes in an earlier one, the deletion in a later one) and envelopes that came in a
+  // different order than they were sealed need each other. An envelope whose changes the batch
+  // refuses stays waiting and is left out of the next try, so one forged envelope cannot hold back
+  // the honest ones.
+  const byChannel = new Map<string, Later[]>();
+  for (const w of later)
+    byChannel.set(w.entry.channel, [...(byChannel.get(w.entry.channel) ?? []), w]);
+  for (const [channel, group] of byChannel) {
+    let rest = group;
+    for (let attempt = 0; attempt < 4 && rest.length > 0; attempt += 1) {
+      const replica = Object.hasOwn(replicas, channel)
+        ? (replicas[channel] as Replica)
+        : emptyReplica(own.device);
+      const all = new Map<string, Change>();
+      for (const w of rest)
+        for (const c of w.changes)
+          if (c.seq > seen(replica.vector, c.device)) all.set(`${c.device}\u0000${c.seq}`, c);
+      const judged = await judgeBatch(channel, replica, [...all.values()]);
+      if (judged.rejected > 0) {
+        const bad = new Set(
+          judged.rejections.map((r) => `${r.change.device}\u0000${r.change.seq}`),
+        );
+        const keep = rest.filter(
+          (w) => !w.changes.some((c) => bad.has(`${c.device}\u0000${c.seq}`)),
+        );
+        if (keep.length === rest.length) break;
+        rest = keep;
+        continue;
+      }
+      const merged = merge(replica, judged.accepted);
+      if (merged.applied > 0) replicas[channel] = merged.replica;
+      appliedTotal += merged.applied;
+      if (judged.pending.length === 0 && merged.held.length === 0) {
+        let left = merged.applied;
+        for (const w of rest) {
+          const share = Math.min(left, w.changes.length);
+          left -= share;
+          const at = waiting.indexOf(w.problem);
+          if (at >= 0) waiting.splice(at, 1);
+          taken.push({ ...w.entry, applied: share });
+        }
+      }
+      break;
+    }
   }
   return { replicas, taken, rejected, waiting, skipped, applied: appliedTotal };
 }

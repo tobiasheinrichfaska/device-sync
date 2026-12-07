@@ -80,12 +80,17 @@ export interface ReplyState {
   readonly acknowledged?: boolean;
 }
 
+/** A finite non-negative clock reading is floored to whole milliseconds (`performance.now()` style); anything else stays and is refused. */
+const whole = (n: number): number =>
+  typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : n;
+
 /** A reply to send to `to` until `until`; undefined when an argument is not what the protocol takes. */
 export function startReply(
   appId: string,
   o: { readonly to: string; readonly text: string; readonly until: number },
   nowMs: number,
 ): ReplyState | undefined {
+  nowMs = whole(nowMs);
   if (!RELAY_DEVICE_ID.test(o.to) || encodeInviteReply(appId, o.text) === undefined) {
     return undefined;
   }
@@ -112,6 +117,8 @@ export function nextReplyAction(
   nowMs: number,
   intervalMs: number = INVITE_REPLY_LIMITS.intervalMs,
 ): ReplyAction {
+  nowMs = whole(nowMs);
+  intervalMs = whole(intervalMs);
   if (state.acknowledged === true) return { do: 'stop', reason: 'acknowledged' };
   // A time that is not a safe integer (NaN, infinite) stops the reply, like `startReply` refuses to start one.
   if (
@@ -123,8 +130,10 @@ export function nextReplyAction(
     return { do: 'stop', reason: 'expired' };
   }
   if (nowMs >= state.until) return { do: 'stop', reason: 'expired' };
-  if (state.lastSendMs === undefined || nowMs < state.lastSendMs) return { do: 'send' };
-  const wait = state.lastSendMs + intervalMs - nowMs;
+  // A missing or damaged `lastSendMs` (not a safe integer) counts as never sent: send now, never a NaN wait.
+  const last = state.lastSendMs;
+  if (last === undefined || !Number.isSafeInteger(last) || nowMs < last) return { do: 'send' };
+  const wait = last + intervalMs - nowMs;
   return wait <= 0 ? { do: 'send' } : { do: 'wait', waitMs: wait };
 }
 
@@ -154,6 +163,8 @@ export async function stepReply(
   nowMs: number,
   intervalMs: number = INVITE_REPLY_LIMITS.intervalMs,
 ): Promise<ReplyStep> {
+  nowMs = whole(nowMs);
+  intervalMs = whole(intervalMs);
   const action = nextReplyAction(state, nowMs, intervalMs);
   if (action.do === 'stop') return { state, done: true, reason: action.reason };
   if (action.do === 'wait') return { state, done: false, waitMs: action.waitMs, outcome: 'waited' };

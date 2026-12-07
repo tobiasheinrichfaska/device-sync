@@ -203,6 +203,24 @@ describe('timeouts and failures', () => {
     expect(callee.peer.closedCount).toBeGreaterThan(0);
   });
 
+  it('a clock reading that is NaN at the deadline tick does not leave the deadline unarmed', async () => {
+    const time = new VirtualTime();
+    let broken = false;
+    const callee = make(
+      'callee',
+      time,
+      {},
+      { handshake: { offerMs: 1000 }, clock: () => (broken ? Number.NaN : time.now) },
+    );
+    expect(callee.c.wait().ok).toBe(true);
+    broken = true;
+    time.advanceTo(1000);
+    expect(callee.c.status().phase).toBe('awaiting-offer');
+    broken = false;
+    time.advanceTo(5000);
+    expect(callee.c.status()).toMatchObject({ phase: 'failed', failure: 'offer-timeout' });
+  });
+
   it('the caller gives up waiting for an answer', async () => {
     const time = new VirtualTime();
     const caller = make('caller', time, {}, { handshake: { answerMs: 500 } });

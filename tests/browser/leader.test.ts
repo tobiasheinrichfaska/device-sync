@@ -381,3 +381,32 @@ describe('wake times after a step back of the clock', () => {
     expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 + 10).wake).toBe(1e6 + cfg.delayMs);
   });
 });
+
+describe('clock step back of a follower and fractional readings', () => {
+  it('a follower whose clock stepped back takes over timeoutMs after the lower reading', () => {
+    const start = leaderStart(cfg, 10_000);
+    const back = leaderTick(cfg, start.state, 1_000);
+    expect(back.state.lastSeen).toBe(1_000);
+    expect(back.wake).toBe(3_500);
+    const taken = leaderTick(cfg, back.state, 3_500);
+    expect(taken.send).toEqual([{ t: 'claim', id: 'b', at: 3_500 }]);
+    // a message that changes nothing keeps the lower reading too
+    const again = leaderMessage(cfg, start.state, { t: 'bye', id: 'zz' }, 1_000);
+    expect(again.state.lastSeen).toBe(1_000);
+  });
+
+  it('a fractional clock reading is floored: claims carry safe integers and two tabs cannot both lead', () => {
+    const start = leaderStart(cfg, 0.4);
+    expect(start.state.lastSeen).toBe(0);
+    const claimed = leaderTick(cfg, start.state, 2_500.9);
+    const claim = claimed.send[0];
+    expect(claim).toEqual({ t: 'claim', id: 'b', at: 2_500 });
+    expect(readLeaderMessage(writeLeaderMessage(claim as never))).toEqual(claim);
+    const led = leaderTick(cfg, claimed.state, 3_000.5);
+    expect(led.gained).toBe(true);
+    expect(Number.isSafeInteger(led.state.leaseFrom)).toBe(true);
+    expect(isLeaseValid(cfg, led.state, 3_000.5)).toBe(true);
+    expect(isLeaseValid(cfg, led.state, 3_000 + 2_500.2)).toBe(false);
+    expect(isLeaseValid(cfg, led.state, Number.NaN)).toBe(false);
+  });
+});

@@ -108,6 +108,24 @@ describe('the sender: sent at a limited pace and repeated until the invitation e
     expect(startReply('alpha', { ...o, until: 1.5 }, NOW)).toBeUndefined();
   });
 
+  it('a fractional clock is floored; a damaged lastSendMs sends now and never gives a NaN wait', () => {
+    const s = startReply('alpha', { to: DEV, text: TEXT, until: NOW + 100_000 }, NOW + 0.7)!;
+    expect(s).toBeDefined();
+    const sent = { ...s, sends: 1, lastSendMs: NOW };
+    expect(nextReplyAction(sent, NOW + 10_000.9)).toEqual({ do: 'wait', waitMs: 20_000 });
+    expect(nextReplyAction(sent, Number.NaN)).toEqual({ do: 'stop', reason: 'expired' });
+    for (const bad of [
+      Number.NaN,
+      1.5,
+      Infinity,
+      '5' as unknown as number,
+      null as unknown as number,
+    ]) {
+      const out = nextReplyAction({ ...sent, lastSendMs: bad }, NOW + 10_000);
+      expect(out).toEqual({ do: 'send' });
+    }
+  });
+
   it('the decisions: send, wait out the interval, stop at the end or when acknowledged; a clock that went back sends', () => {
     const s = startReply('alpha', { to: DEV, text: TEXT, until: NOW + 100_000 }, NOW)!;
     expect(nextReplyAction(s, NOW)).toEqual({ do: 'send' });

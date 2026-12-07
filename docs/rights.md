@@ -4,7 +4,7 @@
 as it was before the batch and, for `mayWrite`, only the author's id. A rule such as "a helper device
 may change a row a coordinator device made for it" needs two things more: the author's **role**, and the **earlier
 changes of the same batch** (the coordinator made the row in the very file that carries the edit). The `rights`
-option gives both. Nothing changes for an app that does not pass it. This document is held to the code by
+option gives both. Nothing changes for an app that does not pass it. The plain `mayWrite` is fail closed in the same way as the rights answers: only `true` allows; `false` refuses; a string refuses with that code as `detail`; a Promise, any other value and a throw refuse with `invalid-rule-answer` (a hook must answer synchronously). This document is held to the code by
 `tests/trust/rights.test.ts`.
 
 ```ts

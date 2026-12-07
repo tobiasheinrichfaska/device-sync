@@ -113,7 +113,9 @@ export interface JudgeOptions {
   /**
    * Receiver-side right to write: `false` = this author may not write this change. Gets the replica
    * the change is judged against, so a rule can look at the data (e.g. who owns the record). This is
-   * where an app restricts what a removed device may still do.
+   * where an app restricts what a removed device may still do. Fail closed: only the answer `true`
+   * allows; `false`, a string (a code, in `detail`), a Promise, any other value and a throw refuse
+   * (`not-allowed`, detail `invalid-rule-answer` for the last three kinds). The hook must answer synchronously.
    */
   readonly mayWrite?: (author: DeviceId, change: Change, state: Replica) => boolean;
   /**
@@ -377,8 +379,33 @@ async function judgeOne(
   ) {
     return no('delete-not-allowed');
   }
-  if (context.mayWrite && !context.mayWrite(change.device, change, context.state)) {
-    return no('not-allowed');
+  if (context.mayWrite) {
+    // Fail closed like the rights stage: only `true` allows. A Promise, a string (its text is the code),
+    // any other non-boolean answer and a throw all refuse (a hook must answer synchronously).
+    let answer: unknown;
+    let threw = false;
+    try {
+      answer = context.mayWrite(change.device, change, context.state);
+    } catch {
+      threw = true;
+    }
+    if (threw) return no('not-allowed', 'invalid-rule-answer');
+    if (answer !== true) {
+      if (typeof (answer as { then?: unknown } | null)?.then === 'function') {
+        // a rejected Promise must not surface as an unhandled rejection
+        try {
+          (answer as Promise<unknown>).then(undefined, () => undefined);
+        } catch {
+          // a hostile thenable: nothing more to do
+        }
+      }
+      if (answer === false) return no('not-allowed');
+      const code =
+        typeof answer === 'string' && answer.length >= 1 && answer.length <= 120
+          ? answer
+          : 'invalid-rule-answer';
+      return no('not-allowed', code);
+    }
   }
   if (context.fieldRules && change.kind !== 'redacted') {
     const answer = ruleAnswer(context.fieldRules, change, context.state);

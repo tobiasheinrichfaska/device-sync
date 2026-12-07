@@ -134,6 +134,7 @@ describe('conformance runner against broken servers', () => {
     'reuse-wrong-kind',
     'drop-no-order',
     'preflight-for-all',
+    'preflight-weak',
     'type-any-application',
     'no-charset',
     'set-cookie',

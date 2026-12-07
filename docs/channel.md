@@ -47,9 +47,14 @@ Nothing to send (the readers lack nothing) is `{ ok: true, envelopes: [] }`. The
 of what it took) so the next call, with `known`, carries only what is new.
 
 **Limit**: a channel is meant for soft deletion. A final deletion erases earlier changes of its record; those
-and their deletion are one indivisible group, and when `sealChannel` cuts between two envelopes the earlier
-one waits (`pending`) until the other arrives. Both stay in the mailbox and are tried again, so nothing is
-lost, but the app should not rely on final deletions in a channel.
+and their deletion are one indivisible group, and `sealChannel` may cut between two envelopes (the numbering
+of one author is gapless, so the group can span several). `openChannel` handles this: an envelope whose only
+fault is an erased change without its deletion is **waiting** (`pending`, detail `redacted-without-deletion`),
+never rejected, and at the end of a call the waiting envelopes of one channel are judged together, so the group
+is taken in one call when all its envelopes are in hand (in any order); an envelope the joint judgement refuses
+stays waiting and is left out of the next try, so one forged envelope cannot hold back honest ones. A forged
+erased change with no deletion anywhere therefore waits until the mailbox drops it. Both stay in the mailbox
+and are tried again, so nothing is lost, but the app should not rely on final deletions in a channel.
 
 ### `openChannel`
 

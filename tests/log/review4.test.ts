@@ -439,7 +439,9 @@ describe('N6: the fixpoint of erased changes is not quadratic', () => {
       `\nsettle of the erasure chain: ${sizes.map((s) => `${s}: ${(results[s] as number).toFixed(0)} ms`).join(', ')}\n`,
     );
     expect(results[4000] as number).toBeLessThan(2500);
-    expect((results[4000] as number) / Math.max(results[2000] as number, 1)).toBeLessThan(3);
+    // A doubling is too close to the noise (linear 2, quadratic 4). Over a factor of four linear is 4 and
+    // quadratic is 16, so the middle (8) separates them with room for jitter on a loaded machine.
+    expect((results[4000] as number) / Math.max(results[1000] as number, 1)).toBeLessThan(8);
   }, 120_000);
 
   it('the session path: a cut answer with the chain takes nothing, refuses nothing, and repeats the same', async () => {

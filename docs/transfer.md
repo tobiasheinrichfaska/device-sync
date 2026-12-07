@@ -121,7 +121,7 @@ callee `idle`, `awaiting-offer`, `gathering`, `connecting`, `open`; `closed` and
 everything. Each waiting phase has a deadline from the configuration (`offerMs`, `setupMs`, `answerMs`,
 `connectMs`); a text that does not fit (wrong role, another session) is **refused and changes nothing**, so a
 stray text does not end a handshake. The adapter arms one timer for the current deadline and sends the machine
-a `tick`. Time must come from a clock that does not jump back (`performance.now`). An event whose `now` is not a finite, non-negative number is refused with `bad-time` and changes nothing (no deadline can become NaN or infinite and never time out).
+a `tick`. Time must come from a clock that does not jump back (`performance.now`). An event whose `now` is not a finite, non-negative number is refused with `bad-time` and changes nothing (no deadline can become NaN or infinite and never time out). A finite non-negative fraction (`performance.now()`) is a usable reading and is used as it is. `createDirect` arms its deadline timer again after a refused `tick` (an unusable clock at the deadline looks again after a second), so the next good reading goes on and the deadline still fires.
 
 Messages over the channel are opaque bytes up to 4 MiB, cut into chunks of at most 16 KiB (what every browser
 passes unsplit): version 1, message id (4), chunk index (2), chunk count (2), data. All chunks but the last are

@@ -170,7 +170,7 @@ on `release`. The browser frees the lock when the tab dies, so a crashed leader 
 timeout. A tab that releases before it was granted aborts its request, so it never leads. No `steal`, no
 `ifAvailable`: waiting in line is what makes the hand-over automatic. A rejecting lock manager is reported
 as `locks-failed` through `onError` and the request is made again after a growing, bounded pause (`retryMs`, doubling
-up to `maxRetryMs`; default 1 s to 60 s; `timers` if given, else `setTimeout`; reset once the lock is granted; `release`
+up to `maxRetryMs`; default 1 s to 60 s; both are clamped as the channel path's timer delays are: a finite number of 1 ms up to 2^31-1 ms, anything else (NaN, infinite, not a number) is the default; `timers` if given, else `setTimeout`; reset once the lock is granted; `release`
 stops it), so a tab does not stay without a listener for good; one that throws on the first `request` is a result `locks-failed`. Names may not
 start with `-` (reserved by Web Locks): `isName` refuses them.
 
@@ -217,7 +217,7 @@ where it can be seen: a leader whose lease starts after `now` has no valid lease
 down at its next tick or message before it answers anything, and a candidate whose claim lies in the future drops
 it, a follower counts silence from `min(lastSeen, now)`; so a stale leader (a clock one day back) never overlaps a
 new tab and no timer is set a day ahead. A step back that leaves the lease start at or before `now` is not seen (the machine keeps no
-earlier clock reading): that lease is believed for up to the size of the step longer than `timeoutMs`. **A clock that is not a finite number is unusable**: the machine ignores such a reading (no claim, no beat, no state change; a start gives a follower whose silence counts from the first usable reading), `isLeader()` is false, and the listener asks again after one heartbeat. Timer delays are clamped to 1 ms up to 2^31-1 ms, so a huge or negative clock difference cannot make a timer storm. Prefer Web Locks; this is the fallback. A new tab does not ask "is
+earlier clock reading): that lease is believed for up to the size of the step longer than `timeoutMs`. **A clock that is not a finite number is unusable**: the machine ignores such a reading (no claim, no beat, no state change; a start gives a follower whose silence counts from the first usable reading), `isLeader()` is false, and the listener asks again after one heartbeat. Timer delays are clamped to 1 ms up to 2^31-1 ms, so a huge or negative clock difference cannot make a timer storm. Both listener paths clamp their delays (the lock path's `retryMs`/`maxRetryMs` too). A fractional clock reading (`performance.timeOrigin + performance.now()`) is usable: the machine floors it to whole milliseconds before it is used in a claim or a lease comparison, since claims carry safe integers. A follower whose clock stepped back keeps the lower reading as `lastSeen` and takes over `timeoutMs` after it. While the clock is unusable `onGain`/`onLose` may lag (the machine does nothing until a usable reading comes), so an app must act only on `isLeader()`, which is false for such a reading, never on the callbacks alone. Prefer Web Locks; this is the fallback. A new tab does not ask "is
 there a leader": a paused leader would not answer while its lease still ran.
 
 ## Camera and audio

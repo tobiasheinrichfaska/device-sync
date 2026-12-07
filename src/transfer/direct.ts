@@ -160,7 +160,12 @@ export class DirectConnection {
       const before = this.state.phase;
       const r = directStep(this.state, event, this.cfg);
       this.state = r.state;
-      if (r.refusal) return fail(r.refusal);
+      if (r.refusal) {
+        // A refused reading (`bad-time`) at a deadline tick must not leave the deadline unarmed: the
+        // timer that fired is spent, so arm it again and the next good reading goes on.
+        if (event.t === 'tick') this.afterChange();
+        return fail(r.refusal);
+      }
       if (this.state.phase !== before || event.t === 'tick') this.afterChange();
       return pass(null);
     } finally {
@@ -177,7 +182,9 @@ export class DirectConnection {
       return;
     }
     if (s.deadline !== undefined) {
-      const ms = Math.max(0, s.deadline - this.o.clock());
+      const clock = this.o.clock();
+      // An unusable reading cannot say how long is left: look again in a second instead of spinning.
+      const ms = Number.isFinite(clock) ? Math.max(0, s.deadline - clock) : 1000;
       this.deadlineHandle = this.o.timers.set(
         () => this.step({ t: 'tick', now: this.o.clock() }),
         ms,

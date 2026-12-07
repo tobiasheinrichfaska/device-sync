@@ -603,7 +603,7 @@ announced, when it did. The list is what the relay has seen since its start. It 
   relay answers `zu-viele-sperren`, open point 18). A restart loses the list. A certificate lives only 60
   days and a blocked device cannot renew, so whoever blocks **repeats the block**: once when blocking, then at
   every start of the app and once a day, for 60 days (90 for a device that held an old access). `blockplan.ts`
-  keeps that plan. When exactly a block disappears is the relay's business and is not pinned by the cases.
+  keeps that plan (at most `BLOCK_PLAN.maxEntries` = 500 entries: `noteBlock` keeps the NEWEST 500 and drops the oldest first, so a device that blocks more than that loses the repeat of its oldest blocks). When exactly a block disappears is the relay's business and is not pinned by the cases.
 - The relay's static configuration may also list blocked ids per app (`gesperrt`), which hold for every group.
 
 ### Strict groups
@@ -679,7 +679,7 @@ inviting device takes at most 5 replies per sender in 10 minutes and 20 per batc
 | `perBatchMax`         | 20      | replies taken from one batch of collected messages |
 | `maxRemembered`       | 500     | entries the inviter's inbox remembers              |
 
-`nextReplyAction` and `stepReply` stop (`expired`) when `nowMs` or `intervalMs` is not a safe integer, as `startReply` refuses to start one.
+`nextReplyAction` and `stepReply` stop (`expired`) when `nowMs` or `intervalMs` is not a usable time, as `startReply` refuses to start one; a finite non-negative fraction (`performance.timeOrigin + performance.now()`) is floored to whole milliseconds first, NaN, infinities, negative and unsafe numbers are refused. A `lastSendMs` in a stored state that is not a safe integer counts as never sent (send now, never a `NaN` wait).
 
 ## Order of checks, revision 2
 
@@ -965,6 +965,13 @@ A case lists in `needs` what it needs: `clock` (`advanceTime`), `limits` (`setLi
 operation is missing. Without any control a server can still be tested with the rest; the cases are
 arranged so that cases which enrol come first and the number of devices a run makes stays under the
 device limits. When `reset` exists the runner calls it before every case.
+
+Known gaps of the runner (it does not check them, a server may differ without failing): the preflight's
+`Access-Control-Max-Age` and `Access-Control-Allow-Headers` are pinned by the case "the preflight answers a known origin"
+(value `600`, at least `authorization` and `content-type`; revision 2 adds its two headers), but
+`Access-Control-Allow-Methods: POST` is the only method list and no case sends other preflight request headers;
+the optional extra members of `GET /gesund` (`v`, `faehigkeiten`, `verfahren`, `app`, `altAbgeschaltet`,
+`aufnahmeOffen`) are allowed by the case (`$open`) but their types and values are not checked.
 
 ## Conformance case format
 

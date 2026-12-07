@@ -67,7 +67,7 @@ describe('2. meeting code with a non-finite now', () => {
 describe('3. lock with an unusable now', () => {
   it('is locked, never hands out a wipe, and lockObserve leaves the state', () => {
     const s = start({ ...PEER, wipeOn: 'locked' });
-    for (const now of [...BAD, -1, 1.5, undefined as never]) {
+    for (const now of [...BAD, -1, 2 ** 53, undefined as never]) {
       expect(lockStatus(s, now).status).toBe('locked');
       const r = lockCheck(s, now, { onLocked: () => 'wipe' }, true);
       expect(r.status.status).toBe('locked');

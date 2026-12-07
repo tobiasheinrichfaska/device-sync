@@ -1532,7 +1532,11 @@
             "empty": true,
             "headers": {
               "access-control-allow-origin": "https://alpha.example",
-              "access-control-allow-methods": "POST"
+              "access-control-allow-methods": "POST",
+              "access-control-max-age": "600"
+            },
+            "headersInclude": {
+              "access-control-allow-headers": ["authorization", "content-type"]
             }
           }
         }

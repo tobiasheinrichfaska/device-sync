@@ -84,6 +84,10 @@ that its `knew` covers a request is what settles that request.
    `correctValue` another value, `takeApproverValue` one of the values of an `approver-clash`.
    `approveAll` writes one change per record and takes only requests without a conflict (a field
    with any conflict is left for one-by-one decisions, also its requests without one).
+   `approveAll` is not a fixed point: it writes what the list it is given says, without looking whether the
+   approved view already holds the value, so the same (stale) `requests` list given twice writes the same
+   decisions twice (new changes each time, same approved view). Derive the requests again from the replica
+   `approveAll` returned (`reviewRequests`) before another call, and never call it in a loop on one list.
 6. **Two approvers deciding the same conflict** converge by the log's own rules: the same value leaves nothing
    open, different values make a new `approver-clash` of the two decisions, ended by one more decision
    (the later decision wins; the other device takes note, without an error). `reviewSettlements` lists the
