@@ -2,6 +2,7 @@
 
 ## 0.0.0 (unreleased)
 
+- sync: registered data set names that are `Object.prototype` members (`constructor`, `toString`, `valueOf`, ...) no longer find an inherited function as a held replica or set rule (`takeExchangeFile` threw a `TypeError`); registry reads go through `ownEntry`; `tests/sync/proto-setnames.test.ts`
 - lock: a contact from another source than the configured one now also runs the clock guard (`lockObserve`), so a set-back clock is recorded in the returned state (`tests/lock/audit7.test.ts`)
 - sync: an exchange file whose data set names look like integers (`'7'`, `'2024'`) was refused by its own reader as `bad-payload`; the payload now writes the sets with one `JSON.stringify` (the order `JSON.parse` yields); `tests/sync/file-setnames.test.ts`
 - lock/trust (wave 38 follow-up): a remote answer delivered with a device clock set back below the last contact must keep up with the elapsed time the clock guard already saw, else `time-stale` (a held-back old answer can no longer extend a `revive` lock; a corrected forward jump still recovers); `parseKnownList` keeps ONE entry (the smallest canonical spelling) when same-id entries agree on the keys and differ only in role, name, relay id, check code or date, and drops the id only when the keys differ.

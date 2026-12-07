@@ -46,6 +46,13 @@ export const isRoundId = (text: unknown): text is string =>
 export const isSetName = (text: unknown): text is string =>
   typeof text === 'string' && SET.test(text);
 
+/** A registry entry read by its OWN name: `constructor`, `toString` and the like are valid set names and must not find inherited members. */
+export const ownEntry = <T>(
+  table: Readonly<Record<string, T>> | undefined,
+  name: string,
+): T | undefined =>
+  table !== undefined && table !== null && Object.hasOwn(table, name) ? table[name] : undefined;
+
 export function writePacket(
   appId: string,
   round: string,

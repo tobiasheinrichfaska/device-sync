@@ -62,7 +62,7 @@ import { allowsOnly, swallowThenable } from '../core/hook.ts';
 import { resolveSyncLimits, type SyncCode } from './limits.ts';
 import type { SyncHeld } from './sets.ts';
 import type { SyncConfig } from './step.ts';
-import { isSetName } from './wire.ts';
+import { isSetName, ownEntry } from './wire.ts';
 
 const utf8 = new TextEncoder();
 
@@ -405,7 +405,10 @@ export async function makeExchangeFile(
     // (signed), or a caller adopting `sets` would lose every registered set.
     const heldSets: Record<string, Replica> = {};
     for (const name of names) {
-      heldSets[name] = await signed(params.held?.sets?.[name] ?? emptyReplica(own.device), name);
+      heldSets[name] = await signed(
+        ownEntry(params.held?.sets, name) ?? emptyReplica(own.device),
+        name,
+      );
     }
     return {
       ok: true,
@@ -421,11 +424,14 @@ export async function makeExchangeFile(
   const valid = resolveValidators(cfg.trust.valid);
   const replicas = new Map<string, Replica>([[dataSet, main]]);
   for (const name of names) {
-    replicas.set(name, await signed(params.held?.sets?.[name] ?? emptyReplica(own.device), name));
+    replicas.set(
+      name,
+      await signed(ownEntry(params.held?.sets, name) ?? emptyReplica(own.device), name),
+    );
   }
   const rosterPeer = { device: peer.device, dh: peer.dh, relayId: peer.relayId ?? '' };
   const allowed = [...replicas.keys()].filter((name) => {
-    const rule = cfg.sets?.[name]?.mayExchange;
+    const rule = ownEntry(cfg.sets, name)?.mayExchange;
     return rule ? allowsOnly(() => rule(rosterPeer, trust)) : true;
   });
   const today = new Date(params.nowMs).toISOString().slice(0, 10);
@@ -645,7 +651,7 @@ export async function takeExchangeFile(
       sets: Object.fromEntries(
         Object.keys(cfg.sets ?? {}).map((n) => [
           n,
-          params.held?.sets?.[n] ?? emptyReplica(own.device),
+          ownEntry(params.held?.sets, n) ?? emptyReplica(own.device),
         ]),
       ),
       mailbox: params.held?.mailbox ?? EMPTY_MAILBOX,
@@ -682,13 +688,14 @@ export async function takeExchangeFile(
   });
   const rosterPeer = { device: peer.device, dh: peer.dh, relayId: peer.relayId ?? '' };
   const mayExchange = (set: string): boolean => {
-    const rule = cfg.sets?.[set]?.mayExchange;
+    const rule = ownEntry(cfg.sets, set)?.mayExchange;
     return rule ? allowsOnly(() => rule(rosterPeer, trust)) : true;
   };
   const ownKey = { device: own.device, publicKey: own.keys.signing.publicKey };
   let otherKeys = channelKeys(trust, ownKey).keys;
   const sets: Record<string, Replica> = {};
-  for (const name of names) sets[name] = params.held?.sets?.[name] ?? emptyReplica(own.device);
+  for (const name of names)
+    sets[name] = ownEntry(params.held?.sets, name) ?? emptyReplica(own.device);
   let memory = params.memory ?? EMPTY_STANDS;
   let applied = 0;
   let more = false;
@@ -707,7 +714,7 @@ export async function takeExchangeFile(
       drop('set-not-allowed');
       continue;
     }
-    const approval = isMain ? cfg.approval : cfg.sets?.[name]?.approval;
+    const approval = isMain ? cfg.approval : ownEntry(cfg.sets, name)?.approval;
     const judged: JudgeOptions = isMain
       ? (judgedMain ??= {
           appId,
@@ -722,7 +729,7 @@ export async function takeExchangeFile(
           dataSet: name,
           ownDevice: own.device,
           keys: otherKeys,
-          ...cfg.sets?.[name]?.judge,
+          ...ownEntry(cfg.sets, name)?.judge,
         };
     const options = sessionOptions(approval);
     let replica = isMain ? main : (sets[name] as Replica);

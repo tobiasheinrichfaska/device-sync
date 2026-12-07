@@ -120,6 +120,7 @@ import {
   writePostPacket,
   writeSnapshotPacket,
   writeWantPacket,
+  ownEntry,
 } from './wire.ts';
 
 /** What the step needs from the relay client (a `RelayClient` is one; a test may wrap it). */
@@ -598,7 +599,7 @@ async function run(
     publicKey: own.keys.signing.publicKey,
   }).keys;
   for (const [name, config] of Object.entries(cfg.sets ?? {})) {
-    const held0 = held.sets?.[name] ?? emptyReplica(own.device);
+    const held0 = ownEntry(held.sets, name) ?? emptyReplica(own.device);
     const signed = insertSignatures(
       held0,
       await signOwnChanges(appId, own.keys.signing.privateKey, held0, name),
