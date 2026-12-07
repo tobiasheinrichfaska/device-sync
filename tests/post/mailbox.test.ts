@@ -344,7 +344,11 @@ describe('every limit at its boundary', () => {
     );
     expect(r.ok && r.mailbox.acknowledged).toHaveLength(3);
     // the newest three days are remembered
-    expect(r.ok && r.mailbox.acknowledged?.map((a) => a.day).sort()).toEqual([TODAY, TODAY, TODAY]);
+    expect(r.ok && r.mailbox.acknowledged?.map((a) => a.day).sort()).toEqual([
+      '2026-11-12',
+      '2026-11-12',
+      '2026-11-12',
+    ]);
     const over = applyReceipts(
       APP,
       EMPTY_MAILBOX,
@@ -514,7 +518,7 @@ describe('receipts: an app-supplied predicate decides who may acknowledge', () =
     const unknown = fake();
     const r = applyReceipts(APP, k, [{ by: 'office', ids: [unknown.id] }], office, TODAY);
     expect(r.ok && r.mailbox.items).toBe(k.items);
-    expect(r.ok && r.mailbox.acknowledged).toEqual([{ id: unknown.id, day: TODAY }]);
+    expect(r.ok && r.mailbox.acknowledged).toEqual([{ id: unknown.id, day: '2026-11-12' }]);
     expect(add(r.ok ? r.mailbox : k, [unknown], { from: A }).added).toEqual([]);
     // the same receipt again changes nothing
     const again = applyReceipts(

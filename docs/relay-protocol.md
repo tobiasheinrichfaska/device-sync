@@ -634,9 +634,18 @@ hook): a call whose refusal arrives after the re-enrolment finished sees that th
 it used and just tries again with the stored one, so no second proof is used up and the device id changes once. Every
 store write or removal of the client counts: a read of the store that began before one (a slow `get` answered with the old
 text) never decides a write, so `renew`, `upgrade` and the blocked mark cannot bring credentials back after `forget()`,
-and an enrolment that was on its way when `forget()` ran is not stored (`superseded`). The time limit of a call
-(`timeoutMs`) and the caller's abort end the call whether or not the `fetch` or the body listens to its signal; an answer
-that arrives after that is thrown away. An answer counts only when its content type is `application/json` (parameters
+and an enrolment that was on its way when `forget()` ran is not stored (`superseded`). The time limit of a request
+(`timeoutMs`, per attempt) and the caller's abort end the request whether or not the `fetch` or the body listens to its
+signal; an answer that arrives after that is thrown away. The same holds for every other awaited step of a call: a
+`store.get`, `store.set`/`remove`, the signer's `sign`, the `reenrol` hook, the `onBlocked` hook and a (custom) `sleep`
+are each raced against the caller's abort signal and against the call's time budget. All store reads, the signer and the
+hooks of one public call share ONE budget of `timeoutMs` (the time they use up is added together, the time of requests and
+of retry pauses is not); a retry pause may last its own length plus `timeoutMs`. A step that is cut ends the whole call
+with `timeout` (or `aborted` when the caller's signal fired first, or `storage` / `key-missing` when the store or signer
+itself fails), and no further step of that call runs. What an abandoned store call, signer or hook does later is not
+undone and not awaited: an abandoned write may still land, and a re-enrolment hook that was cut keeps running for its
+own `timeoutMs` for the calls that share it (`reenrol` answers `timeout` for them). An enrolment whose store write was cut
+keeps the credentials in memory (`hasUnsavedCredentials()`, `saveCredentials()`) and answers the cut kind. An answer counts only when its content type is `application/json` (parameters
 ignored): a success body of another type is `malformed`, and an error body of another type is read like a gateway's
 (no protocol body).
 The client's numeric options (`timeoutMs`, `maxAttempts`, `backoffBaseMs`, `backoffCapMs`, `poll.busyMs`, `poll.idleMs`)
@@ -662,7 +671,7 @@ until `forget()`; so does a credential store that cannot be read, or holds a tex
 understand (it could be a mark of a newer format): `enrol` answers `storage` and sends nothing, `forget()` clears it.
 The package wipes nothing (keys, data, screens are the app's, in the hook).
 
-**Client clock and credential store (client conventions).** The client never throws for a clock that is not a usable time (not finite, negative or beyond the year 9999): `renewIfDue` answers `renewed: false` and a blocked mark takes the day `1970-01-01`, the `onBlocked` hook still runs. All `set` and `remove` calls of one client on its `CredentialStore` are serialised in call order (one at a time), so a store whose writes would take effect out of order cannot leave credentials after a forget that answered `ok`; a store call that never settles holds back the later writes of that client. Several tabs still need one client per store or a lock (`createSingleListener`).
+**Client clock and credential store (client conventions).** The client never throws for a clock that is not a usable time (not finite, negative or beyond the year 9999): `renewIfDue` answers `renewed: false` and a blocked mark takes the day `1970-01-01`, the `onBlocked` hook still runs. All `set` and `remove` calls of one client on its `CredentialStore` are serialised in call order (one at a time), so a store whose writes would take effect out of order cannot leave credentials after a forget that answered `ok`; a store call that never settles holds back the later writes of that client for at most `timeoutMs` from the moment it started, then the queue goes on without it (the abandoned call may still complete later, out of order with the writes after it, and the call that awaited it has already ended with `timeout`, `aborted` or `storage`). A store should settle every call; the client's limits only keep a hung store from hanging the app. Several tabs still need one client per store or a lock (`createSingleListener`).
 
 **Invitation links and the reply (client conventions, not part of the protocol).** An invitation link of the
 trust layer may carry the relay's own invitation `e2` (`relayInvitation`): the new device takes it in at the
@@ -906,7 +915,9 @@ are load protections, not part of the protocol, and a client treats them like an
   not loop. A `reenrol` hook that throws, rejects or answers anything but an enrolment object (`true`, `'yes'`, `1`) means "no enrolment".
 - Hooks never make a call reject: `poll`'s `ask` that throws or answers no list asks nobody, `busy` that throws is "not busy", a
   `clock` that throws or answers no number is an unusable clock, a rejected thenable of `fetch`, `store.get` or a hook leaves no
-  unhandled rejection. `collect`/`collectAll` with a non-list `ask` or no options object answer `bad-argument`.
+  unhandled rejection. `collect`/`collectAll` with a non-list `ask` or no options object answer `bad-argument`, and so does any call whose `signal` option is
+  something other than nothing or an abort signal (a boolean `aborted` and the functions `addEventListener` and
+  `removeEventListener`: `'x'`, `{}`, `5`, `{ aborted: false }`, `null`), `poll` included: such an option is a result, never a throw.
 - **Polling:** the documented cadence is about every second while an exchange runs, otherwise at most
   every 10 seconds, and only while the app is in front. The relay allows 300 requests per device and minute.
   After a failure wait 2, 4, 8 ... at most 60 seconds. `RECOMMENDED_POLL` has the defaults.

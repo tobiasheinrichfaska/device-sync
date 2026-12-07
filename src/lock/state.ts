@@ -197,7 +197,23 @@ export interface LockStatus {
  * cheap guard that keeps a missing or foreign value from throwing (the caller handed over what
  * `readLockState` answered, which is `undefined` for an unreadable text).
  */
+function isOthers(v: unknown): boolean {
+  if (!Array.isArray(v) || v.length > LOCK_LIMITS.maxSources - 1) return false;
+  for (const o of v as unknown[]) {
+    if (!Array.isArray(o) || o.length !== 2 || !isSourceName(o[0]) || !isTime(o[1])) return false;
+  }
+  return true;
+}
+
 function isUsable(s: unknown): s is LockState {
+  try {
+    return isUsableShape(s);
+  } catch {
+    return false; // a getter or a proxy that throws is not a state
+  }
+}
+
+function isUsableShape(s: unknown): boolean {
   if (typeof s !== 'object' || s === null) return false;
   const o = s as Record<string, unknown>;
   return (
@@ -212,7 +228,19 @@ function isUsable(s: unknown): s is LockState {
     typeof o.held === 'boolean' &&
     typeof o.clock === 'boolean' &&
     typeof o.expired === 'boolean' &&
-    (o.kind === 'device' || o.kind === 'remote')
+    (o.kind === 'device' || o.kind === 'remote') &&
+    // the members the functions below read: a wrongly typed one is an unusable state, never a throw
+    isSourceName(o.source) &&
+    typeof o.revive === 'boolean' &&
+    (o.wipeOn === 'locked' || o.wipeOn === 'contact') &&
+    typeof o.distinct === 'boolean' &&
+    isSkew(o.skewMs) &&
+    (o.peer === null || isDeviceText(o.peer)) &&
+    (o.created === null || isTime(o.created)) &&
+    (o.by === null || isDeviceText(o.by)) &&
+    isTime(o.opN) &&
+    typeof o.wiped === 'boolean' &&
+    isOthers(o.others)
   );
 }
 
@@ -564,6 +592,14 @@ const ORDER = [
 export function storeLockState(state: LockState): string {
   // An unusable value is stored as the empty text, which `readLockState` refuses (the device counts as locked).
   if (!isUsable(state)) return '';
+  try {
+    return storeText(state);
+  } catch {
+    return '';
+  }
+}
+
+function storeText(state: LockState): string {
   return `{${ORDER.map((k) => `${q(k)}:${k === 'others' ? `[${state.others.map((o) => `[${q(o[0])},${o[1]}]`).join(',')}]` : q(state[k])}`).join(',')}}`;
 }
 

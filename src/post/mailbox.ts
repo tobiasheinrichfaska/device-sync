@@ -50,6 +50,20 @@ export type AddResult =
     }
   | { readonly ok: false; readonly reason: MailboxRefusal };
 
+/** The calendar day `n` days after `day` (a day text that `isDay` accepted). */
+function plusDays(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * The quota record that counts on `today`: the stored one while `today` is not after its day (a clock
+ * stepped back keeps counting in the same record instead of starting a fresh quota), none after.
+ */
+function currentDelivered(mailbox: Mailbox, today: string): Delivered | undefined {
+  const d = mailbox.delivered;
+  return d !== undefined && dayNumber(today) <= dayNumber(d.day) ? d : undefined;
+}
+
 const noRecord = (): Record<string, number> => Object.create(null) as Record<string, number>;
 
 /** Day number lookups, cached for one call (a mailbox spans a few dozen different days at most). */
@@ -126,7 +140,8 @@ function update(
   }
 
   // The quota of the day for the other device that brought them: the newest days first.
-  const per = mailbox.delivered?.day === today ? mailbox.delivered.per : noRecord();
+  const counting = currentDelivered(mailbox, today);
+  const per = counting ? counting.per : noRecord();
   const before = from !== undefined && Object.hasOwn(per, from) ? (per[from] as number) : 0;
   let neu = candidates;
   if (from !== undefined) {
@@ -168,7 +183,7 @@ function update(
     const next = noRecord();
     for (const key of Object.keys(per)) next[key] = per[key] as number;
     next[from] = before + neu.length;
-    delivered = { day: today, per: next };
+    delivered = { day: counting ? counting.day : today, per: next };
   }
   const next: Mailbox = {
     items: Object.freeze(items),
@@ -208,12 +223,15 @@ export function pruneMailbox(
   return result.ok ? result.mailbox : undefined;
 }
 
-/** What the other device brought today, per device (an empty record on another day). */
+/**
+ * What the other device brought today, per device (an empty record on a later day; a stepped-back
+ * clock still sees the count of the latest day seen).
+ */
 export function deliveredToday(mailbox: Mailbox, today: string): Readonly<Record<string, number>> {
   const out = noRecord();
-  if (mailbox.delivered?.day === today) {
-    for (const key of Object.keys(mailbox.delivered.per))
-      out[key] = mailbox.delivered.per[key] as number;
+  const counting = isDay(today) ? currentDelivered(mailbox, today) : undefined;
+  if (counting) {
+    for (const key of Object.keys(counting.per)) out[key] = counting.per[key] as number;
   }
   return out;
 }
@@ -398,7 +416,12 @@ export function applyReceipts(
   const known = new Set((held.acknowledged ?? []).map((a) => a.id));
   const dayOfHeld = new Map(held.items.map((e) => [e.id, e.day] as const));
   const fresh: Acknowledged[] = [];
-  for (const id of covered) if (!known.has(id)) fresh.push({ id, day: dayOfHeld.get(id) ?? today });
+  // An acknowledgement must live at least as long as the envelope can still be accepted: an envelope
+  // held keeps its own day (a future one lives to its day plus `postDays`); an id not held may arrive
+  // later with a day up to `FUTURE_DAYS` ahead, so it is noted that far ahead.
+  const unheld = plusDays(today, FUTURE_DAYS);
+  for (const id of covered)
+    if (!known.has(id)) fresh.push({ id, day: dayOfHeld.get(id) ?? unheld });
   if (fresh.length === 0 && dropped === 0) return { ok: true, mailbox: held, dropped, refused };
   let acknowledged: readonly Acknowledged[] = [...(held.acknowledged ?? []), ...fresh];
   if (acknowledged.length > lim.maxAcknowledged) {

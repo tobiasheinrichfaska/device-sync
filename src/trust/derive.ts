@@ -728,7 +728,14 @@ export function* derive(
     if (t.has(id) || analysis.keyConflict.has(id)) continue;
     let entry = (yield* evaluate(ctx, sanitized, id))?.entry;
     if (!entry) {
-      if (member.keys.size > 1 && !ctx.directById.has(id)) continue;
+      // Ambiguous only if the counting writes of P as it ends (vouching devices of p0) name more than
+      // one signing key: `member.keys` is what the entry had when it was last found, and may still
+      // hold a key of a device that has stopped vouching since (rule 5: keys a removed device wrote
+      // are not used).
+      if (!ctx.directById.has(id)) {
+        const keys = (yield* gather(ctx, p0, id, 'sig', isKey, true)).slice(0, MAX_CANDIDATE_KEYS);
+        if (keys.length > 1) continue;
+      }
       entry = member.entry;
     }
     gone.push({ ...dropRelay(id, entry), removed: removals.has(id) });

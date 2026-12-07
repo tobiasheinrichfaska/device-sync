@@ -128,7 +128,7 @@ and the status stand, no wipe is handed out) and a Promise or thenable it return
 `storeLockState` writes compact JSON with a fixed member order; `readLockState` accepts nothing else (one
 spelling, consistent values, bounded) and answers undefined otherwise, never throws. A caller that cannot
 read the stored state must treat the device as locked, never as open: `lockStatus`, `lockCheck` (and
-`lockObserve`) given `undefined` (what `readLockState` answers) or any unusable value never throw. `lockStatus` answers
+`lockObserve`) given `undefined` (what `readLockState` answers) or any unusable value never throw (unusable includes a state with any wrongly typed member, for instance `others` that is not a list of `[source, time]` pairs, or a value whose members throw when read; `storeLockState` answers `''` for it). `lockStatus` answers
 `locked` with the reason `unreadable`; `lockCheck` does the same with `state: undefined` (nothing to store) and never
 hands the wipe instruction out, not even at a contact (a failed read alone must not erase; without a state there is
 no `wipeOn` and no `wiped` mark; the app reads the state again, and a readable locked state hands it out as usual); `recordLockContact`, `lockSetDays` and `applyLockOrder` answer `not-a-state`.

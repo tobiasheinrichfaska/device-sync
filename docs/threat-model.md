@@ -259,6 +259,7 @@ the repository's project notes.
 
 - A flooding trusted member (log unbounded without `quota`/`mayWrite`); a neighbour exhausting its mailbox quota; a relay or carrier dropping, delaying, multiplying, reordering anything including removal notices and operator orders; the 30 s relay retention; an unlisted device lock that depends on contact.
 - A device whose clock is set back offline cannot be stopped by pure code.
+- Clock steps and the mailbox: the quota per delivering device counts in the record of the latest day seen, so a clock stepped back does not give a second quota (a clock stepped forward to a new day does start a new record, and one jump forward and back can use two days' quota); an acknowledgement is kept until the envelope it covers can no longer be accepted (`FUTURE_DAYS` ahead for an id not held), so a receipt that arrived early does not expire while the envelope is still current (`tests/post/clock-audit.test.ts`).
 
 **Operational**
 

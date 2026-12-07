@@ -5,7 +5,6 @@
 // calls retryable (and, for a request that is not safe to repeat, only where nothing was stored).
 import { base64url } from '../core/encoding.ts';
 import { awaitHook, numberFrom, swallowThenable } from '../core/hook.ts';
-import { createWriteQueue } from '../core/queue.ts';
 import { kindOfToken, LOCAL_KINDS, type KindClass, type LocalKind } from './kinds.ts';
 import { ENDPOINTS, RECOMMENDED_POLL, RELAY_LIMITS } from './limits.ts';
 import {
@@ -244,6 +243,8 @@ interface Spec<T> {
   /** Whether repeating the request after an unclear outcome is harmless. */
   readonly repeatable: boolean;
   readonly signal?: AbortSignal | undefined;
+  /** The scope of the public call this request belongs to (its steps share one time budget). */
+  readonly scope?: Scope;
   /** Announce the protocol revision in the version header even for an access without a certificate. */
   readonly announce?: boolean;
   /** Marks a success that needed more than one attempt (only for a request whose repeat can hide a loss). */
@@ -344,6 +345,49 @@ function isJsonType(response: Response): boolean {
   );
 }
 
+/**
+ * What one public call shares between its awaited external steps (store, signer, re-enrolment hook,
+ * sleep): the caller's abort signal, the time the steps have used so far (one budget of `timeoutMs`
+ * for all of them together, not one per step) and the first reason a step was cut (`cut`), after
+ * which every further step of the call is skipped.
+ */
+interface Scope {
+  readonly signal: AbortSignal | undefined;
+  spent: number;
+  cut: 'timeout' | 'aborted' | undefined;
+}
+
+const newScope = (signal?: AbortSignal): Scope => ({ signal, spent: 0, cut: undefined });
+
+type StepResult<V> = { ok: true; v: V } | { ok: false; why: 'error' | 'timeout' | 'aborted' };
+
+/**
+ * Whether the `signal` of an options argument is something other than nothing or an abort signal
+ * (a boolean `aborted` and the two listener functions). A garbage signal is `bad-argument`.
+ */
+function badSignal(opts: unknown): boolean {
+  if (opts === null || typeof opts !== 'object') return false;
+  let signal: unknown;
+  try {
+    signal = (opts as { signal?: unknown }).signal;
+    if (signal === undefined) return false;
+    const s = signal as {
+      aborted?: unknown;
+      addEventListener?: unknown;
+      removeEventListener?: unknown;
+    };
+    return !(
+      signal !== null &&
+      typeof signal === 'object' &&
+      typeof s.aborted === 'boolean' &&
+      typeof s.addEventListener === 'function' &&
+      typeof s.removeEventListener === 'function'
+    );
+  } catch {
+    return true;
+  }
+}
+
 export class RelayClient {
   private readonly base: string;
   private readonly timeoutMs: number;
@@ -360,7 +404,7 @@ export class RelayClient {
   /** The `forgets` count the running enrolment started under. */
   private enrollingForgets = 0;
   private renewing: Promise<RelayResult<{ until: string; info?: RelayInfo }>> | undefined;
-  private reenrolFlight: Promise<boolean> | undefined;
+  private reenrolFlight: Promise<boolean | 'timeout'> | undefined;
   /**
    * Counts every start and end of a store write or removal of this client. A read of the store that
    * began before a change (a slow `get` that was answered with the old text) is never trusted to
@@ -440,39 +484,149 @@ export class RelayClient {
 
   // ── credentials ─────────────────────────────────────────────────────────────────────────────────
 
-  /** Every `set`/`remove` of this client's store goes through this queue: one at a time, in call order. */
-  private readonly writes = createWriteQueue();
+  /** The end of the last queued store write; it never rejects (see `writeStore`). */
+  private writeTail: Promise<void> = Promise.resolve();
+
+  /**
+   * One awaited external step of a call (a store call, the signer, the re-enrolment hook, a sleep),
+   * raced against the call's shared time budget and the caller's abort signal. Never rejects and never
+   * leaves an unhandled rejection. A step that is cut sets `scope.cut`, and every later step of the
+   * call is skipped; what the abandoned hook does later is not undone. `charge: false` (a sleep) does
+   * not use up the budget; `extraMs` adds to the limit of this step.
+   */
+  private step<V>(
+    scope: Scope,
+    fn: () => V | PromiseLike<V>,
+    opt: { extraMs?: number; charge?: boolean } = {},
+  ): Promise<StepResult<V>> {
+    if (scope.cut) return Promise.resolve({ ok: false, why: scope.cut });
+    if (scope.signal?.aborted) {
+      scope.cut = 'aborted';
+      return Promise.resolve({ ok: false, why: 'aborted' });
+    }
+    const charge = opt.charge !== false;
+    const limit = (charge ? this.timeoutMs - scope.spent : this.timeoutMs) + (opt.extraMs ?? 0);
+    if (limit <= 0) {
+      scope.cut = 'timeout';
+      return Promise.resolve({ ok: false, why: 'timeout' });
+    }
+    const started = Date.now();
+    return new Promise<StepResult<V>>((resolve) => {
+      let done = false;
+      let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+      const finish = (r: StepResult<V>): void => {
+        if (done) return;
+        done = true;
+        globalThis.clearTimeout(timer);
+        scope.signal?.removeEventListener('abort', onAbort);
+        if (charge) scope.spent += Math.max(0, Date.now() - started);
+        resolve(r);
+      };
+      const onAbort = (): void => {
+        scope.cut ??= 'aborted';
+        finish({ ok: false, why: 'aborted' });
+      };
+      timer = globalThis.setTimeout(
+        () => {
+          scope.cut ??= 'timeout';
+          finish({ ok: false, why: 'timeout' });
+        },
+        Math.min(limit, MAX_TIMER_MS),
+      );
+      scope.signal?.addEventListener('abort', onAbort, { once: true });
+      let answer: Promise<V>;
+      try {
+        answer = awaitHook(fn());
+      } catch {
+        finish({ ok: false, why: 'error' });
+        return;
+      }
+      answer.then(
+        (v) => finish({ ok: true, v }),
+        () => finish({ ok: false, why: 'error' }),
+      );
+    });
+  }
+
+  /** The failure of a step that did not end well: what cut the call, or `otherwise`. */
+  private cutOr(scope: Scope, otherwise: LocalKind, attempts = 0): RelayFailure {
+    return local(scope.cut ?? otherwise, attempts);
+  }
 
   /**
    * Runs one write of the credential store and counts it from the call until it has settled. Writes are
    * serialised (a store whose `set`/`remove` take effect out of order cannot leave credentials after an
-   * `ok` forget); `act` must not call `writeStore` itself (a deadlock). A store call that never settles
-   * holds back every later write of this client.
+   * `ok` forget); `act` must not call `writeStore` itself (a deadlock). It throws when the write fails
+   * or the call was cut (`scope.cut` says which). Waiting for the turn and the write itself are steps of
+   * the call. A store call that never settles holds back later writes for at most `timeoutMs` from the
+   * moment it started: then the queue goes on without it (the abandoned call may still complete later,
+   * out of order with the writes after it).
    */
-  private async writeStore(act: () => Promise<void> | void): Promise<void> {
+  private async writeStore(scope: Scope, act: () => Promise<void> | void): Promise<void> {
     this.writing += 1;
     this.generation += 1;
+    const before = this.writeTail;
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.writeTail = before.then(() => mine);
+    let started = false;
     try {
-      await this.writes.enqueue(async () => {
-        await act();
-      });
+      const turn = await this.step(scope, () => before);
+      if (!turn.ok) throw new Error('write not started');
+      const r = await this.step(
+        scope,
+        () =>
+          new Promise<void>((resolve, reject) => {
+            started = true;
+            const abandon = globalThis.setTimeout(release, this.timeoutMs);
+            const end = (): void => {
+              globalThis.clearTimeout(abandon);
+              release();
+            };
+            let answer: Promise<void>;
+            try {
+              answer = awaitHook(act());
+            } catch (error) {
+              end();
+              reject(error);
+              return;
+            }
+            answer.then(
+              () => {
+                end();
+                resolve();
+              },
+              (error) => {
+                end();
+                reject(error);
+              },
+            );
+          }),
+      );
+      if (!r.ok) throw new Error('write failed');
     } finally {
+      if (!started) release();
       this.writing -= 1;
       this.generation += 1;
     }
   }
 
-  private async loadState(): Promise<StoredState | undefined | 'storage'> {
+  private async loadState(scope: Scope): Promise<StoredState | undefined | 'storage'> {
+    const r = await this.step(scope, () => this.o.store.get());
+    if (!r.ok) return 'storage';
     try {
-      const text = await awaitHook(this.o.store.get());
-      return text === undefined ? undefined : readStoredState(text, this.o.appId);
+      return r.v === undefined ? undefined : readStoredState(r.v, this.o.appId);
     } catch {
       return 'storage';
     }
   }
 
-  private async credentials(): Promise<StoredCredentials | undefined | 'storage' | 'blocked'> {
-    const s = await this.loadState();
+  private async credentials(
+    scope: Scope,
+  ): Promise<StoredCredentials | undefined | 'storage' | 'blocked'> {
+    const s = await this.loadState(scope);
     // The store has nothing (or cannot be read) but the relay issued credentials that it would not take.
     if (this.unsaved !== undefined && this.ownsStore(s)) return this.unsaved;
     if (s === undefined || s === 'storage') return s;
@@ -502,13 +656,11 @@ export class RelayClient {
   async saveCredentials(): Promise<RelayResult<null>> {
     const pending = this.unsaved;
     if (!pending) return { ok: true, value: null };
+    const scope = newScope();
     const g = this.generation;
-    let stored: string | undefined;
-    try {
-      stored = await awaitHook(this.o.store.get());
-    } catch {
-      return local('storage');
-    }
+    const got = await this.step(scope, () => this.o.store.get());
+    if (!got.ok) return this.cutOr(scope, 'storage');
+    const stored = got.v;
     if (this.unsaved !== pending) {
       return this.unsaved ? local('superseded') : { ok: true, value: null };
     }
@@ -529,9 +681,9 @@ export class RelayClient {
       return local('superseded');
     }
     try {
-      await this.writeStore(() => this.o.store.set(writeStoredCredentials(pending)));
+      await this.writeStore(scope, () => this.o.store.set(writeStoredCredentials(pending)));
     } catch {
-      return local('store-failed');
+      return this.cutOr(scope, 'store-failed');
     }
     if (this.unsaved === pending) this.unsaved = undefined;
     return { ok: true, value: null };
@@ -539,7 +691,7 @@ export class RelayClient {
 
   /** `none`: nothing stored (or unreadable); `stale`: stored but the relay refused it; `blocked`: the blocked mark; `ready` otherwise. */
   async state(): Promise<CredentialState> {
-    const c = await this.credentials();
+    const c = await this.credentials(newScope());
     if (c === 'blocked') return 'blocked';
     if (c === undefined || c === 'storage') return 'none';
     return this.stale === c.access ? 'stale' : 'ready';
@@ -547,7 +699,7 @@ export class RelayClient {
 
   /** This device's id, when enrolled (not when it is marked blocked). */
   async deviceId(): Promise<string | undefined> {
-    const c = await this.credentials();
+    const c = await this.credentials(newScope());
     return c === undefined || c === 'storage' || c === 'blocked' ? undefined : c.device;
   }
 
@@ -557,8 +709,10 @@ export class RelayClient {
    * another credential by now (an earlier enrolment refused late), nothing, or the mark already.
    */
   private async noteBlocked(creds: StoredCredentials): Promise<void> {
+    // Its own scope: the mark and the hook do not depend on the caller's abort (the answer was read).
+    const scope = newScope();
     const g = this.generation;
-    const state = await this.loadState();
+    const state = await this.loadState(scope);
     if (this.generation !== g || this.writing > 0) return;
     const mine = this.unsaved?.access === creds.access;
     if (state !== 'storage') {
@@ -579,7 +733,7 @@ export class RelayClient {
     }
     this.told.add(creds.device);
     try {
-      await this.writeStore(() => this.o.store.set(writeBlockedMark(creds.device, day)));
+      await this.writeStore(scope, () => this.o.store.set(writeBlockedMark(creds.device, day)));
       if (mine) this.unsaved = undefined;
     } catch {
       // The mark could not be stored: the hook still runs once; the next start asks the relay again.
@@ -587,11 +741,8 @@ export class RelayClient {
     this.stale = undefined;
     const hook = this.o.onBlocked;
     if (!hook) return;
-    try {
-      await hook({ device: creds.device, day });
-    } catch {
-      // A hook that fails does not break the client; the mark is stored.
-    }
+    // A hook that fails or never answers does not break the client; the mark is stored.
+    await this.step(scope, () => hook({ device: creds.device, day }), { charge: false });
   }
 
   /** Forgets the credentials (the store's `remove`). */
@@ -599,10 +750,11 @@ export class RelayClient {
     this.forgets += 1;
     this.unsaved = undefined;
     this.unsavedOver = undefined;
+    const scope = newScope();
     try {
-      await this.writeStore(() => this.o.store.remove());
+      await this.writeStore(scope, () => this.o.store.remove());
     } catch {
-      return local('storage');
+      return this.cutOr(scope, 'storage');
     }
     this.stale = undefined;
     return { ok: true, value: null };
@@ -630,11 +782,12 @@ export class RelayClient {
     spec: Spec<T>,
     attempts: number,
     used: { access?: string },
+    scope: Scope,
   ): Promise<RelayResult<T>> {
     let creds: StoredCredentials | undefined;
     if (spec.auth) {
-      const c = await this.credentials();
-      if (c === 'storage') return local('storage', attempts);
+      const c = await this.credentials(scope);
+      if (c === 'storage') return this.cutOr(scope, 'storage', attempts);
       if (c === 'blocked') return local('blocked-mark', attempts);
       if (c === undefined || this.stale === c.access) return local('no-credentials', attempts);
       creds = c;
@@ -650,14 +803,18 @@ export class RelayClient {
         // request, with the key the certificate names.
         const signer = this.o.signer;
         if (!signer || signer.publicKey !== cert.key) return local('key-missing', attempts);
-        const value = await possessionValue({
-          signer,
-          method: spec.method,
-          path: `/${spec.endpoint}`,
-          body: spec.body ?? '',
-          certificate: creds.access,
-          nowMs: numberFrom(() => this.o.clock()),
-        });
+        const signed = await this.step(scope, () =>
+          possessionValue({
+            signer,
+            method: spec.method,
+            path: `/${spec.endpoint}`,
+            body: spec.body ?? '',
+            certificate: creds.access,
+            nowMs: numberFrom(() => this.o.clock()),
+          }),
+        );
+        if (!signed.ok) return this.cutOr(scope, 'key-missing', attempts);
+        const value = signed.v;
         if (value === undefined) return local('key-missing', attempts);
         headers[this.headerNames.possession] = value;
         headers[this.headerNames.version] = String(REVISION);
@@ -785,6 +942,9 @@ export class RelayClient {
 
   /** The call with bounded retries, and one re-enrolment when the access is no use any more. */
   private async call<T>(spec: Spec<T>): Promise<RelayResult<T>> {
+    if (badSignal(spec)) return local('bad-argument');
+    // One scope per public call: the awaited steps outside the request share one time budget.
+    const scope = spec.scope ?? newScope(spec.signal);
     let attempts = 0;
     let reenrolled = false;
     let refreshed = false;
@@ -794,14 +954,17 @@ export class RelayClient {
     for (;;) {
       attempts += 1;
       const used: { access?: string } = {};
-      const r = await this.attempt(spec, attempts, used);
+      const r = await this.attempt(spec, attempts, used, scope);
       if (r.ok) {
         return unclear && spec.onRetried ? { ok: true, value: spec.onRetried(r.value) } : r;
       }
+      // A step outside the request (store, signer) was cut: the call ends with that, no retry.
+      if (scope.cut) return local(scope.cut, attempts);
       if (r.class === 'reenrol' && spec.auth && used.access !== undefined && !refreshed) {
         // Another call re-enrolled, renewed or enrolled while this one was on its way: the access it
         // carried is no longer the stored one, so the refusal says nothing about the stored one. Try that.
-        const now = await this.credentials();
+        const now = await this.credentials(scope);
+        if (scope.cut) return local(scope.cut, attempts);
         if (typeof now === 'object' && now.access !== used.access) {
           refreshed = true;
           attempts -= 1;
@@ -812,6 +975,7 @@ export class RelayClient {
         reenrolled = true;
         const again = await this.untilAborted(this.runReenrol(used.access), spec.signal);
         if (again === 'aborted') return local('aborted', attempts);
+        if (again === 'timeout') return local('timeout', attempts);
         if (again) {
           attempts -= 1;
           continue;
@@ -820,11 +984,13 @@ export class RelayClient {
       }
       if (attempts >= this.maxAttempts || !this.retryable(r, spec.repeatable)) return r;
       if (!NOTHING_DONE.has(r.kind)) unclear = true;
-      try {
-        await this.sleep(this.delayFor(attempts, r.retryAfterMs), spec.signal);
-      } catch {
-        return local('aborted', attempts);
-      }
+      const pause = this.delayFor(attempts, r.retryAfterMs);
+      // A sleep that ignores the abort or never ends is cut after its own length plus `timeoutMs`.
+      const slept = await this.step(scope, () => this.sleep(pause, spec.signal), {
+        extraMs: pause,
+        charge: false,
+      });
+      if (!slept.ok) return local(slept.why === 'timeout' ? 'timeout' : 'aborted', attempts);
     }
   }
 
@@ -853,23 +1019,23 @@ export class RelayClient {
    * the call that started it: a caller's abort only detaches that caller (`untilAborted`); the flight
    * is limited by the enrolment's own timeout.
    */
-  private runReenrol(failed: string | undefined): Promise<boolean> {
+  private runReenrol(failed: string | undefined): Promise<boolean | 'timeout'> {
     if (this.reenrolFlight) return this.reenrolFlight;
-    const p = (async (): Promise<boolean> => {
+    const p = (async (): Promise<boolean | 'timeout'> => {
       // A re-enrolment that finished while this call was deciding has already replaced the access this
       // call used: no second proof is burned, the call just tries what is stored.
+      const scope = newScope();
       if (failed !== undefined) {
-        const now = await this.credentials();
+        const now = await this.credentials(scope);
         if (typeof now === 'object' && now.access !== failed) return true;
       }
-      let enrolment: Enrolment | undefined;
-      try {
-        const given: unknown = await awaitHook(this.o.reenrol?.());
-        // Only an object is an enrolment: `true`, `'yes'` or `1` mean "no enrolment".
-        enrolment = typeof given === 'object' && given !== null ? (given as Enrolment) : undefined;
-      } catch {
-        return false;
-      }
+      // The hook is one step of the flight, cut after `timeoutMs` (the flight belongs to the client).
+      const asked = await this.step<unknown>(scope, () => this.o.reenrol?.());
+      if (!asked.ok) return asked.why === 'timeout' ? 'timeout' : false;
+      const given = asked.v;
+      // Only an object is an enrolment: `true`, `'yes'` or `1` mean "no enrolment".
+      const enrolment =
+        typeof given === 'object' && given !== null ? (given as Enrolment) : undefined;
       if (!enrolment) return false;
       const r = await this.enrol(enrolment);
       // `store-failed`: the credentials are good and kept in memory, the call goes on with them.
@@ -905,6 +1071,7 @@ export class RelayClient {
    * back (`blocked-mark`): the app calls `forget()` when the person chose to start again.
    */
   enrol(how: Enrolment, opts: { signal?: AbortSignal } = {}): Promise<RelayResult<EnrolValue>> {
+    if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
     // An enrolment that began before a `forget()` is never shared with a call after it: that one is
     // superseded and stores nothing, so the later call runs its own with its own proof.
     if (this.enrolling && this.enrollingForgets === this.forgets) return this.enrolling;
@@ -969,12 +1136,10 @@ export class RelayClient {
   ): Promise<RelayResult<EnrolValue>> {
     // A blocked mark may be stored: a store that cannot be read, or holds a text this version does not
     // understand (a mark of a newer format?), never lets the device enrol itself back. `forget()` clears it.
-    let stored: string | undefined;
-    try {
-      stored = await awaitHook(this.o.store.get());
-    } catch {
-      return local('storage');
-    }
+    const scope = newScope(signal);
+    const got = await this.step(scope, () => this.o.store.get());
+    if (!got.ok) return this.cutOr(scope, 'storage');
+    const stored = got.v;
     if (stored !== undefined) {
       const state = readStoredState(stored, this.o.appId);
       if (state === undefined) return local('storage');
@@ -1021,6 +1186,7 @@ export class RelayClient {
         },
         repeatable: false,
         signal,
+        scope,
       });
     };
     let r = await request(signer !== undefined);
@@ -1032,13 +1198,13 @@ export class RelayClient {
     if (this.forgets !== forgotten) return local('superseded', 1);
     // The baseline is read BEFORE the write that may fail: credentials another tab stores in the
     // window after the failure must not become the baseline that `saveCredentials()` overwrites.
-    const before = await this.loadState();
+    const before = await this.loadState(scope);
     // A `forget()` that returned (or began) while the baseline was read: nothing is stored. No await
     // lies between this check and the call of `writeStore` (which may itself wait for an earlier write
     // in the queue); a `forget()` during the write is checked again in the catch below.
     if (this.forgets !== forgotten) return local('superseded', 1);
     try {
-      await this.writeStore(() => this.o.store.set(writeStoredCredentials(r.value.creds)));
+      await this.writeStore(scope, () => this.o.store.set(writeStoredCredentials(r.value.creds)));
       this.unsaved = undefined;
     } catch {
       // `forget()` ran while the write was pending: the person chose to forget, so the credentials
@@ -1054,7 +1220,9 @@ export class RelayClient {
       this.unsaved = r.value.creds;
       this.stale = undefined;
       this.told.delete(r.value.creds.device);
-      return local('store-failed', 1);
+      // A write cut by the time limit or the caller's abort ends with that kind: the credentials are
+      // kept in memory all the same (`hasUnsavedCredentials()`), and the abandoned write may still land.
+      return local(scope.cut ?? 'store-failed', 1);
     }
     this.stale = undefined;
     this.told.delete(r.value.creds.device);
@@ -1123,7 +1291,10 @@ export class RelayClient {
    * preflight). A relay that says nothing is revision 1.
    */
   async negotiate(opts: { signal?: AbortSignal } = {}): Promise<RelayResult<RelayRevision>> {
-    const c = await this.credentials();
+    if (badSignal(opts)) return local('bad-argument');
+    const scope = newScope(signalOf(opts));
+    const c = await this.credentials(scope);
+    if (scope.cut) return local(scope.cut);
     if (c === 'blocked') return local('blocked-mark');
     const from = (info: RelayInfo | undefined): RelayRevision =>
       info
@@ -1156,6 +1327,7 @@ export class RelayClient {
   renew(
     opts: { signal?: AbortSignal } = {},
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
+    if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
     if (this.renewing) return this.renewing;
     const p = this.doRenew(signalOf(opts)).finally(() => {
       this.renewing = undefined;
@@ -1175,10 +1347,11 @@ export class RelayClient {
   private async storeIfStill(
     was: string,
     next: StoredCredentials,
+    scope: Scope,
   ): Promise<'stored' | 'changed' | 'storage'> {
     if (this.writing > 0) return 'changed';
     const g = this.generation;
-    const state = await this.loadState();
+    const state = await this.loadState(scope);
     if (state === 'storage') return 'storage';
     // Any write or removal of this client since the read began (a `forget()` above all) means the
     // text read may be an old one: a slow `get` is never allowed to bring credentials back.
@@ -1188,7 +1361,7 @@ export class RelayClient {
     if (this.unsaved?.access === was && this.ownsStore(state)) {
       this.unsaved = next;
       try {
-        await this.writeStore(() => this.o.store.set(writeStoredCredentials(next)));
+        await this.writeStore(scope, () => this.o.store.set(writeStoredCredentials(next)));
       } catch {
         return 'storage';
       }
@@ -1199,7 +1372,7 @@ export class RelayClient {
       return 'changed';
     }
     try {
-      await this.writeStore(() => this.o.store.set(writeStoredCredentials(next)));
+      await this.writeStore(scope, () => this.o.store.set(writeStoredCredentials(next)));
     } catch {
       return 'storage';
     }
@@ -1210,6 +1383,7 @@ export class RelayClient {
     signal: AbortSignal | undefined,
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
     let used = '';
+    const scope = newScope(signal);
     const r = await this.call<{ creds: StoredCredentials; info?: RelayInfo }>({
       endpoint: `v1/${ENDPOINTS.renew}`,
       method: 'POST',
@@ -1243,10 +1417,11 @@ export class RelayClient {
       },
       repeatable: true,
       signal,
+      scope,
     });
     if (!r.ok) return r;
-    const kept = await this.storeIfStill(used, r.value.creds);
-    if (kept === 'storage') return local('storage', 1);
+    const kept = await this.storeIfStill(used, r.value.creds, scope);
+    if (kept === 'storage') return this.cutOr(scope, 'storage', 1);
     if (kept === 'changed') return local('superseded');
     this.stale = undefined;
     return {
@@ -1263,11 +1438,13 @@ export class RelayClient {
   async upgrade(
     opts: { signal?: AbortSignal; role?: string } = {},
   ): Promise<RelayResult<EnrolValue>> {
+    if (badSignal(opts)) return local('bad-argument');
     const signer = this.o.signer;
     const role = opts.role;
     if (!signer || (role !== undefined && !RELAY_ROLE.test(role))) return local('bad-argument');
-    const c = await this.credentials();
-    if (c === 'storage') return local('storage');
+    const scope = newScope(signalOf(opts));
+    const c = await this.credentials(scope);
+    if (c === 'storage') return this.cutOr(scope, 'storage');
     if (c === 'blocked') return local('blocked-mark');
     if (c === undefined) return local('no-credentials');
     if (readCertificate(c.access)) return local('bad-argument');
@@ -1299,10 +1476,11 @@ export class RelayClient {
       },
       repeatable: true,
       signal: signalOf(opts),
+      scope,
     });
     if (!r.ok) return r;
-    const kept = await this.storeIfStill(c.access, r.value.creds);
-    if (kept === 'storage') return local('storage', 1);
+    const kept = await this.storeIfStill(c.access, r.value.creds, scope);
+    if (kept === 'storage') return this.cutOr(scope, 'storage', 1);
     if (kept === 'changed') return local('superseded');
     this.stale = undefined;
     const k = r.value.creds;
@@ -1322,8 +1500,10 @@ export class RelayClient {
   async renewIfDue(
     opts: { signal?: AbortSignal } = {},
   ): Promise<RelayResult<{ renewed: boolean; until: string }>> {
-    const c = await this.credentials();
-    if (c === 'storage') return local('storage');
+    if (badSignal(opts)) return local('bad-argument');
+    const scope = newScope(signalOf(opts));
+    const c = await this.credentials(scope);
+    if (c === 'storage') return this.cutOr(scope, 'storage');
     if (c === 'blocked') return local('blocked-mark');
     if (c === undefined) return local('no-credentials');
     let today: string | undefined;
@@ -1405,7 +1585,10 @@ export class RelayClient {
     if (typeof device !== 'string' || !RELAY_DEVICE_ID.test(device)) {
       return local('bad-argument');
     }
-    const own = await this.credentials();
+    if (badSignal(opts)) return local('bad-argument');
+    const scope = newScope(signalOf(opts));
+    const own = await this.credentials(scope);
+    if (scope.cut) return local(scope.cut);
     const r = await this.call({
       endpoint: `v1/${ENDPOINTS.block}`,
       method: 'POST',
@@ -1416,6 +1599,7 @@ export class RelayClient {
       read: (t) => (readBlockAnswer(t, device) ? { device } : undefined),
       repeatable: true,
       signal: signalOf(opts),
+      scope,
     });
     if (
       r.ok &&
@@ -1526,7 +1710,7 @@ export class RelayClient {
    * lost: when a later call fails, the messages so far are returned with `interrupted` set.
    */
   async collectAll(opts: CollectAllOptions = {}): Promise<RelayResult<CollectAllValue>> {
-    if (opts === null || typeof opts !== 'object') return local('bad-argument');
+    if (opts === null || typeof opts !== 'object' || badSignal(opts)) return local('bad-argument');
     const maxCalls = Math.max(1, opts.maxCalls ?? 10);
     const maxMessages = opts.maxMessages ?? 500;
     const maxBytes = opts.maxBytes ?? 8 * 1_048_576;
@@ -1611,6 +1795,9 @@ export class RelayClient {
       readonly busy?: () => boolean;
     },
   ): Promise<RelayFailure> {
+    if (opts === null || typeof opts !== 'object' || badSignal(opts) || opts.signal === undefined) {
+      return local('bad-argument');
+    }
     let failures = 0;
     while (!opts.signal.aborted) {
       // A hook that throws or answers no list asks nobody; `busy` that throws is "not busy".
@@ -1647,11 +1834,12 @@ export class RelayClient {
         failures += 1;
         wait = Math.max(Math.min(60_000, 2_000 * 2 ** (failures - 1)), r.retryAfterMs ?? 0);
       }
-      try {
-        await this.sleep(Math.max(RECOMMENDED_POLL.minMs, wait), opts.signal);
-      } catch {
-        break;
-      }
+      const pause = Math.max(RECOMMENDED_POLL.minMs, wait);
+      const slept = await this.step(newScope(opts.signal), () => this.sleep(pause, opts.signal), {
+        extraMs: pause,
+        charge: false,
+      });
+      if (!slept.ok) return local(slept.why === 'timeout' ? 'timeout' : 'aborted');
     }
     return local('aborted');
   }

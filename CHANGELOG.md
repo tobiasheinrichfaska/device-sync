@@ -22,6 +22,25 @@ device-to-device sync technology. Layers:
 
 Anything built against an earlier checkout must be checked against these.
 
+- **Relay client:** every awaited external step of a public call (`store.get`/`set`/`remove`, the signer's
+  `sign`, the `reenrol` and `onBlocked` hooks, a custom `sleep`) is raced against the caller's abort signal and
+  one shared budget of `timeoutMs` per call, so a step that never settles ends the call with `timeout`,
+  `aborted`, `storage` or `key-missing` instead of hanging it; the store write queue abandons a write after
+  `timeoutMs` so later writes are not blocked for ever (the abandoned call may still complete later). A
+  `signal` option that is not an abort signal (`'x'`, `{}`, `5`, `{ aborted: false }`) is `bad-argument`
+  for every call including `poll`, no longer a `TypeError`.
+- **Trust:** `checkable` for a device whose only vouching writer was removed no longer treats a signing
+  key written by a removed voucher as an ambiguity: the entry is ambiguous (not checkable) only when the
+  vouching writes of potential trust as it ends name more than one signing key (found by the differential
+  test with new seeds; the reference test now also covers pools of 12 and 16 devices).
+- **Mailbox:** an acknowledgement of an id that was not held is noted two days ahead (`FUTURE_DAYS`) and
+  one of a held envelope keeps the envelope's day, so a receipt that arrived before an envelope with a
+  day up to two days ahead no longer expires while the envelope can still be accepted; the per-device
+  quota record never restarts on a clock stepped back (it continues in the record of the latest day seen);
+  stored `acknowledged` days of unheld ids are therefore two days later than before.
+- **Lock:** a state with a wrongly typed member (or one that throws when read) is unusable for every lock
+  function, and `storeLockState` answers `''` for it instead of throwing.
+- **Docs:** conformance coverage note in `docs/handover.md` (the two case sets each miss some mutants alone).
 - **`checkReply` last parameter:** it was the inviter's `status` (a `DeviceStatus`), it is now
   `own: { selfRemoved: boolean }`. A TypeScript caller gets a compile error; an untyped JavaScript caller that
   still passes a `DeviceStatus` is refused as `inviter-not-trusted` (it used to be silently not checked).

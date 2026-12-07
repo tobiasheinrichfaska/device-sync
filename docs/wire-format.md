@@ -564,8 +564,8 @@ Trust is derived from the log and from `direct` (the devices met in person, with
 person), never stored (`computeTrust`, `deviceStatus`). The result is a function of the SET of changes
 and of `direct`: the order changes arrived in, the order records were created in and the order of the
 met list change nothing (property test over 400 random scenarios, `tests/trust/order.test.ts`, and a
-differential test of 3200 scenarios against an independent reference written from these rules,
-`tests/trust/reference.test.ts`). No rule iterates until it settles on its own result: the only
+differential test of 3200 scenarios (7 devices) plus 600 of 12 and 600 of 16 devices against an
+independent reference written from these rules, `tests/trust/reference.test.ts`). No rule iterates until it settles on its own result: the only
 iteration is the synchronous rounds of rule 1, with a fixed bound.
 
 **What a removal means (read this first).** A removal ends a device's standing as a VOUCHER and as a
@@ -662,8 +662,9 @@ itself is always a root and its own writes always count.
    signed changes verifiable: otherwise honest devices that took one of its changes could never
    take what depends on it, and the verdict would depend on what `merge` currently holds. The entry
    is read from the writes of vouchers that were not removed (keys written by a removed device are
-   not used); where only removed devices vouched, the entry as P has it, unless those disagree on the
-   signing key, which makes it ambiguous and the device not checkable. A removal ends trust from now
+   not used); where only removed devices vouched, the entry as P has it, unless the vouching writes
+   of P as it ends (a device that vouched once and has stopped, or was removed, counts for nothing)
+   name more than one signing key, which makes it ambiguous and the device not checkable. A removal ends trust from now
    on, not what the device wrote before or after. Hiding ("deleting") an entry ends nothing.
 
 Reasons (`deviceStatus(replica, id, { ...options, direct })`: `{ trusted, checkable, removed,
@@ -1282,7 +1283,7 @@ Mailbox = { items: [ { id, day, text } ], delivered?: { day, per: { <device id>:
 ```
 
 `items` are the carried envelopes in the order they came (the wire text is kept as it is); `delivered`
-counts the new envelopes each other device brought on one day; `acknowledged` remembers ids a receipt
+counts the new envelopes each other device brought on one day (a clock stepped back keeps counting in the record of the latest day seen, it does not start a fresh quota); `acknowledged` remembers ids a receipt
 covered. Every operation is a pure function that returns a new value (or the very same object when
 nothing changed, so a watcher is not woken for nothing); "today" and the sending device are parameters.
 The state is plain JSON: `readMailbox` reads stored state back strictly (every envelope is read again, no
@@ -1325,7 +1326,7 @@ A receipt is `{ by, ids }`: the device `by` took these envelopes in. The package
 acknowledge: `applyReceipts(mailbox, receipts, mayAcknowledge, today)` asks the app's predicate once per
 `by` (a predicate that throws, or does not answer `true`, means no) and drops only what an allowed receipt
 covers. Receipts that are malformed or not allowed are ignored and counted (`refused`). The covered ids
-are remembered in `acknowledged` (with the envelope's day, or today for an id not held) so that a neighbour
+are remembered in `acknowledged` (with the envelope's day, or two days after today (`FUTURE_DAYS`) for an id not held, so the memory outlives an envelope that arrives later with a day up to two days ahead) so that a neighbour
 that still holds the envelope cannot hand it back; the memory is capped by `maxAcknowledged` (newest days
 stay) and forgotten with its day after `postDays`. At most `maxReceipts` receipts of at most
 `maxReceiptIds` ids each per call (`too-many` otherwise). A receipt cannot do more than its signer may: the
