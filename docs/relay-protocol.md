@@ -621,13 +621,27 @@ it speaks version 1 and nothing else. With it: `enrol` sends the key (and for th
 without a signer is refused locally as `no-signer` before anything is sent), stores the
 certificate, signs every request of a certificate, `renew` and `renewIfDue` renew it, `upgrade` makes the step
 from an old access to a certificate, `negotiate` finds the revision, `invite`, `devices` and `block` are the new
-calls, and a certificate whose key is not the signer's is refused locally (`key-missing`, class `reenrol`).
+calls, and a certificate whose key is not the signer's is refused locally (`key-missing`, class `reenrol`). A signer that
+throws or rejects, answers a signature that is not 64 bytes, or a clock that is no usable time (before second 1)
+is the local kind `signer-failed` (class `retry`, nothing was sent): the device is not lost, so the `reenrol` hook
+is NOT run and no one-time proof or invitation is burned for a passing fault.
 
 **Superseded renewal.** `renew` and `upgrade` store their answer only while the store still holds the credential the
 request used. When another enrolment, renewal, block mark or `forget()` changed it meanwhile, nothing is overwritten and the
 call answers the local kind `superseded` (class `retry`, not `reenrol`: the device is healthy; use what is stored now,
 or end). A store write of this client still in flight counts as a change; a write by another tab or process between
 the read and the write is not noticed (the store has no compare-and-set).
+
+**Shared flights.** `enrol` and `renew` calls made while one runs get that one's answer. The flight belongs to the
+client, not to the caller that started it: it carries no caller's abort signal (each request is cut after `timeoutMs`),
+and every caller races only its own signal, so one caller's abort answers `aborted` to that caller only. `poll` races
+the `onBatch` handler against the caller's abort and the call budget `timeoutMs`: a handler that never settles does not
+hold the loop after an abort. `collectAll` runs `maxCalls` (1 to 1000), `maxMessages` and `maxBytes` through the same
+number validation as the other options (not a finite number gives the default). `invite` with a non-object option or a
+non-string role is `bad-argument`. `takeInviteReplies` never throws: a stored inbox of a wrong shape is read as far as it
+fits, and a clock that is not a finite number takes no reply and keeps the memory as it is (the per-sender limit is not
+reset); `planDay` answers the empty text for an unusable time, and `repeatBlocks` with a `today` that is no day reports
+nothing and keeps the plan.
 
 **Concurrent calls and the store.** Calls whose access the relay refuses as expired share one re-enrolment (`reenrol`
 hook): a call whose refusal arrives after the re-enrolment finished sees that the stored credential is no longer the one
@@ -641,7 +655,7 @@ signal; an answer that arrives after that is thrown away. The same holds for eve
 are each raced against the caller's abort signal and against the call's time budget. All store reads, the signer and the
 hooks of one public call share ONE budget of `timeoutMs` (the time they use up is added together, the time of requests and
 of retry pauses is not); a retry pause may last its own length plus `timeoutMs`. A step that is cut ends the whole call
-with `timeout` (or `aborted` when the caller's signal fired first, or `storage` / `key-missing` when the store or signer
+with `timeout` (or `aborted` when the caller's signal fired first, or `storage` / `signer-failed` when the store or signer
 itself fails), and no further step of that call runs. What an abandoned store call, signer or hook does later is not
 undone and not awaited: an abandoned write may still land (see "Late landing" below; the client does not compensate), and a re-enrolment hook that was cut keeps running for its
 own `timeoutMs` for the calls that share it (`reenrol` answers `timeout` for them). An enrolment whose store write was cut

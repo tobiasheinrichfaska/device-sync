@@ -9,7 +9,13 @@ import { signText, verifyText } from '../core/signature.ts';
 import { compareUtf8, isDeviceText } from '../core/secure.ts';
 import { KEY_BYTES, deriveKeyId } from './derive.ts';
 import { MAX_EPOCH, maxGrantChars, resolveGroupLimits, type GroupLimits } from './limits.ts';
-import { addKey, highestEpoch, preferredKey, type AddRefusal } from './state.ts';
+import {
+  addKey,
+  dropRemovedSigners,
+  highestEpoch,
+  preferredKey,
+  type AddRefusal,
+} from './state.ts';
 import {
   grantSigText,
   grantText,
@@ -212,13 +218,17 @@ export async function rotateGroup(
 ): Promise<
   (IssueResult & { readonly rotated?: RotateResult }) | { ok: false; reason: GroupRefusal }
 > {
-  const { appId, own, trust, state, random } = params;
+  const { appId, own, trust, random } = params;
+  let { state } = params;
   const lim = resolveGroupLimits(params.limits);
   if (!isDeviceText(own?.device) || !isSetText(state?.dataSet))
     return { ok: false, reason: 'bad-input' };
   if (trust.selfRemoved === true || trust.removed.includes(own.device)) {
     return { ok: false, reason: 'self-removed' };
   }
+  // A full state is not blocked by keys that only removed devices delivered (a compromised signer's planted
+  // epochs): they go first. Nothing else is dropped, so data under an honest removed device's key stays readable.
+  if (state.keys.length >= lim.maxKeys) state = dropRemovedSigners(state, trust);
   const epoch = highestEpoch(state) + 1;
   if (epoch > MAX_EPOCH) return { ok: false, reason: 'epoch-exhausted' };
   const recipients = trust.trusted.filter(
@@ -349,10 +359,11 @@ export type AcceptResult =
  * of a held key changes nothing.
  */
 export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
-  const { appId, own, trust, state, file } = params;
+  const { appId, own, trust, file } = params;
   const lim = resolveGroupLimits(params.limits);
-  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet))
+  if (!isDeviceText(own?.device) || !isSetText(params.state?.dataSet))
     return { ok: false, reason: 'bad-input' };
+  let state = params.state;
   const opened = await openPayload(appId, own, trust, file, lim, 'not-a-grant');
   if (!opened.ok) return opened;
   const grant = parseGrant(appId, opened.text, lim);
@@ -385,7 +396,19 @@ export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
     // The one authenticated identity of this grant: the signer (= the file's sender).
     signers: [opened.from],
   };
-  const added = addKey(state, key, lim);
+  // A key that only removed devices delivered and that is above the incoming epoch would shadow a grant a
+  // trusted device made after dropping it (see `rotateGroup`); a full state drops them all to make room.
+  if (!trust.removed.includes(own.device)) {
+    state = dropRemovedSigners(state, trust, grant.epoch + 1);
+  }
+  let added = addKey(state, key, lim);
+  if (
+    !added.ok &&
+    (added.reason === 'too-many-keys' || added.reason === 'epoch-full') &&
+    !trust.removed.includes(own.device)
+  ) {
+    added = addKey(dropRemovedSigners(state, trust), key, lim);
+  }
   if (!added.ok) return added;
   return { ok: true, state: added.state, key, change: added.change, from: opened.from };
 }

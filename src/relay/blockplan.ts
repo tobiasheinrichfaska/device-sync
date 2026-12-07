@@ -40,8 +40,11 @@ const isDay = (v: unknown): v is string =>
 const dayPlus = (day: string, days: number): string =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-/** The day (UTC) of a time in ms. */
-export const planDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+/** The day (UTC) of a time in ms; the empty text (not a day: every function here refuses it) for a time that is not usable (not finite, negative, beyond year 9999). Never throws. */
+export const planDay = (ms: number): string =>
+  typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= 253_402_300_799_999
+    ? new Date(ms).toISOString().slice(0, 10)
+    : '';
 
 /** The stored plan, strictly read: a damaged entry is dropped, never trusted; no device twice; bounded. Never throws. */
 export function readBlockPlan(raw: unknown): BlockPlanEntry[] {
@@ -91,7 +94,12 @@ export function dueBlocks(
   return cleanBlockPlan(plan, o.today)
     .filter((e) => o.start === true || e.last !== o.today)
     .sort((a, b) => (a.last ?? '').localeCompare(b.last ?? ''))
-    .slice(0, o.max ?? BLOCK_PLAN.perRound)
+    .slice(
+      0,
+      typeof o.max === 'number' && Number.isInteger(o.max) && o.max >= 0
+        ? o.max
+        : BLOCK_PLAN.perRound,
+    )
     .map((e) => e.device);
 }
 
@@ -113,6 +121,10 @@ export async function repeatBlocks(
   plan: readonly BlockPlanEntry[],
   o: { readonly today: string; readonly start?: boolean; readonly max?: number },
 ): Promise<{ readonly plan: BlockPlanEntry[]; readonly reported: number; readonly open: number }> {
+  // A `today` that is no day cannot say what is due or what ran out: nothing is reported, the plan is kept.
+  if (o === null || typeof o !== 'object' || !isDay(o.today)) {
+    return { plan: readBlockPlan(plan), reported: 0, open: 0 };
+  }
   let current = cleanBlockPlan(plan, o.today);
   let reported = 0;
   for (const device of dueBlocks(current, o)) {

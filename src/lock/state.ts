@@ -78,7 +78,13 @@ export interface LockState {
 }
 
 export type LockRefusal =
-  'bad-input' | 'bad-config' | 'time-went-back' | 'time-ahead' | 'too-many-sources' | 'not-a-state';
+  | 'bad-input'
+  | 'bad-config'
+  | 'time-went-back'
+  | 'time-ahead'
+  | 'time-stale'
+  | 'too-many-sources'
+  | 'not-a-state';
 
 export type LockResult =
   | { readonly ok: true; readonly state: LockState }
@@ -312,7 +318,7 @@ export type NotCounted =
   | 'clock-differs'
   | 'created-in-future';
 
-/** How far a server time may run ahead of the device clock's elapsed time since the last contact: one day (or `skewMs`). */
+/** How far a server time may run ahead of, or lag behind, the device clock's elapsed time since the last contact: one day (or `skewMs`). */
 export const REMOTE_AHEAD_MS = DAY_MS;
 
 /** How far ahead of the device clock a peer's `created` may be (or `skewMs`, when larger): 10 minutes. */
@@ -346,7 +352,7 @@ export interface ContactInfo {
  * `distinct`, for a file not newer than the last one, for a `remote` answer whose server time is not newer
  * than the last counted one (`old`: the same answer again renews nothing) and for a file whose clock differs
  * from the device's by more than `skewMs`. Refused: a `remote` time lower than the last one (an old answer
- * replayed, `time-went-back`) or more than a day ahead of what the device clock measured (`time-ahead`).
+ * replayed, `time-went-back`) or more than a day ahead of what the device clock measured (`time-ahead`) or more than that far behind it (`time-stale`, a genuine answer kept back and delivered late).
  */
 export function recordContact(
   state: LockState,
@@ -388,6 +394,12 @@ export function recordContact(
     // genuine answer `time-went-back` for good.
     const ahead = at - state.at - (eff - state.local);
     if (ahead > Math.max(state.skewMs, REMOTE_AHEAD_MS)) return { ok: false, reason: 'time-ahead' };
+    // The other way round: an answer whose server time lags behind what the device clock measured since the
+    // last contact by more than the same tolerance is an old genuine answer kept back and delivered late; it
+    // would renew the deadline for a whole period. A server clock that runs slow stays accepted up to that
+    // tolerance per contact.
+    if (-ahead > Math.max(state.skewMs, REMOTE_AHEAD_MS))
+      return { ok: false, reason: 'time-stale' };
   }
   if (
     (info.peer !== undefined && !isDeviceText(info.peer)) ||

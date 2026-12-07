@@ -80,7 +80,11 @@ Per envelope, in this order:
 7. every NEW change (those the replica does not hold) is judged by `readChanges`: signature against
    `keys` (`channelKeys(trust).keys`), the hash chain, `mayWrite` again for the author of EACH change, and the
    per-channel hooks of `judge(channel)` (`allowFinalDelete`, `quota`, `special`, `fieldRules`, `mayWrite`).
-   One false change drops the whole envelope: `bad-change` with the log's reason in `detail`. A change that
+   One false change drops the whole envelope: `bad-change` with the log's reason in `detail`. A refusal
+   `not-allowed` may depend on the state another envelope of the same call brings (a right granted in it), so
+   it waits first (`pending`, detail `not-allowed`) and is retried at the end of the call after the others are
+   merged; only if it is still refused it becomes `bad-change:not-allowed`. The same envelope twice in one call
+   is taken once (the second is `skipped`). A change that
    cannot be checked yet (`pending`) or a gap makes the envelope wait (`pending`, `held`);
 8. merged; the envelope is **taken** (`ChannelEntry`: id, day, channel, author, the author's stand, changes
    applied).
@@ -91,20 +95,20 @@ thenable, or answers anything but an object is **fail closed**: the envelope wai
 in `taken` (no receipt) and is tried again on the next call. An envelope that waits is not in `taken`, so no receipt
 covers it and carriers keep it.
 
-| Code                 | Where    | Meaning                                                                           |
-| -------------------- | -------- | --------------------------------------------------------------------------------- |
-| `unknown-author`     | waiting  | the author is not in the (checkable) device list yet                              |
-| `bad-signature`      | rejected | the envelope's signature does not verify (also: a forged claim of who wrote it)   |
-| `damaged`            | rejected | the content does not decrypt (changed in transit)                                 |
-| `key-mismatch`       | rejected | the key commitment does not match                                                 |
-| `bad-point`          | rejected | the envelope's ephemeral key is no point                                          |
-| `not-an-envelope`    | rejected | not an envelope of this app                                                       |
-| `author-not-allowed` | rejected | the role rule refuses the author for this channel                                 |
-| `bad-body`           | rejected | the content is no channel body                                                    |
-| `bad-change`         | rejected | a change failed (`detail`: the log's reason, e.g. `bad-signature`, `not-allowed`) |
-| `pending`            | waiting  | a change's author cannot be checked yet                                           |
-| `held`               | waiting  | a change waits for an earlier one (a gap)                                         |
-| `judge-failed`       | waiting  | the app's `judge(channel)` hook threw, was async or answered a non-object         |
+| Code                 | Where    | Meaning                                                                                   |
+| -------------------- | -------- | ----------------------------------------------------------------------------------------- |
+| `unknown-author`     | waiting  | the author is not in the (checkable) device list yet                                      |
+| `bad-signature`      | rejected | the envelope's signature does not verify (also: a forged claim of who wrote it)           |
+| `damaged`            | rejected | the content does not decrypt (changed in transit)                                         |
+| `key-mismatch`       | rejected | the key commitment does not match                                                         |
+| `bad-point`          | rejected | the envelope's ephemeral key is no point                                                  |
+| `not-an-envelope`    | rejected | not an envelope of this app                                                               |
+| `author-not-allowed` | rejected | the role rule refuses the author for this channel                                         |
+| `bad-body`           | rejected | the content is no channel body                                                            |
+| `bad-change`         | rejected | a change failed (`detail`: the log's reason, e.g. `bad-signature`, `not-allowed`)         |
+| `pending`            | waiting  | a change's author cannot be checked yet, or (`detail`) it waits for a deletion or a right |
+| `held`               | waiting  | a change waits for an earlier one (a gap)                                                 |
+| `judge-failed`       | waiting  | the app's `judge(channel)` hook threw, was async or answered a non-object                 |
 
 ### Receipts
 

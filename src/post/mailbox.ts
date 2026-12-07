@@ -50,9 +50,13 @@ export type AddResult =
     }
   | { readonly ok: false; readonly reason: MailboxRefusal };
 
-/** The calendar day `n` days after `day` (a day text that `isDay` accepted). */
+/** Last day `isDay` accepts: later days are clamped to it, never spelled `+010000-01-01`. */
+const LAST_DAY = '9999-12-31';
+
+/** The calendar day `n` days after `day` (a day text that `isDay` accepted), at most `9999-12-31`. */
 function plusDays(day: string, n: number): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  const text = new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString();
+  return text.startsWith('+') ? LAST_DAY : text.slice(0, 10);
 }
 
 /**
@@ -109,13 +113,16 @@ function update(
   if (incoming.length > lim.maxEnvelopes) return { ok: false, reason: 'too-many' };
   const dn = dayNumbers();
   const t = dn(today);
+  // What is held is dropped only when too old. Dated ahead is refused on intake only: a clock that is
+  // wrong (stepped back) must not destroy what was sealed or received in the days it lost.
+  const notExpired = (day: string): boolean => t - dn(day) < lim.postDays;
   const isCurrent = (day: string): boolean => {
     const age = t - dn(day);
     return age < lim.postDays && age >= -FUTURE_DAYS;
   };
-  const acks = (mailbox.acknowledged ?? []).filter((a) => isCurrent(a.day));
+  const acks = (mailbox.acknowledged ?? []).filter((a) => notExpired(a.day));
   const acked = new Set(acks.map((a) => a.id));
-  const kept = mailbox.items.filter((e) => isCurrent(e.day) && !acked.has(e.id));
+  const kept = mailbox.items.filter((e) => notExpired(e.day) && !acked.has(e.id));
   const present = new Set(mailbox.items.map((e) => e.id));
 
   const candidates: Envelope[] = [];
@@ -425,7 +432,12 @@ export function applyReceipts(
   if (fresh.length === 0 && dropped === 0) return { ok: true, mailbox: held, dropped, refused };
   let acknowledged: readonly Acknowledged[] = [...(held.acknowledged ?? []), ...fresh];
   if (acknowledged.length > lim.maxAcknowledged) {
-    acknowledged = newestFirst(acknowledged, (a) => a.day).slice(0, lim.maxAcknowledged);
+    // keep the newest days and, within a day, the last added: a fresh receipt is never the one forgotten;
+    // the kept ones stay in their stored order
+    const keep = new Set(
+      newestFirst([...acknowledged].reverse(), (a) => a.day).slice(0, lim.maxAcknowledged),
+    );
+    acknowledged = acknowledged.filter((a) => keep.has(a));
   }
   const next: Mailbox = {
     items: Object.freeze(items),

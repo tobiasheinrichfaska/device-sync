@@ -32,7 +32,11 @@ renew (`counted: false`, `old`), so replaying the last answer later buys no time
 time unit lose nothing: the first already renewed). A server time that runs ahead of what the device clock
 measured since the last contact by more than a day (or `skewMs`, when larger) is refused (`time-ahead`):
 otherwise one answer a year ahead, from a hostile or confused time source, would be remembered as the last
-time and every later genuine answer would be `time-went-back`. The first contact is measured from the
+time and every later genuine answer would be `time-went-back`. The same tolerance holds the other way: a server time
+that lags behind the device clock's elapsed time since the last contact by more than a day (or `skewMs`, when
+larger) is refused (`time-stale`), because a genuine old answer kept back by a network attacker or a thief would
+otherwise renew the deadline for a whole period. A slow server clock stays accepted up to that tolerance per
+contact; an answer delivered less than a day late can still be used (the delay is bounded by the tolerance). The first contact is measured from the
 enrolment time passed to `lockStart`, which the app must take from a source it believes. A device clock set back by
 more than that allowance while offline sees its next genuine answer refused (it stays locked by time: the safe
 direction). For kind `device` the contact time is the device clock (`at` equals `local`).
@@ -154,6 +158,7 @@ A clock reading may be fractional (`performance.timeOrigin + performance.now()`)
 | `bad-config`       | days out of range, `warnDays` above `maxDays`, unknown kind or option                  |
 | `time-went-back`   | a `remote` time lower than the last one                                                |
 | `time-ahead`       | a `remote` time more than a day (or `skewMs`) ahead of the device clock's elapsed time |
+| `time-stale`       | a `remote` time more than a day (or `skewMs`) behind the device clock's elapsed time   |
 | `too-many-sources` | an eighth source name                                                                  |
 | `not-an-order`     | text is not exactly an order of this app                                               |
 | `wrong-device`     | the order is for another device                                                        |

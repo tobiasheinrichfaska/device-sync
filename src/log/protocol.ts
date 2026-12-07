@@ -214,45 +214,174 @@ const recordKey = (c: Change): string => JSON.stringify([c.collection, c.id]);
  * Leaves out what must not be sent, and with it everything later of the same device (numbering is
  * gapless, a later change could not be applied without it): a change without signature (when
  * `requireSig`), and an erased change whose record's deletion is in `deleteKeys` (a deletion that
- * exists) but is not among what is sent. Repeats until stable, as leaving out a deletion leaves out
- * the erased changes of its record, and with them the later changes of their authors.
+ * exists) but is not among what is sent. The result is the largest set closed under these rules:
+ * leaving out a deletion leaves out the erased changes of its record, and with them the later changes
+ * of their authors, and so on.
+ *
+ * Linear (with a logarithm for the order of dependents): a worklist instead of repeated passes. Per
+ * device the first cut position moves only earlier; moving it removes its deletions (a record whose
+ * count of deletions falls to 0 cuts its erased changes) and may break the `knew` of later changes of
+ * other devices, found through a per-device index of dependents sorted by number. A crafted chain of
+ * erased changes and deletions used to cost one full pass per link (quadratic); the old passes are
+ * kept in `tests/log/prune.test.ts` as the reference this must equal.
  */
-function prune(
+export function pruneAnswer(
   list: readonly Change[],
   requireSig: boolean,
   deleteKeys: ReadonlySet<string>,
   vector: VersionVector,
   unsendable: (change: Change) => boolean = () => false,
 ): Change[] {
-  let sent = list;
-  for (;;) {
-    const present = new Set(sent.filter((c) => c.kind === 'delete').map(recordKey));
-    const cut = new Set<DeviceId>();
-    // The highest number of each device that is kept so far: what a receiver would hold by then.
-    const reach = new Map<DeviceId, number>();
-    const reachOf = (device: DeviceId): number =>
-      Math.max(seen(vector, device), reach.get(device) ?? 0);
-    const out: Change[] = [];
-    for (const change of list) {
-      if (cut.has(change.device)) continue;
-      const key = recordKey(change);
-      // A change whose `knew` names something that is not sent could not be applied: the receiver
-      // would hold it and nothing would be taken.
-      if (
-        (requireSig && !change.sig) ||
-        unsendable(change) ||
-        (change.kind === 'redacted' && deleteKeys.has(key) && !present.has(key)) ||
-        Object.entries(change.knew ?? {}).some(([device, n]) => n > reachOf(device))
-      ) {
-        cut.add(change.device);
+  const n = list.length;
+  // Changes of each device in list order; `at[i]` is the index of change i inside its device.
+  const byDevice = new Map<DeviceId, number[]>();
+  const at = new Array<number>(n);
+  for (let i = 0; i < n; i += 1) {
+    const device = list[i]!.device;
+    let positions = byDevice.get(device);
+    if (!positions) byDevice.set(device, (positions = []));
+    at[i] = positions.length;
+    positions.push(i);
+  }
+  const keys = list.map(recordKey);
+  // Index of the first cut change of each device (its length: nothing cut).
+  const cutIndex = new Map<DeviceId, number>();
+  for (const [device, positions] of byDevice) cutIndex.set(device, positions.length);
+  // Deletions that are still kept, per record, and the erased changes of the record.
+  const deletions = new Map<string, number>();
+  const erasedOf = new Map<string, number[]>();
+  for (let i = 0; i < n; i += 1) {
+    const change = list[i]!;
+    if (change.kind === 'delete') deletions.set(keys[i]!, (deletions.get(keys[i]!) ?? 0) + 1);
+    else if (change.kind === 'redacted' && deleteKeys.has(keys[i]!)) {
+      const erased = erasedOf.get(keys[i]!);
+      if (erased) erased.push(i);
+      else erasedOf.set(keys[i]!, [i]);
+    }
+  }
+  const deviceQueue: DeviceId[] = [];
+  const keyQueue: string[] = [];
+  const cutAt = (i: number): void => {
+    const change = list[i]!;
+    const device = change.device;
+    const positions = byDevice.get(device)!;
+    const old = cutIndex.get(device)!;
+    const index = at[i]!;
+    if (index >= old) return;
+    for (let j = index; j < old; j += 1) {
+      const gone = list[positions[j]!]!;
+      if (gone.kind !== 'delete') continue;
+      const key = keys[positions[j]!]!;
+      const left = deletions.get(key)! - 1;
+      deletions.set(key, left);
+      if (left === 0 && erasedOf.has(key)) keyQueue.push(key);
+    }
+    cutIndex.set(device, index);
+    deviceQueue.push(device);
+  };
+  // Dependents: changes whose `knew` names a number above what the receiver holds, per device named.
+  interface Dependent {
+    readonly at: number; // list position of the dependent
+    readonly number: number;
+  }
+  const dependents = new Map<DeviceId, Dependent[]>();
+  // Static rules first, as if nothing else were cut.
+  for (let i = 0; i < n; i += 1) {
+    const change = list[i]!;
+    if ((requireSig && !change.sig) || unsendable(change)) {
+      cutAt(i);
+      continue;
+    }
+    for (const [device, number] of Object.entries(change.knew ?? {})) {
+      const held = seen(vector, device);
+      if (number <= held) continue;
+      // The last kept change of that device before this one (all of them are kept for now).
+      const positions = byDevice.get(device);
+      let last = 0;
+      if (positions) {
+        let low = 0;
+        let high = positions.length;
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (positions[middle]! < i) low = middle + 1;
+          else high = middle;
+        }
+        if (low > 0) last = list[positions[low - 1]!]!.seq;
+      }
+      if (number > Math.max(held, last)) {
+        cutAt(i);
         continue;
       }
-      out.push(change);
-      reach.set(change.device, change.seq);
+      const entry = { at: i, number };
+      const own = dependents.get(device);
+      if (own) own.push(entry);
+      else dependents.set(device, [entry]);
     }
-    if (out.length === sent.length) return out;
-    sent = out;
   }
+  for (const key of erasedOf.keys()) if (!deletions.get(key)) keyQueue.push(key);
+  // Per device: dependents by number descending, a pointer over those whose number exceeds what
+  // the device still reaches, and a heap of those waiting (the device may yet be cut before them).
+  interface Watch {
+    readonly list: Dependent[];
+    next: number;
+    readonly heap: number[]; // list positions, max-heap
+  }
+  const watches = new Map<DeviceId, Watch>();
+  for (const [device, entries] of dependents) {
+    entries.sort((a, b) => b.number - a.number);
+    watches.set(device, { list: entries, next: 0, heap: [] });
+  }
+  const push = (heap: number[], value: number): void => {
+    heap.push(value);
+    let child = heap.length - 1;
+    while (child > 0) {
+      const parent = (child - 1) >> 1;
+      if (heap[parent]! >= heap[child]!) break;
+      [heap[parent], heap[child]] = [heap[child]!, heap[parent]!];
+      child = parent;
+    }
+  };
+  const pop = (heap: number[]): void => {
+    const last = heap.pop()!;
+    if (heap.length === 0) return;
+    heap[0] = last;
+    let parent = 0;
+    for (;;) {
+      const left = 2 * parent + 1;
+      const right = left + 1;
+      let top = parent;
+      if (left < heap.length && heap[left]! > heap[top]!) top = left;
+      if (right < heap.length && heap[right]! > heap[top]!) top = right;
+      if (top === parent) return;
+      [heap[parent], heap[top]] = [heap[top]!, heap[parent]!];
+      parent = top;
+    }
+  };
+  while (deviceQueue.length > 0 || keyQueue.length > 0) {
+    const key = keyQueue.pop();
+    if (key !== undefined) {
+      for (const i of erasedOf.get(key)!) cutAt(i);
+      continue;
+    }
+    const device = deviceQueue.pop()!;
+    const watch = watches.get(device);
+    if (!watch) continue;
+    const positions = byDevice.get(device)!;
+    const index = cutIndex.get(device)!;
+    const cutPosition = positions[index]!;
+    // What the receiver would hold of this device now: its own vector or the last kept change.
+    const reach = Math.max(seen(vector, device), index > 0 ? list[positions[index - 1]!]!.seq : 0);
+    while (watch.next < watch.list.length && watch.list[watch.next]!.number > reach) {
+      push(watch.heap, watch.list[watch.next]!.at);
+      watch.next += 1;
+    }
+    // A waiting dependent after the cut can no longer be applied.
+    while (watch.heap.length > 0 && watch.heap[0]! > cutPosition) {
+      cutAt(watch.heap[0]!);
+      pop(watch.heap);
+    }
+  }
+  return list.filter((change, i) => at[i]! < cutIndex.get(change.device)!);
 }
 
 /** An erased change whose record is not (finally) deleted here: only an approval rejection makes one. */
@@ -296,7 +425,13 @@ function answerFor(
     replica.base || rejected
       ? (change: Change): boolean => !servable(change) || rejected?.(change) === true
       : undefined;
-  const sendable = prune(missing, options.signedOnly !== false, deleteKeys, vector, unsendable);
+  const sendable = pruneAnswer(
+    missing,
+    options.signedOnly !== false,
+    deleteKeys,
+    vector,
+    unsendable,
+  );
   const withheld = missing.length - sendable.length;
   let size = 0;
   let count = 0;
@@ -306,7 +441,7 @@ function answerFor(
     count += 1;
   }
   if (count === sendable.length) return { changes: sendable, withheld, more: false };
-  let cut = prune(sendable.slice(0, count), false, deleteKeys, vector, unsendable);
+  let cut = pruneAnswer(sendable.slice(0, count), false, deleteKeys, vector, unsendable);
   if (cut.length === 0) {
     // The budget cut away every applicable change: take the shortest prefix that holds one (what an
     // applicable prefix holds only grows with its length, so a binary search finds it; `sendable`
@@ -315,11 +450,11 @@ function answerFor(
     let high = sendable.length;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if (prune(sendable.slice(0, middle), false, deleteKeys, vector, unsendable).length > 0)
+      if (pruneAnswer(sendable.slice(0, middle), false, deleteKeys, vector, unsendable).length > 0)
         high = middle;
       else low = middle + 1;
     }
-    cut = prune(sendable.slice(0, low), false, deleteKeys, vector, unsendable);
+    cut = pruneAnswer(sendable.slice(0, low), false, deleteKeys, vector, unsendable);
   }
   return { changes: cut, withheld, more: cut.length < sendable.length };
 }

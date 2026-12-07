@@ -272,6 +272,9 @@ const estimateFrames = (bytes: number, part: number): number =>
  * never throws on relay or peer input (a failure is a code in the report). The relay's failure of a
  * call does not end the step: what can be done without it is done.
  */
+/** Asks of the answerer's window this device leaves free (its own count may differ by a clock or delay). */
+const ASK_MARGIN = 2;
+
 export async function syncOnce(
   cfg: SyncConfig,
   state: SyncState,
@@ -1464,6 +1467,10 @@ async function run(
           ps.endedMs === undefined ||
           elapsed(now, ps.endedMs, lim.idleRoundMs);
         if (!due || backedOff) continue;
+        // keep this device's own asks below what the peer answers per window (the peer drops the rest
+        // silently and the round would stay open for `roundMs`); the ask is simply made a little later
+        ps.sent = ps.sent.filter((t) => !elapsed(now, t, lim.askWindowMs));
+        if (ps.sent.length >= Math.max(1, lim.maxAsksPerWindow - ASK_MARGIN)) continue;
         const started = startSession(ctx.replica);
         const id = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join('');
         const first = started.send[0];
@@ -1485,6 +1492,7 @@ async function run(
           seen: new Set(),
         };
         ps.round = round;
+        ps.sent.push(now);
         ps.lastAsk = id;
         ps.ahead = false;
         ps.again = false;

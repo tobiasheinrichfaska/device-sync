@@ -21,6 +21,7 @@ import {
   sha256,
 } from './secure.ts';
 import { base64url } from './encoding.ts';
+import { claimEphemeral, releaseEphemeral } from './ephemerals.ts';
 
 const utf8 = new TextEncoder();
 const AGREEMENT = { name: 'ECDH', namedCurve: 'P-256' } as const;
@@ -178,9 +179,6 @@ export interface EncryptedSession {
   open(text: unknown): Promise<OpenResult>;
 }
 
-/** Ephemeral keys that already opened a session: a second session on the same pair would repeat nonces. */
-const usedEphemerals = new WeakSet<CryptoKey>();
-
 /** A fresh ephemeral ECDH pair and the hello that carries its public point. */
 export async function createHello(
   device: string,
@@ -239,8 +237,7 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
   if (!peerStatic) return refuse('bad-peer-key');
 
   // Synchronously check-and-mark: two concurrent openings on one pair cannot both pass.
-  if (usedEphemerals.has(ephemeral.privateKey)) return refuse('ephemeral-reused');
-  usedEphemerals.add(ephemeral.privateKey);
+  if (!claimEphemeral(ephPublic)) return refuse('ephemeral-reused');
 
   let sendKey: CryptoKey;
   let receiveKey: CryptoKey;
@@ -270,7 +267,7 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
     receiveKey = await aesKey(ikm, salt, `${sessionMarker}|key|${field(peer.device)}`);
   } catch {
     // no session was made, no key was used: the pair stays usable
-    usedEphemerals.delete(ephemeral.privateKey);
+    releaseEphemeral(ephPublic);
     return refuse('crypto-failure');
   }
 

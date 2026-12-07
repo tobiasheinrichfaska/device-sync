@@ -136,7 +136,10 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     readonly problem: ChannelProblem;
     readonly entry: ChannelEntry;
     readonly changes: readonly Change[];
+    /** Refused only because of the state it was judged against (`not-allowed`): refused for good if the retry still refuses. */
+    readonly stateRefused?: boolean;
   }
+  const inCall = new Set<string>();
   const later: Later[] = [];
   // Hooks of the app: a throw (or a rejection) counts as "no".
   const knownId = (id: string): boolean => {
@@ -225,6 +228,12 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       skipped += 1;
       continue;
     }
+    // the same envelope twice in one call counts once (one receipt)
+    if (inCall.has(opened.id)) {
+      skipped += 1;
+      continue;
+    }
+    inCall.add(opened.id);
     const channel = opened.channel;
     if (!wanted(channel)) {
       skipped += 1;
@@ -252,11 +261,18 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       const first = judged.rejections[0];
       // An erased change whose deletion sits in another envelope is not a forgery: it waits for the
       // deletion (and the changes between), which the retry below judges together with it.
-      if (judged.rejections.every((r) => r.reason === 'redacted-without-deletion')) {
+      // A `not-allowed` may depend on the state another envelope of this call brings (a right granted in
+      // it): it waits for the joint retry below and is refused for good only if that still refuses it.
+      if (
+        judged.rejections.every(
+          (r) => r.reason === 'redacted-without-deletion' || r.reason === 'not-allowed',
+        )
+      ) {
+        const stateRefused = judged.rejections.some((r) => r.reason === 'not-allowed');
         const problem: ChannelProblem = {
           id: opened.id,
           code: 'pending',
-          detail: 'redacted-without-deletion',
+          detail: stateRefused ? 'not-allowed' : 'redacted-without-deletion',
         };
         waiting.push(problem);
         later.push({
@@ -270,6 +286,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
             applied: 0,
           },
           changes: body.changes,
+          ...(stateRefused ? { stateRefused } : {}),
         });
         continue;
       }
@@ -332,6 +349,22 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
         const keep = rest.filter(
           (w) => !w.changes.some((c) => bad.has(`${c.device}\u0000${c.seq}`)),
         );
+        // an envelope the retry still refuses as `not-allowed` is refused for good
+        for (const w of rest) {
+          if (keep.includes(w) || !w.stateRefused) continue;
+          const mine = new Set(w.changes.map((c) => `${c.device}\u0000${c.seq}`));
+          const first = judged.rejections.find((r) =>
+            mine.has(`${r.change.device}\u0000${r.change.seq}`),
+          );
+          if (first?.reason !== 'not-allowed') continue;
+          const at = waiting.indexOf(w.problem);
+          if (at >= 0) waiting.splice(at, 1);
+          rejected.push({
+            id: w.entry.id,
+            code: 'bad-change',
+            detail: first.detail ? `${first.reason}:${first.detail}` : first.reason,
+          });
+        }
         if (keep.length === rest.length) break;
         rest = keep;
         continue;

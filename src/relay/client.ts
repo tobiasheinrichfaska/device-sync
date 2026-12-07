@@ -147,7 +147,8 @@ export interface RelayClientOptions {
   /**
    * Revision 2: signs for this device (its key is certified by the relay). Without it the client
    * speaks version 1 and nothing else. A stored certificate whose key is not this signer's is of no
-   * use (`key-missing`, class `reenrol`).
+   * use (`key-missing`, class `reenrol`). A signer that throws or rejects, answers a signature that
+   * is not 64 bytes, or a clock that is no usable time is `signer-failed` (class `retry`): no re-enrolment.
    */
   readonly signer?: PossessionSigner;
   /** The names of the two headers of revision 2; default `DEFAULT_HEADER_NAMES`. */
@@ -258,7 +259,7 @@ const INVITATION =
 const REVISION = 2;
 const URGENCIES = ['very-low', 'low', 'normal', 'high'];
 /** Kinds after which nothing was stored or changed: safe to repeat even a drop or an enrolment. */
-const NOTHING_DONE = new Set(['rate-limited', 'relay-busy', 'body-too-slow']);
+const NOTHING_DONE = new Set(['rate-limited', 'relay-busy', 'body-too-slow', 'signer-failed']);
 
 const failure = (
   kind: string,
@@ -815,9 +816,11 @@ export class RelayClient {
             nowMs: numberFrom(() => this.o.clock()),
           }),
         );
-        if (!signed.ok) return this.cutOr(scope, 'key-missing', attempts);
+        if (!signed.ok) return this.cutOr(scope, 'signer-failed', attempts);
         const value = signed.v;
-        if (value === undefined) return local('key-missing', attempts);
+        // The signer threw, answered badly or the clock is no usable time: a local, passing failure. The
+        // device is not lost, so this is NOT `key-missing` (that would run the re-enrolment hook).
+        if (value === undefined) return local('signer-failed', attempts);
         headers[this.headerNames.possession] = value;
         headers[this.headerNames.version] = String(REVISION);
       } else if (spec.announce) {
@@ -1076,17 +1079,31 @@ export class RelayClient {
     if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
     // An enrolment that began before a `forget()` is never shared with a call after it: that one is
     // superseded and stores nothing, so the later call runs its own with its own proof.
-    if (this.enrolling && this.enrollingForgets === this.forgets) return this.enrolling;
-    const p: Promise<RelayResult<EnrolValue>> = this.doEnrol(
-      how,
-      signalOf(opts),
-      this.forgets,
-    ).finally(() => {
-      if (this.enrolling === p) this.enrolling = undefined;
-    });
-    this.enrolling = p;
-    this.enrollingForgets = this.forgets;
-    return p;
+    // The flight belongs to the client, not to the caller that started it: it runs without any caller's
+    // signal (each request is still cut after `timeoutMs`), and every caller races only its own abort.
+    let flight = this.enrolling;
+    if (!flight || this.enrollingForgets !== this.forgets) {
+      const p: Promise<RelayResult<EnrolValue>> = this.doEnrol(
+        how,
+        undefined,
+        this.forgets,
+      ).finally(() => {
+        if (this.enrolling === p) this.enrolling = undefined;
+      });
+      this.enrolling = p;
+      this.enrollingForgets = this.forgets;
+      flight = p;
+    }
+    return this.detach(flight, signalOf(opts));
+  }
+
+  /** What one caller of a shared flight gets: the flight's answer, or `aborted` when its own signal fires first. */
+  private async detach<V>(
+    flight: Promise<RelayResult<V>>,
+    signal: AbortSignal | undefined,
+  ): Promise<RelayResult<V>> {
+    const r = await this.untilAborted(flight, signal);
+    return r === 'aborted' ? local('aborted') : r;
   }
 
   /** The member, the text and what the way allows; undefined when the argument is not shaped as the protocol says. */
@@ -1330,12 +1347,16 @@ export class RelayClient {
     opts: { signal?: AbortSignal } = {},
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
     if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
-    if (this.renewing) return this.renewing;
-    const p = this.doRenew(signalOf(opts)).finally(() => {
-      this.renewing = undefined;
-    });
-    this.renewing = p;
-    return p;
+    // Shared flight without any caller's signal (see `enrol`): one caller's abort detaches only that caller.
+    let flight = this.renewing;
+    if (!flight) {
+      const p = this.doRenew(undefined).finally(() => {
+        if (this.renewing === p) this.renewing = undefined;
+      });
+      this.renewing = p;
+      flight = p;
+    }
+    return this.detach(flight, signalOf(opts));
   }
 
   /**
@@ -1530,7 +1551,10 @@ export class RelayClient {
    * the inviter's role does not allow (`role-not-allowed`).
    */
   invite(opts: { signal?: AbortSignal; role?: string } = {}): Promise<RelayResult<InviteAnswer>> {
-    if (opts.role !== undefined && !RELAY_ROLE.test(opts.role)) {
+    if (opts === null || typeof opts !== 'object' || badSignal(opts)) {
+      return Promise.resolve(local('bad-argument'));
+    }
+    if (opts.role !== undefined && (typeof opts.role !== 'string' || !RELAY_ROLE.test(opts.role))) {
       return Promise.resolve(local('bad-argument'));
     }
     return this.call({
@@ -1713,9 +1737,9 @@ export class RelayClient {
    */
   async collectAll(opts: CollectAllOptions = {}): Promise<RelayResult<CollectAllValue>> {
     if (opts === null || typeof opts !== 'object' || badSignal(opts)) return local('bad-argument');
-    const maxCalls = Math.max(1, opts.maxCalls ?? 10);
-    const maxMessages = opts.maxMessages ?? 500;
-    const maxBytes = opts.maxBytes ?? 8 * 1_048_576;
+    const maxCalls = Math.floor(numberOption(opts.maxCalls, 10, 1, 1_000));
+    const maxMessages = numberOption(opts.maxMessages, 500, 1, Number.MAX_SAFE_INTEGER);
+    const maxBytes = numberOption(opts.maxBytes, 8 * 1_048_576, 1, Number.MAX_SAFE_INTEGER);
     const messages: CollectedMessage[] = [];
     let bytes = 0;
     let present: readonly string[] = [];
@@ -1815,11 +1839,10 @@ export class RelayClient {
       let wait: number;
       if (r.ok) {
         failures = 0;
-        try {
-          await onBatch(r.value);
-        } catch {
-          // A handler that fails does not stop the loop; the messages are the handler's to keep.
-        }
+        // A handler that fails does not stop the loop; the messages are the handler's to keep. One that
+        // never settles is cut by the abort and by the time budget (`timeoutMs`), like every other step.
+        const handled = await this.step(newScope(opts.signal), async () => onBatch(r.value));
+        if (!handled.ok && opts.signal.aborted) return local('aborted');
         let busy = false;
         try {
           const answer: unknown = opts.busy?.();

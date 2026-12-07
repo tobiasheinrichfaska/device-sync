@@ -54,6 +54,8 @@ function isNormalUrl(v: string): boolean {
       return u.origin === 'https://scope.invalid' && u.pathname + u.search === v;
     }
     const u = new URL(v);
+    // No empty host label (a trailing dot, `a..b`), as `vapidAudience` refuses it.
+    if (u.hostname.split('.').some((label) => label.length === 0)) return false;
     return (
       u.protocol === 'https:' &&
       u.username === '' &&

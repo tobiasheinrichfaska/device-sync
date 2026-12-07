@@ -264,7 +264,7 @@ hidden behind a causal hold). A key source whose answer depends on the replica f
 changes that count is the greatest set consistent with itself; it is found with one linear pass over
 the dependencies (an erased change whose record has no deletion that can still apply is dropped, which
 opens a gap that kills the later deletions of its author, and so on) and a few merges, so a chain of
-erased changes that each need the next one costs linear time (`tests/log/review4.test.ts`, N6).
+erased changes that each need the next one costs linear time (`tests/log/review4.test.ts`, N6). The sender's choice of what to leave out (an erased change whose deletion is not sent, and everything later of its author; a `knew` that names something not sent) is linear as well, also for a chain of such cuts (`tests/log/prune.test.ts`).
 
 **Verdicts.** `checked`: taken. `pending`: neither taken nor forwarded, it comes again. `false`:
 forgery. `readChanges` judges the batch (`admit`, then `settle`, which repeats while taken changes
@@ -869,7 +869,7 @@ session is made).
 | 12  | `peer.dh` equals the own static point                                                                             | `same-key`           |
 | 13  | the peer's ephemeral point is not on the curve (checked BEFORE the peer's static point)                           | `bad-point`          |
 | 14  | the peer's static point is not on the curve                                                                       | `bad-peer-key`       |
-| 15  | the ephemeral private key already opened a session in this process                                                | `ephemeral-reused`   |
+| 15  | the ephemeral pair (its public point) already opened a session in this process                                    | `ephemeral-reused`   |
 | 16  | a derivation step throws (the pair is released again)                                                             | `crypto-failure`     |
 
 So `bad-own` and `own-hello-mismatch` can come from rows 1, 9 to 11 (the key reads), not only from the
@@ -981,7 +981,8 @@ Not protected:
   direction; then open a new session.
 - **State is in memory only.** The counters are the nonces: never restore a session from storage with an
   older counter (it would repeat nonces). After a restart make new hellos. The "one pair, one session" guard
-  is per process; the caller must never keep an ephemeral pair across a restart.
+  is per process, keyed by the ephemeral public point (a structured clone of the same pair is refused too) and
+  bounded (the oldest 100 000 entries are forgotten); the caller must never keep an ephemeral pair across a restart.
 - **No deniability claim and no signatures**: the peer has the same keys and could have made any message
   itself; nobody else can be convinced who wrote one. A cloned device (the same keys on two devices) is not
   detected here.
@@ -1080,7 +1081,7 @@ text with `node:crypto` (`tests/core/envelope-reference.ts`). The common rules o
 (primitives, length-prefixed fields, device ids, points, one spelling, refusals are codes) hold here too.
 
 The envelope's own markers (`envelope`, `envid`, `envsig`, the header, slot and commitment texts) carry the
-version `:3` since the key commitment `kc` was added (`ENVELOPE_VERSION`); the markers of the mailbox and the
+version `:3` since the key commitment `kc` was added (`ENVELOPE_VERSION`; the content's additional data was widened by the slot digest while the version stayed `:3`, at 0.0.0 before any release: an envelope made with the header alone as additional data is `damaged`); the markers of the mailbox and the
 exchange (`post`, `postday`, `postbox`, `poststand`) stay at `:2`. An envelope of version 2 is not an envelope.
 
 ## Envelope
@@ -1153,7 +1154,15 @@ twice is one reader. Steps:
    last element down, `j = u32(bytes[4i .. 4i+4]) mod (i + 1)`, big endian; the modulo bias is below
    2^-26 per step).
 5. `kc` = SHA-256(`<appId>-envelope:3|commit|<header text>|` followed by `CK`), base64url.
-6. `ct` = AES-256-GCM(`CK`, `iv`, additional data = the header text, the inside text below).
+6. `ct` = AES-256-GCM(`CK`, `iv`, additional data = the header text, `|`, and the **slot digest**, the inside
+   text below). The slot digest is the base64url SHA-256 of the UTF-8 text
+   `<appId>-envelope:3|slots|<number of slots>|<n>:<slot 1>|<n>:<slot 2>|...` over the slots in WIRE order
+   (after the shuffle). This binds the whole slot list to the content: a carrier without keys that
+   overwrites one slot with random bytes (or adds, drops or reorders slots) and recomputes the id makes
+   the content `damaged` for every reader whose own slot is untouched, so it cannot mint valid copies of
+   one envelope under new ids. (The reader whose slot was overwritten gets `not-for-me`.) What stays: a
+   carrier can still repeat or drop an envelope unchanged, and a READER can seal what it read again
+   under a new id; apps dedupe on content where that matters.
 7. Compute `id`, write the text, refuse it with `too-large` if it is longer than `maxEnvelopeBytes`.
 
 Making is refused with a code, changing nothing: `bad-author` (device id unusable, or the signing key is not an ECDSA private key that can sign),
@@ -1212,7 +1221,7 @@ the curve), `not-for-me` (no slot opens with this device's key: the answer for e
 an envelope whose day or ephemeral key was changed), `key-mismatch` (a slot opened, but not one holds the
 key that `kc` commits to: the author wrapped another key for this reader; nothing was decrypted),
 `damaged` (the slot with the committed key opened but the content does not
-decrypt or its inside is not exactly the spelling above), `unknown-author` (`authorKey` gave nothing, a
+decrypt, also when any slot of the list was changed, or its inside is not exactly the spelling above), `unknown-author` (`authorKey` gave nothing, a
 point that is not on the curve, or threw), `bad-signature`.
 
 Cost of an envelope that is **not for this device**: one point check, one ECDH, one HKDF derivation and at
@@ -1304,7 +1313,7 @@ not: clocks differ). `addEnvelopes(mailbox, incoming, today, { from })` works in
 
 1. refuse with a code, changing nothing: `bad-day` (today is not a day), `bad-supplier` (`from` is not a
    device id), `bad-input` (`incoming` is not a list), `too-many` (more than `maxEnvelopes` in one call);
-2. drop what is too old or acknowledged from the mailbox (and acknowledgements older than `postDays`);
+2. drop what is too old or acknowledged from the mailbox (and acknowledgements older than `postDays`); what is dated AHEAD is never dropped here (a clock that is wrong must not destroy what was sealed or received: the ahead-limit applies to incoming envelopes only, so a held item dated three days ahead stays until it expires);
 3. for each incoming envelope: skip it if its id is already there or acknowledged, or its day is not
    carried; count it as `invalid` if it is not an envelope of this app with exactly that id and day (an
    object this package made or read is trusted, but only within the limits of this call: its size and its
@@ -1332,9 +1341,9 @@ A receipt is `{ by, ids }`: the device `by` took these envelopes in. The package
 acknowledge: `applyReceipts(mailbox, receipts, mayAcknowledge, today)` asks the app's predicate once per
 `by` (a predicate that throws, or does not answer `true`, means no) and drops only what an allowed receipt
 covers. Receipts that are malformed or not allowed are ignored and counted (`refused`). The covered ids
-are remembered in `acknowledged` (with the envelope's day, or two days after today (`FUTURE_DAYS`) for an id not held, so the memory outlives an envelope that arrives later with a day up to two days ahead) so that a neighbour
+are remembered in `acknowledged` (with the envelope's day, or two days after today (`FUTURE_DAYS`, never later than `9999-12-31`) for an id not held, so the memory outlives an envelope that arrives later with a day up to two days ahead) so that a neighbour
 that still holds the envelope cannot hand it back; the memory is capped by `maxAcknowledged` (newest days
-stay) and forgotten with its day after `postDays`. At most `maxReceipts` receipts of at most
+stay, and within a day the most recently added: a fresh receipt is never the one forgotten) and forgotten with its day after `postDays`. At most `maxReceipts` receipts of at most
 `maxReceiptIds` ids each per call (`too-many` otherwise). A receipt cannot do more than its signer may: the
 app checks the signature and the right before it passes the receipt on. A compromised device that is
 allowed to acknowledge can make carriers drop envelopes early (a denial of service, nothing more).
@@ -1419,8 +1428,8 @@ one-id messages costs a linear amount, and the memory per session is bounded.
 | `pieceChars`      | 12 000 characters | A message is cut at this; one envelope may exceed it alone    |
 | `maxTheirIds`     | 4 000 ids         | Most ids the other side may announce in one session           |
 
-plus `maxEnvelopeBytes` and `maxFans` from the envelope. `resolvePostLimits` takes a partial override of
-own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below 1028) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per `today`: when the `today` passed in changes (also when the clock steps BACK to an earlier day) the count of that day starts again, so a clock moved back and forth gives a neighbour a fresh quota. Where several apps share one
+plus `maxEnvelopeBytes` and `maxFans` from the envelope. `postStep`'s `maxSend` (not a wire member) must be a non-negative safe integer; anything else (NaN, negative, fractional, Infinity) sends nothing. `resolvePostLimits` takes a partial override of
+own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below 1028) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per record of the latest day seen: a later `today` starts a fresh count, a clock stepped back keeps counting in the same record (no fresh quota). Where several apps share one
 mailbox store, the app id keeps them apart: ids, check values and every message carry it.
 
 ### What the mailbox protects, and what it does not

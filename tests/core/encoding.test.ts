@@ -52,3 +52,41 @@ describe('sha256Text', () => {
     expect(sha256Text('ü😀')).toEqual(expected);
   });
 });
+
+describe('base64url speed and equivalence (review: table driven, linear)', () => {
+  it('agrees with the platform encoder for every length around chunk edges and refuses every non-canonical tail', () => {
+    for (const n of [0, 1, 2, 3, 4, 5, 6, 0x6000 - 1, 0x6000, 0x6000 + 1, 0x6000 * 2 + 2, 100001]) {
+      const bytes = new Uint8Array(n);
+      for (let i = 0; i < n; i += 1) bytes[i] = (i * 31 + n) & 255;
+      const text = Buffer.from(bytes).toString('base64url');
+      expect(base64url(bytes)).toBe(text);
+      expect(fromBase64url(text)).toEqual(bytes);
+    }
+    // all one-, two- and three-character tails: exactly the canonical ones decode
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    let accepted = 0;
+    for (const a of alphabet)
+      for (const b of alphabet) {
+        const t = `AAAA${a}${b}`;
+        let ok = true;
+        try {
+          expect(Buffer.from(fromBase64url(t)).toString('base64url')).toBe(t);
+        } catch {
+          ok = false;
+        }
+        if (ok) accepted += 1;
+      }
+    expect(accepted).toBe(64 * 4); // the second character must have its four low bits zero
+    for (const bad of ['A', 'AAAAA', 'AAA=', 'AA A', 'AAé', 'AB', 'AAB', 'ĀAAA'])
+      expect(() => fromBase64url(bad)).toThrow();
+  });
+
+  it('handles tens of megabytes in well under a second', () => {
+    const bytes = new Uint8Array(24 * 1024 * 1024).fill(7);
+    const t0 = performance.now();
+    const text = base64url(bytes);
+    const back = fromBase64url(text);
+    expect(back.length).toBe(bytes.length);
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+});

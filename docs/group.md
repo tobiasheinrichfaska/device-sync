@@ -109,7 +109,7 @@ function of the keys a device holds:
    refused first delivery is lost, so the author label of one key can differ between devices. The label
    only breaks ties in `preferredKey` (every held key stays readable). One compromised signer can still
    spend up to 10 slots in every epoch up to `maxEpochJump` above the highest one held and so fill
-   `maxKeys` (64): that is an availability attack answered by `pruneGroup` and removal, not
+   `maxKeys` (64): that is an availability attack answered by removal (the keys only removed signers delivered are dropped, `dropRemovedSigners`) and `pruneGroup`, not
    a secrecy one. A forwarder that passes on more than 8 keys of one epoch will see the ninth refused by a
    receiver as `epoch-full`; another holder passes the rest on. A stored state needs no signers (a state written before they existed reads, its
    keys count for no signer); a signer over its total cap (2 + 8 in one epoch), an empty or unsorted `signers` list, or one key twice
@@ -139,8 +139,16 @@ raises the `floor` and never drops the highest epoch. A grant below the floor is
 (`below-floor`), so a replayed old grant cannot bring a pruned key back. The package does not prune by
 itself: only the app knows when everything it keeps was re-encrypted under a newer epoch (the usual
 moment) or may be lost. `maxKeys` (64) bounds the state; a full state refuses new keys
-(`too-many-keys`) until the app prunes. A rotation into a full state answers `prune-first`: the app
-must `pruneGroup` and rotate again (a removal is not answered until it does). A key (epoch, key id) is held
+(`too-many-keys`) until the app prunes. A rotation into a full state first drops the keys that
+only removed devices delivered (`dropRemovedSigners(state, trust)`: every recorded signer of the key is
+removed; the claimed author is not asked; it may drop the highest epoch and keeps the floor), so one
+compromised signer that planted keys at high epochs (two per epoch, each up to `maxEpochJump` above the last)
+cannot make a full state block the rotation after its removal; only when that frees nothing does it answer
+`prune-first`: the app must `pruneGroup` and rotate again. `acceptGrant` does the same when the state is full,
+and drops such keys that sit above the incoming epoch (they would shadow a grant a trusted device made
+after dropping them). Nothing else is dropped without being asked, so data under an honest removed device's
+key stays readable; data readable only under a dropped planted key is lost (whoever planted it could read it
+anyway). An app may call `dropRemovedSigners` itself after a removal. A key (epoch, key id) is held
 as one entry only: a copy under another author (the author is the forwarder's claim) is merged into it, the
 author label becomes the lowest in UTF-8 order and the audiences and signers are united, so a
 forwarder cannot fill an epoch with invented authors (see rule 2 for what holds under attack).
@@ -378,7 +386,7 @@ this data set; (9) the author is not removed; (10) author, sender and this devic
 | `not-in-audience`                                                           | author, sender or this device is missing from the audience                                                                                                                                                                               |
 | `below-floor`, `epoch-jump`, `epoch-full`, `too-many-keys`, `audience-full` | the state refuses the key (see Limits and Retention)                                                                                                                                                                                     |
 | `not-needed`, `not-lead`                                                    | `rotateAfterRemoval` (sync driver): `not-needed` when the current key was given to no removed device (`grantToMissing`: no trusted device is missing it); `not-lead` when another trusted holder has the lower id and `force` is not set |
-| `prune-first`                                                               | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing is evicted, call `pruneGroup` and rotate again                                                                                                                |
+| `prune-first`                                                               | `rotateGroup` found the state full (`too-many-keys`/`epoch-full`); nothing else is evicted (keys of removed signers were already dropped), call `pruneGroup` and rotate again                                                            |
 
 `decryptGroup` answers `not-group-data`, `wrong-data-set`, `unknown-key` (with `epoch` and `kid`),
 `cannot-open` and `bad-input`; `encryptGroup` answers `no-key`, `bad-input`, `too-large`, `bad-random`

@@ -111,6 +111,8 @@ export const LOCAL_KINDS = {
   superseded: { class: 'retry', retryAfterMs: 0 },
   /** A certificate is stored but the device key that signs for it is missing, unusable or another key: the device is lost, enrol again. */
   'key-missing': { class: 'reenrol', retryAfterMs: null },
+  /** The signer threw or rejected, answered a signature that is not 64 bytes, or the clock is no usable time (before 1970-01-01T00:00:01Z): nothing was sent. Passing and local; the device identity is intact, so no re-enrolment (a one-time proof or invitation is never burned for it). */
+  'signer-failed': { class: 'retry', retryAfterMs: 2_000 },
   /** This device was told it is blocked (the blocked mark is stored): it does not enrol itself back. Forget the mark to start again. */
   'blocked-mark': { class: 'fatal', retryAfterMs: null },
   /** The credential store refused to read or write. */

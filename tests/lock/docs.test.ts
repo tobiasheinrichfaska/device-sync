@@ -18,6 +18,7 @@ const REFUSALS: Record<LockRefusal | OrderRefusal, true> = {
   'bad-config': true,
   'time-went-back': true,
   'time-ahead': true,
+  'time-stale': true,
   'too-many-sources': true,
   'not-a-state': true,
   'not-an-order': true,

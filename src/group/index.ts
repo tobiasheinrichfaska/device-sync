@@ -2,6 +2,7 @@ export { GROUP_LIMITS, MAX_CONTEXT_CHARS, MAX_EPOCH, resolveGroupLimits } from '
 export type { GroupLimits } from './limits.ts';
 export {
   addKey as addGroupKey,
+  dropRemovedSigners,
   emptyGroupState,
   findKey as findGroupKey,
   highestEpoch,

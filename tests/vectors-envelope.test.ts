@@ -17,7 +17,7 @@ import {
   importPublicKey,
   type Envelope,
 } from '../src/index.ts';
-import { refHeader, refSigned } from './core/envelope-reference.ts';
+import { refContentAad, refHeader, refSigned } from './core/envelope-reference.ts';
 import { refOpen } from './core/envelope-reference.ts';
 import type { PrivateJwk } from './core/reference.ts';
 import { pairFromJwk } from './core/secure-helpers.ts';
@@ -42,6 +42,8 @@ interface EnvelopeVectors {
   slotInfo: string;
   commitmentPrefix: string;
   commitmentHex: string;
+  slotsDigestText: string;
+  contentAad: string;
   readers: {
     agreementPrivateJwk: PrivateJwk;
     agreementPoint: string;
@@ -110,6 +112,15 @@ describe('envelope vectors', () => {
       expect(hash.toString('hex')).toBe(v.commitmentHex);
       expect(base64url(hash)).toBe(parts.kc);
     }
+  });
+
+  it('the content is bound to the whole slot list: its additional data is the header and the digest of the slots', () => {
+    const parts = JSON.parse(v.envelope) as { k: string[] };
+    expect(v.slotsDigestText).toBe(
+      `demo-envelope:3|slots|${parts.k.length}|${parts.k.map(field).join('|')}`,
+    );
+    expect(v.contentAad).toBe(`${v.headerText}|${sha(v.slotsDigestText).toString('base64url')}`);
+    expect(refContentAad(v.appId, v.headerText, parts.k)).toBe(v.contentAad);
   });
 
   it('the inside and the author signature are what the document says', async () => {

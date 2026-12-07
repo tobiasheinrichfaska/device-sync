@@ -2,6 +2,11 @@
 
 ## 0.0.0 (unreleased)
 
+- relay: a signer that throws or rejects, a signature of the wrong size or an unusable clock is the local kind `signer-failed` (class `retry`) instead of `key-missing`, so the `reenrol` hook no longer burns a one-time proof for a passing fault; `enrol`/`renew` shared flights no longer carry the first caller's abort; `poll` ends on abort when `onBatch` never settles; `invite`, `collectAll` options, `takeInviteReplies`, `planDay` and `repeatBlocks` validate their arguments and never throw
+- sync: an asker keeps its asks to one peer below the answerer's `maxAsksPerWindow` (margin 2), so busy honest devices no longer lose rounds to silent `ask-rate-limited` drops; channel: `openChannel` retries an order-dependent `not-allowed` after the other envelopes of the call are merged and takes the same envelope once per call
+- core/post (round 6): the "one pair, one session" guard is keyed by the ephemeral public point in a bounded process-wide set (a `structuredClone` of the same private key is refused as `ephemeral-reused`; `src/core/ephemerals.ts`); the envelope content is now bound to the whole slot list (AES-GCM additional data = header, `|`, SHA-256 digest of the slots in wire order; format change at 0.0.0, version marker stays `:3`, vectors `envelope.json` and `envelope-random.json` regenerated, reference updated), so a keyless carrier overwriting, adding, dropping or reordering a slot gets `damaged` for every untouched reader instead of a valid copy under a new id; `base64url`/`fromBase64url` are table driven and linear (32 MiB in about 0.1 to 0.2 s instead of 4 to 6 s, same strictness); `applyReceipts` cap keeps the freshest acknowledgements; `pruneMailbox`/`postStart` no longer drop held items dated ahead (a wrong clock is not destructive, intake still refuses them); an acknowledgement day is clamped to `9999-12-31`; an unusable `postStep` `maxSend` sends nothing; wire-format doc: a clock step-back does not restart the supplier quota
+- lock: a `remote` answer whose server time lags more than a day (or `skewMs`) behind the device clock's elapsed time since the last contact is refused as `time-stale` (a kept-back genuine answer no longer renews the deadline); group: `dropRemovedSigners` drops keys only removed devices delivered, `rotateGroup` and `acceptGrant` use it when the state is full (a compromised signer's planted epochs no longer block the rotation after its removal); browser: a pending media start ended by `stop()` is `stopped` also when the browser refuses, a non-stream answer is `failed`; push: the service worker template refuses a host with an empty label
+
 Not published to npm and not security-reviewed by a human. First extraction of the shared
 device-to-device sync technology. Layers:
 
@@ -22,6 +27,11 @@ device-to-device sync technology. Layers:
 
 Anything built against an earlier checkout must be checked against these.
 
+- **Log exchange:** the answer to a stand (`prune` in `src/log/protocol.ts`, now exported as `pruneAnswer`) cuts a
+  chain of erased changes and deletions in linear time (a worklist with per-record deletion counts and a
+  per-device cut position) instead of one full pass per link (8000 crafted changes: seconds before, tens of
+  milliseconds now); which changes are sent is unchanged (`tests/log/prune.test.ts` compares it with the old
+  passes on 30000 random logs).
 - **Relay client:** every awaited external step of a public call (`store.get`/`set`/`remove`, the signer's
   `sign`, the `reenrol` and `onBlocked` hooks, a custom `sleep`) is raced against the caller's abort signal and
   one shared budget of `timeoutMs` per call, so a step that never settles ends the call with `timeout`,

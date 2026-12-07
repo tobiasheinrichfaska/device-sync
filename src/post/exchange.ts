@@ -202,7 +202,8 @@ export function postStep(params: {
   readonly limits?: Partial<PostLimits>;
   /**
    * Most envelopes this step sends (the newest of those the other lacks; the rest waits for the
-   * next exchange, which finds it still lacking). Default: all of them. Not a wire member.
+   * next exchange, which finds it still lacking). Default: all of them. A value that is not a non-negative safe
+   * integer (NaN, negative, fractional, Infinity) sends nothing (fail closed). Not a wire member.
    */
   readonly maxSend?: number;
 }): PostStepResult {
@@ -245,8 +246,11 @@ export function postStep(params: {
     const theirs = new Set<string>();
     for (let link = theirIds; link; link = link.prev) for (const id of link.ids) theirs.add(id);
     let lacking = mailbox.items.filter((e) => session.differing?.has(e.day) && !theirs.has(e.id));
-    const cap = params.maxSend;
-    if (cap !== undefined && Number.isSafeInteger(cap) && cap >= 0 && lacking.length > cap) {
+    // an unusable cap (NaN, negative, fractional, Infinity, not a number) fails closed: nothing is sent
+    const given = params.maxSend;
+    const cap =
+      given === undefined ? undefined : Number.isSafeInteger(given) && given >= 0 ? given : 0;
+    if (cap !== undefined && lacking.length > cap) {
       // the mailbox is in arrival order, not day order: order by day (ISO days sort as text; the sort is
       // stable, so arrival order decides within a day) and keep the newest `cap` days' envelopes
       lacking =

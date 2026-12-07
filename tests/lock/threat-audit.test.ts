@@ -76,15 +76,20 @@ describe('an unreadable lock state counts as locked and never throws', () => {
 describe('a replayed server answer renews nothing', () => {
   it('the same server time again does not move the deadline', () => {
     let s = start(SERVER, 0, 0);
-    const r1 = recordLockContact(s, 'server', 5_000, 5 * DAY_MS);
+    const r1 = recordLockContact(s, 'server', 5 * DAY_MS + 5_000, 5 * DAY_MS);
     if (!r1.ok) throw new Error(r1.reason);
     expect(r1.counted).toBe(true);
     s = r1.state;
     // replay of that same answer at day 14: old code renewed here
-    const r2 = recordLockContact(s, 'server', 5_000, 14 * DAY_MS);
+    const r2 = recordLockContact(s, 'server', 5 * DAY_MS + 5_000, 5.5 * DAY_MS);
     expect(r2).toMatchObject({ ok: true, counted: false, why: 'old' });
     if (r2.ok) expect(r2.state.local).toBe(5 * DAY_MS);
-    expect(lockStatus(r2.ok ? r2.state : s, 16 * DAY_MS).status).toBe('locked');
+    // much later it is refused outright as stale
+    expect(recordLockContact(s, 'server', 5 * DAY_MS + 5_000, 14 * DAY_MS)).toEqual({
+      ok: false,
+      reason: 'time-stale',
+    });
+    expect(lockStatus(s, 16 * DAY_MS).status).toBe('locked');
   });
   it('a newer answer still counts, an older one is still refused', () => {
     const s = start(SERVER, 1000, 1000);
@@ -113,5 +118,30 @@ describe('a far-ahead server time cannot pin the lock', () => {
     });
     const wide = start({ ...SERVER, skewMs: 5 * DAY_MS }, 0, 0);
     expect(recordLockContact(wide, 'server', 7 * DAY_MS, 2 * DAY_MS).ok).toBe(true);
+  });
+});
+
+describe('a stale genuine server answer cannot renew the deadline', () => {
+  it('an answer a day of server time behind 9.9 days of device time is time-stale', () => {
+    const s = start(SERVER, 0, 0);
+    expect(recordLockContact(s, 'server', 1 * DAY_MS, 9.9 * DAY_MS)).toEqual({
+      ok: false,
+      reason: 'time-stale',
+    });
+  });
+  it('boundary: exactly a day behind is accepted, one unit more is refused; skewMs widens it', () => {
+    const s = start(SERVER, 0, 0);
+    expect(recordLockContact(s, 'server', 1 * DAY_MS, 2 * DAY_MS).ok).toBe(true);
+    expect(recordLockContact(s, 'server', 1 * DAY_MS - 1, 2 * DAY_MS)).toEqual({
+      ok: false,
+      reason: 'time-stale',
+    });
+    const wide = start({ ...SERVER, skewMs: 5 * DAY_MS }, 0, 0);
+    expect(recordLockContact(wide, 'server', 1, 5 * DAY_MS).ok).toBe(true);
+  });
+  it('an honest server clock a little slow is still accepted', () => {
+    const s = start(SERVER, 0, 0);
+    const r = recordLockContact(s, 'server', 8.5 * DAY_MS, 9 * DAY_MS);
+    expect(r).toMatchObject({ ok: true, counted: true });
   });
 });

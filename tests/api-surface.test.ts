@@ -158,6 +158,7 @@ const ENTRY = [
   'deviceNeverErase',
   'deviceStatus',
   'directStep',
+  'dropRemovedSigners',
   'dueBlocks',
   'durationMs',
   'emptyGroupState',

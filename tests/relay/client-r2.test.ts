@@ -351,7 +351,7 @@ describe('requests with a certificate carry the proof of possession; with an old
     const r = fail(await lost.ping());
     expect(r).toMatchObject({ kind: 'key-missing', class: 'reenrol' });
     expect(h.calls).toHaveLength(calls);
-    // a signer that fails does the same
+    // a signer that fails is a passing local failure, not a lost key
     const broken = new RelayClient({
       baseUrl: 'https://relay.test',
       appId: 'alpha',
@@ -366,7 +366,7 @@ describe('requests with a certificate carry the proof of possession; with an old
         },
       },
     });
-    expect(fail(await broken.ping()).kind).toBe('key-missing');
+    expect(fail(await broken.ping())).toMatchObject({ kind: 'signer-failed', class: 'retry' });
   });
 
   it('a key that is missing makes the re-enrolment hook run, once', async () => {

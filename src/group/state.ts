@@ -184,6 +184,30 @@ export function pruneGroup(state: GroupState, keepFrom: number): GroupState {
   return { ...state, floor, keys: state.keys.filter((k) => k.epoch >= floor) };
 }
 
+/**
+ * Drops the keys that only removed devices delivered: a key with at least one recorded signer (`signers`, the
+ * devices whose signed grant brought it, authenticated) of which EVERY one is in `removed`, and whose epoch is
+ * at least `fromEpoch` (default 0: all). The claimed author is not asked (it is the forwarder's claim). Keys
+ * without any recorded signer stay. Unlike `pruneGroup` this may drop the highest epoch and does not raise the
+ * floor: a compromised signer that planted keys at high epochs (each up to `maxEpochJump` above the last)
+ * cannot make a full state block the rotation after its removal. Data encrypted only under a dropped key is
+ * lost, so nothing calls this unasked: `rotateGroup` does it only when the state is full, `acceptGrant` only
+ * when it is full or such a key would shadow the incoming (lower) epoch. An app can also call it itself.
+ */
+export function dropRemovedSigners(
+  state: GroupState,
+  trust: { readonly removed: readonly string[] },
+  fromEpoch = 0,
+): GroupState {
+  if (!Array.isArray(trust?.removed) || trust.removed.length === 0) return state;
+  const gone = new Set<string>(trust.removed);
+  const keys = state.keys.filter((k) => {
+    const sg = k.signers ?? [];
+    return !(k.epoch >= fromEpoch && sg.length > 0 && sg.every((id) => gone.has(id)));
+  });
+  return keys.length === state.keys.length ? state : { ...state, keys };
+}
+
 /** The state as text (compact JSON, one spelling). Holds SECRET keys: the app protects the text. */
 export const storeGroupState = (appId: string, state: GroupState): string =>
   stateText(appId, state);

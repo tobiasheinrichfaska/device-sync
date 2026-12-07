@@ -152,7 +152,32 @@ describe('streamSource', () => {
     const started = s.start(() => {});
     s.stop();
     refuse(domError('NotAllowedError'));
-    expect(await started).toEqual({ ok: false, reason: 'denied' });
+    expect(await started).toEqual({ ok: false, reason: 'stopped' });
+  });
+
+  it('a prompt refused without a stop is the error code', async () => {
+    const s = streamSource({
+      mediaDevices: devices(() => Promise.reject(domError('NotAllowedError'))),
+      constraints: {},
+      attach: () => () => {},
+    });
+    expect(await s.start(() => {})).toEqual({ ok: false, reason: 'denied' });
+  });
+
+  it('a getUserMedia that resolves with no stream is `failed`, attach is never called', async () => {
+    for (const bad of [null, undefined, {}, 5, { getTracks: 1 }]) {
+      let attached = false;
+      const s = streamSource({
+        mediaDevices: devices(async () => bad as unknown as MediaStreamLike),
+        constraints: {},
+        attach: () => {
+          attached = true;
+          return () => {};
+        },
+      });
+      expect(await s.start(() => {})).toEqual({ ok: false, reason: 'failed' });
+      expect(attached).toBe(false);
+    }
   });
 
   it('starting twice, or after stop, is refused and does not ask for a second stream', async () => {

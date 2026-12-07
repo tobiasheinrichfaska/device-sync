@@ -26,6 +26,8 @@ export interface SetPeerState {
   round?: Round | undefined;
   /** Times of asks of this peer for this set that were answered or refused (sliding window). */
   asks: number[];
+  /** Times this device sent an ask to this peer for this set (sliding window; keeps its own cadence below the peer's answer limit). */
+  sent: number[];
   /** Round ids of asks already answered (an identical repeat is ignored). */
   answered: string[];
   /** The peer's last ask showed it ahead of this device: pull from it. */
@@ -168,7 +170,7 @@ export const setPeer = (state: SyncState, device: string, set: string): SetPeerS
   if (!p)
     peer.sets.set(
       set,
-      (p = { asks: [], answered: [], ahead: false, again: false, wantSnapshot: false }),
+      (p = { asks: [], sent: [], answered: [], ahead: false, again: false, wantSnapshot: false }),
     );
   return p;
 };

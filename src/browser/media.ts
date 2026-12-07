@@ -127,13 +127,21 @@ export function streamSource<T>(o: StreamSourceOptions<T>): {
       try {
         got = await md.getUserMedia(o.constraints);
       } catch (e) {
-        if (state === 'starting') state = 'stopped';
+        // stop() ran while the request was pending: that ends as `stopped`, whatever the browser said.
+        if (state !== 'starting') return fail('stopped');
+        state = 'stopped';
         return fail(mediaErrorCode(e));
       }
+      const usable = typeof (got as MediaStreamLike | null | undefined)?.getTracks === 'function';
       if (state !== 'starting') {
         // stop() came first: the stream arrived too late to be used.
         stopStream(got);
         return fail('stopped');
+      }
+      if (!usable) {
+        // a getUserMedia that resolved with something that is no stream
+        state = 'stopped';
+        return fail('failed');
       }
       stream = got;
       try {

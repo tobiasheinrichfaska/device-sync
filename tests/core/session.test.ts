@@ -831,6 +831,28 @@ describe('nonces never repeat under one key', () => {
     expect([x.ok, y.ok].filter(Boolean)).toHaveLength(1);
     expect(await openSession(params)).toEqual({ ok: false, reason: 'ephemeral-reused' });
   });
+
+  it('a structured clone of the same ephemeral pair is refused too (the guard is keyed by the public point)', async () => {
+    const ea = await createHello(A);
+    const eb = await createHello(B);
+    const params = {
+      appId: APP,
+      own: { device: A, agreement: PA.agreement },
+      peer: { device: B, dh: PB.dh },
+      ephemeral: ea.ephemeral,
+      ownHello: ea.hello,
+      peerHello: eb.hello,
+    };
+    expect((await openSession(params)).ok).toBe(true);
+    const clone = {
+      privateKey: structuredClone(ea.ephemeral.privateKey),
+      publicKey: ea.ephemeral.publicKey,
+    };
+    expect(await openSession({ ...params, ephemeral: clone })).toEqual({
+      ok: false,
+      reason: 'ephemeral-reused',
+    });
+  });
 });
 
 describe('the counter never wraps', () => {

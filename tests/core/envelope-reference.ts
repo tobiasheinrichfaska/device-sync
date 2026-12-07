@@ -18,6 +18,13 @@ const ZERO_IV = Buffer.alloc(12);
 export const refHeader = (appId: string, day: string, eph: string): string =>
   `${appId}-envelope:3|header|${field(day)}|${field(eph)}`;
 
+/**
+ * The content's additional data: the header, `|`, and the base64url SHA-256 of
+ * `<appId>-envelope:3|slots|<count>|<each slot as a length-prefixed field, joined by |>` (slots in wire order).
+ */
+export const refContentAad = (appId: string, header: string, slots: readonly string[]): string =>
+  `${header}|${b64(sha(`${appId}-envelope:3|slots|${slots.length}|${slots.map(field).join('|')}`))}`;
+
 export function refKek(appId: string, secret: Buffer, header: string, readerDh: string): Buffer {
   return Buffer.from(
     hkdfSync('sha256', secret, sha(header), `${appId}-envelope:3|slot|${field(readerDh)}`, 32),
@@ -114,13 +121,14 @@ export function refSeal(input: RefSealInput): { text: string; id: string; parts:
     ...padding.map(b64),
   ];
   const order = input.order ?? slots.map((_, i) => i);
+  const wire = order.map((i) => slots[i] as string);
   const parts: EnvelopeParts = {
     day,
     eph,
     iv: b64(iv),
     kc: refCommit(appId, header, contentKey),
-    ct: b64(gcm(contentKey, iv, header, Buffer.from(inner))),
-    k: order.map((i) => slots[i] as string),
+    ct: b64(gcm(contentKey, iv, refContentAad(appId, header, wire), Buffer.from(inner))),
+    k: wire,
   };
   const id = refId(appId, parts);
   return { text: refText(appId, id, parts), id, parts };
@@ -154,7 +162,7 @@ export function refOpen(appId: string, text: string, ownPriv: PrivateJwk): RefOp
     const inner = ungcm(
       contentKey,
       Buffer.from(raw.iv, 'base64url'),
-      header,
+      refContentAad(appId, header, raw.k),
       Buffer.from(raw.ct, 'base64url'),
     );
     return (

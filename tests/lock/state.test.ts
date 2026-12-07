@@ -127,12 +127,12 @@ describe('contacts and sources', () => {
   });
   it('a server contact keeps server time and measures on the device clock', () => {
     const s0 = start(SERVER, 5000, 100);
-    const s = contact(s0, 'server', 9000, 3 * DAY_MS);
-    expect(s.at).toBe(9000);
+    const s = contact(s0, 'server', 3 * DAY_MS + 9000, 3 * DAY_MS);
+    expect(s.at).toBe(3 * DAY_MS + 9000);
     expect(s.local).toBe(3 * DAY_MS);
     expect(lockStatus(s, 3 * DAY_MS + 8 * DAY_MS).status).toBe('warn');
     // an older server answer replayed
-    expect(recordLockContact(s, 'server', 8999, 4 * DAY_MS)).toEqual({
+    expect(recordLockContact(s, 'server', 3 * DAY_MS + 8999, 4 * DAY_MS)).toEqual({
       ok: false,
       reason: 'time-went-back',
     });

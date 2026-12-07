@@ -212,6 +212,25 @@ const headerText = (appId: string, day: string, eph: string): string =>
   `${marker(appId, 'envelope', V)}|header|${field(day)}|${field(eph)}`;
 
 /**
+ * What the content is bound to besides the header: the whole slot list, in wire order (count and each
+ * slot, length-prefixed), hashed. The content's AAD is the header, `|` and this digest, so overwriting,
+ * adding, removing or reordering ANY slot makes the content `damaged` for every reader, also the ones whose
+ * own slot is untouched: a carrier without keys cannot mint valid copies under new ids.
+ */
+function contentAad(
+  appId: string,
+  header: string,
+  slots: readonly string[],
+): Uint8Array<ArrayBuffer> {
+  const digest = base64url(
+    sha256Text(
+      `${marker(appId, 'envelope', V)}|slots|${slots.length}|${slots.map(field).join('|')}`,
+    ),
+  );
+  return utf8.encode(`${header}|${digest}`);
+}
+
+/**
  * The key commitment: SHA-256 over `<appId>-envelope:3|commit|` + the header text + `|` + the 32 raw
  * bytes of the content key. AES-GCM does not commit to its key (one ciphertext can open under two
  * keys), so every reader checks this value against the key its slot gave it before it decrypts: all
@@ -381,10 +400,11 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
     }
     for (const slot of padding) slots.push(base64url(slot as Uint8Array));
     const kc = await commitment(appId, header, contentKey);
+    const wireSlots = shuffled(slots, order);
     const key = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
     const ct = new Uint8Array(
       await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv, additionalData: utf8.encode(header) },
+        { name: 'AES-GCM', iv, additionalData: contentAad(appId, header, wireSlots) },
         key,
         utf8.encode(innerText(author.device, channel, sig, bodyText)),
       ),
@@ -395,7 +415,7 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
       iv: base64url(iv),
       kc,
       ct: base64url(ct),
-      k: shuffled(slots, order),
+      k: wireSlots,
     };
     const id = envelopeId(appId, parts);
     const text = envelopeText(appId, id, parts);
@@ -506,7 +526,7 @@ export async function openEnvelope(params: EnvelopeOpenParams): Promise<Envelope
           {
             name: 'AES-GCM',
             iv: new Uint8Array(readBytes(iv, IV_BYTES, IV_BYTES) as Uint8Array),
-            additionalData: utf8.encode(header),
+            additionalData: contentAad(appId, header, slots),
           },
           key,
           new Uint8Array(readBytes(ct, TAG_BYTES, payloadCeiling(lim)) as Uint8Array),

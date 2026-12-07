@@ -2,6 +2,7 @@
 // push-extra) against the code AND against independent derivations written from the documents with
 // node:crypto only (tests/core/reference.ts, tests/core/envelope-reference.ts, tests/push/reference.ts).
 // All keys in the vectors are throw-away keys.
+import { forgetUsedEphemerals } from '../../src/core/ephemerals.ts';
 import { createHash, createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -262,6 +263,7 @@ describe('vectors: session between ids that sort differently in UTF-8 and UTF-16
 
   it('the code opens a session from the vector keys, opens every message and seals the very same texts', async () => {
     const open = async (s: Dev, peer: Dev) => {
+      forgetUsedEphemerals();
       const r = await openSession({
         appId: v.appId,
         own: { device: s.device, agreement: await pairFromJwk(s.staticPrivateJwk) },
@@ -338,6 +340,7 @@ describe('vectors: session between ids that sort differently in UTF-8 and UTF-16
     for (const c of v.openCases) {
       names.add(c.reason);
       expect(expected(c), c.name).toBe(c.reason);
+      forgetUsedEphemerals();
       const r = await openSession({
         appId: v.appId,
         own: { device: c.ownDevice, agreement: await pairFromJwk(a.staticPrivateJwk) },

@@ -9,7 +9,7 @@ import { memoryStore, newSigner, r2Harness } from './helpers-r2.ts';
 const NEVER = (): Promise<never> => new Promise(() => undefined);
 const DAY_MS = 86_400_000;
 const TIMEOUT = 200;
-const ALLOWED = new Set(['timeout', 'aborted', 'storage', 'key-missing']);
+const ALLOWED = new Set(['timeout', 'aborted', 'storage', 'key-missing', 'signer-failed']);
 
 let unhandled: unknown[] = [];
 const onUnhandled = (reason: unknown): void => {

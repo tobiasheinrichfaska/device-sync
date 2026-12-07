@@ -228,15 +228,32 @@ export function takeInviteReplies(
   readonly rest: readonly CollectedMessage[];
   readonly inbox: ReplyInbox;
 } {
-  let taken = inbox.taken.filter((t) => t.atMs > nowMs - INVITE_REPLY_LIMITS.windowMs);
+  // A stored inbox that is not what this function wrote is read strictly: entries that do not fit are dropped.
+  const held: ReplyInbox['taken'] =
+    inbox !== null && typeof inbox === 'object' && Array.isArray(inbox.taken)
+      ? inbox.taken.filter(
+          (t) =>
+            t !== null &&
+            typeof t === 'object' &&
+            typeof t.from === 'string' &&
+            typeof t.text === 'string' &&
+            typeof t.atMs === 'number' &&
+            Number.isFinite(t.atMs),
+        )
+      : [];
+  // A clock that is no usable time cannot say what is in the window: nothing is taken (fail closed) and the
+  // memory is kept as it is, so the per-sender limit is not reset by a bad clock.
+  const usable = typeof nowMs === 'number' && Number.isFinite(nowMs);
+  let taken = usable ? held.filter((t) => t.atMs > nowMs - INVITE_REPLY_LIMITS.windowMs) : held;
   const replies: { from: string; text: string }[] = [];
   const rest: CollectedMessage[] = [];
-  for (const m of messages) {
-    const text = readInviteReply(appId, m.content);
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const text = readInviteReply(appId, m?.content);
     if (text === undefined) {
       rest.push(m);
       continue;
     }
+    if (!usable) continue;
     if (replies.length >= INVITE_REPLY_LIMITS.perBatchMax) continue;
     const mine = taken.filter((t) => t.from === m.from);
     if (mine.length >= INVITE_REPLY_LIMITS.perSenderMax) continue;

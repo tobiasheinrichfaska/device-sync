@@ -625,22 +625,51 @@ describe('tamper sweeps', () => {
     expect(refused).toBe(tried);
   });
 
-  it('changes to a slot never change what is accepted (they only lose the reader)', async () => {
+  it('a changed slot is never accepted: the reader of that slot loses it, every other reader gets damaged', async () => {
     const e = await seal(A, [B1.dh], { body: 'same' });
     const p = partsOf(e);
     let lost = 0;
+    let damaged = 0;
     for (let slot = 0; slot < p.k.length; slot += 1) {
       const k = [...p.k];
       const old = k[slot] as string;
       k[slot] = (old[0] === 'A' ? 'B' : 'A') + old.slice(1);
       const got = await open(B1, buildEnvelope(APP, { ...p, k }).text, authors(A));
-      if (got.ok) expect(show(got.body)).toBe('same');
-      else {
-        expect(got.reason).toBe('not-for-me');
-        lost += 1;
+      expect(got.ok).toBe(false);
+      if (!got.ok && got.reason === 'not-for-me') lost += 1;
+      else if (!got.ok && got.reason === 'damaged') damaged += 1;
+    }
+    expect(lost).toBe(1); // the slot of this reader itself
+    expect(damaged).toBe(p.k.length - 1); // all slots are bound into the content's additional data
+  });
+
+  it('a carrier without keys cannot mint valid copies: overwriting a slot with random bytes, adding, dropping or reordering slots never opens for the untouched readers', async () => {
+    const e = await seal(A, [B1.dh, B2.dh], { body: 'pay 100' });
+    const p = partsOf(e);
+    const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+    const variants: string[][] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const k = [...p.k];
+      k[i % k.length] = base64url(rnd(48));
+      variants.push(k);
+    }
+    variants.push([...p.k].reverse(), [...p.k.slice(1), p.k[0] as string]);
+    variants.push(p.k.slice(0, -1), [...p.k, base64url(rnd(48))]);
+    let valid = 0;
+    for (const k of variants) {
+      let text: string;
+      try {
+        text = buildEnvelope(APP, { ...p, k }).text;
+      } catch {
+        continue; // not even an envelope any more
+      }
+      if (text === e.text) continue; // a rotation that is the identity
+      for (const reader of [B1, B2]) {
+        const got = await open(reader, text, authors(A));
+        if (got.ok) valid += 1;
       }
     }
-    expect(lost).toBe(1);
+    expect(valid).toBe(0);
   });
 });
 
