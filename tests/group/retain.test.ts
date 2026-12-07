@@ -78,6 +78,9 @@ describe('retain for decrypting, prefer for encrypting', () => {
     expect(enc2.epoch).toBe(1);
     // epoch 1 was also given to B: a rotation is still due, and it continues from the preferred key
     expect(needsRotation(sc, tc).needed).toBe(true);
+    // the demoted key's audience holds the removed device: `needsRotation` names it (documented: the app
+    // rotates before it writes; `encryptGroup` does not refuse)
+    expect(needsRotation(sc, tc).removedHolders).toContain(b.id);
   });
 
   it('the same keys give the same state and preferred key in every delivery order, with replays', async () => {

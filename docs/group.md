@@ -111,7 +111,7 @@ function of the keys a device holds:
    device BEFORE the plant's signer was removed counts as vouched for by the forwarder at the receiver but not at devices that
    got it only from the planter. This is inherent (the author claim is not authenticated, so it cannot replace the signers)
    and bounded: such devices disagree on the preferred key until the next rotation, which continues from each device's own
-   preferred epoch and is resolved by the convergence rule (highest epoch, lowest author); every key stays readable. For the
+   preferred epoch and is resolved by the convergence rule (highest epoch, lowest author); every key stays readable. **Demotion after the removal of an honest rotator.** When the rotator of the highest epoch is removed and no other signer vouches for that key, `preferredKeyFor` falls back to an older key, whose audience can still hold a device removed earlier. `encryptGroup` does NOT refuse then (it has no way to tell a demotion from an app that wants to keep writing); `needsRotation(state, trust)` is `needed` with that device in `removedHolders`, so an app that cares for the removed device not reading new data calls it before every write and rotates first (`tests/group/retain.test.ts`). For the
    same set of deliveries the state and the preferred key are identical in every order. **What is not.** Under attack the bounds decide
    which of several surplus keys is held, so arrival order can matter (which junk came first), and when
    a signer is at its cap the author claim carried by its repeat is still folded in, but a claim of a

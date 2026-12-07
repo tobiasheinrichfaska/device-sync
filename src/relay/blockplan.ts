@@ -112,6 +112,24 @@ export const markReported = (
 ): BlockPlanEntry[] => plan.map((e) => (devices.includes(e.device) ? { ...e, last: today } : e));
 
 /**
+ * A `today` more than `WILD_GAP_DAYS` past the newest day (block or report) the plan holds is read as a
+ * wrong clock (every entry would have run out long before in any case): such a round counts only
+ * `MAX_DAY_STEP` days past that day.
+ */
+const WILD_GAP_DAYS = 366;
+const MAX_DAY_STEP = 7;
+
+function clampToday(plan: readonly BlockPlanEntry[], today: string): string {
+  let newest = '';
+  for (const e of plan) {
+    if (e.since > newest) newest = e.since;
+    if (e.last !== undefined && e.last > newest) newest = e.last;
+  }
+  if (newest === '' || !isDay(newest)) return today;
+  return today > dayPlus(newest, WILD_GAP_DAYS) ? dayPlus(newest, MAX_DAY_STEP) : today;
+}
+
+/**
  * One round: reports what is due. A refusal for lack of rights (`role-not-allowed`, `device-unknown`) or a
  * full list counts as reported (it would be the same again); any other failure (the net, the relay busy)
  * ends the round and the rest follows at the next one. → the new plan, how many were reported, how many
@@ -126,15 +144,18 @@ export async function repeatBlocks(
   if (o === null || typeof o !== 'object' || !isDay(o.today)) {
     return { plan: readBlockPlan(plan), reported: 0, open: 0 };
   }
-  let current = cleanBlockPlan(plan, o.today);
+  // A `today` far ahead of everything the plan has seen (a wrong clock reading) must not erase the plan
+  // for good (see `clampToday`): the entries then run out over later rounds instead of in one.
+  const today = clampToday(plan, o.today);
+  let current = cleanBlockPlan(plan, today);
   let reported = 0;
-  for (const device of dueBlocks(current, o)) {
+  for (const device of dueBlocks(current, { ...o, today })) {
     const r = await client.block(device);
     if (r.ok) reported += 1;
     else if (!accepted(r)) break;
-    current = markReported(current, [device], o.today);
+    current = markReported(current, [device], today);
   }
-  return { plan: current, reported, open: dueBlocks(current, { today: o.today }).length };
+  return { plan: current, reported, open: dueBlocks(current, { today }).length };
 }
 
 /**

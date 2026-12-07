@@ -256,6 +256,25 @@ describe('blocking and its repetition against the relay', () => {
     expect((await repeatBlocks(client, r.plan, { today: planDay(clock.ms) })).reported).toBe(5);
   });
 
+  it('a today far ahead of the plan (a wrong clock) does not erase the plan and still reports', async () => {
+    const { client, clock, server } = await office();
+    server.control.setLimits({ blocksPerHour: 1000, blocklistPerGroup: 1000 });
+    let plan: BlockPlanEntry[] = [];
+    for (let i = 1; i <= 3; i += 1) plan = noteBlock(plan, { device: G(i), today: planDay(T0) });
+    clock.ms = T0 + DAY_MS;
+    const r = await repeatBlocks(client, plan, { today: '2099-01-01', start: true });
+    expect(r.plan).toHaveLength(3);
+    expect(r.reported).toBe(3);
+    // the clock comes back: nothing was marked as reported on a day that has not come
+    expect(r.plan.every((e) => e.last !== undefined && e.last < '2030-01-01')).toBe(true);
+    // repeated rounds with the wrong clock run the entries out in the end (7 days past the newest day per round)
+    let p = r.plan;
+    for (let i = 0; i < 20; i += 1) {
+      p = (await repeatBlocks(client, p, { today: '2099-01-01', start: true })).plan;
+    }
+    expect(p).toHaveLength(0);
+  });
+
   it('blocking itself: nothing is noted and nothing is repeated (a blocked device cannot report)', async () => {
     const { client, own } = await office();
     const r = await blockAndNote(client, [], own, { today: planDay(T0) });

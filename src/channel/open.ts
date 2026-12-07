@@ -357,7 +357,14 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
         const first = await judgeBatch(channel, base, [...firstAll.values()]);
         if (first === undefined) break;
         if (first.rejected > 0) {
-          const bad = new Set(first.rejections.map((r) => keyOf(r.change)));
+          // `redacted-without-deletion` is no forgery: the deletion may sit in a state-refused envelope
+          // that is not in this batch (it needs a right another envelope grants). Such an envelope
+          // stays in `rest` for the joint pass 3, once the state-refused ones have had their turn.
+          const bad = new Set(
+            first.rejections
+              .filter((r) => r.reason !== 'redacted-without-deletion')
+              .map((r) => keyOf(r.change)),
+          );
           const keep = rest.filter(
             (w) => w.stateRefused || !w.changes.some((c) => bad.has(keyOf(c))),
           );

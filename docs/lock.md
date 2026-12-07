@@ -50,7 +50,7 @@ also when the clock is turned back later. **Limits:** the guard only knows what 
 must call `lockObserve` (or `lockCheck`) at every start and whenever it comes to the front and store the
 result. A device whose owner sets the clock back offline BEFORE the app ever looks again, or who restores an
 old stored state, cannot be stopped by any pure code; a server lock catches it at the next contact. A clock
-jumping forward locks early (the safe direction); a counted contact restores it.
+jumping forward locks early (the safe direction); a counted contact restores it. A counted `remote` answer restarts the clock guard from the real device-clock reading (`local` and `high` are that reading, not the inflated high-water mark), so a `revive` lock is `ok` again at once after a forward jump that was set right (`tests/lock/audit7.test.ts`); a `device` lock keeps its high-water mark.
 
 ## Contacts that do not count
 

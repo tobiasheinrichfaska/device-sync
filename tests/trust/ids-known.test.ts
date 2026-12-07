@@ -238,4 +238,34 @@ describe('parseKnownList: one entry per device id', () => {
       expect(out.map((e) => e.device).sort()).toEqual([a.id, c.id].sort());
     }
   });
+
+  it('same id and keys but another role, name or check code is a conflict in either order', async () => {
+    const [a, c, me] = [await dev('Anna'), await dev('Carla'), await dev('Me')];
+    const make = (d: typeof a) => {
+      const r = rememberDevice(
+        [],
+        me.id,
+        d.intro,
+        'member',
+        '2026-11-09',
+        '1234 5678 9012 3456 7890',
+      );
+      if (!r.ok) throw new Error('setup');
+      return JSON.parse(JSON.stringify(r.list[0])) as Record<string, unknown>;
+    };
+    const ea = make(a);
+    const ec = make(c);
+    for (const other of [
+      { ...ea, role: 'admin' },
+      { ...ea, checkCode: '0000 0000 0000 0000 0000' },
+      { ...ea, since: '2026-11-10' },
+    ]) {
+      for (const list of [
+        [ea, other, ec],
+        [other, ea, ec],
+      ]) {
+        expect(parseKnownList(list).map((e) => e.device)).toEqual([c.id]);
+      }
+    }
+  });
 });

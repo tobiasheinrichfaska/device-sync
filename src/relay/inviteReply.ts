@@ -201,6 +201,11 @@ export async function stepReply(
 
 /** What the inviting device remembers of the replies it took (plain data; the app may store it). */
 export interface ReplyInbox {
+  /**
+   * Set when the last call slid the window past a gap of more than two windows (see `takeInviteReplies`):
+   * a second such call in a row forgets what the first one kept.
+   */
+  readonly slid?: true;
   readonly taken: readonly {
     readonly from: string;
     readonly atMs: number;
@@ -249,13 +254,18 @@ export function takeInviteReplies(
   // cannot lock a sender out beyond one window. A `nowMs` that jumps ahead of the newest remembered
   // entry by more than two windows slides the window only to just inside one window past it, so a single
   // far-forward reading cannot erase the per-sender memory; the memory then ages out over later calls.
+  // The slide is allowed once in a row (`inbox.slid`): the next call that is again far ahead forgets the
+  // memory, so it ages out with repeated calls although the newest entry is always inside its own slide.
   let taken: ReplyInbox['taken'] = held;
   let at = nowMs;
+  let slid = false;
   if (usable) {
     const clamped = held.map((t) => (t.atMs > nowMs ? { ...t, atMs: nowMs } : t));
     const newest = clamped.reduce((m, t) => Math.max(m, t.atMs), -Infinity);
     const w = INVITE_REPLY_LIMITS.windowMs;
-    const edge = clamped.length > 0 && nowMs - newest > 2 * w ? newest + w - 1 : nowMs;
+    const wasSlid = inbox !== null && typeof inbox === 'object' && inbox.slid === true;
+    const edge = clamped.length > 0 && nowMs - newest > 2 * w && !wasSlid ? newest + w - 1 : nowMs;
+    slid = edge < nowMs;
     taken = clamped.filter((t) => t.atMs > edge - INVITE_REPLY_LIMITS.windowMs);
     at = edge;
   }
@@ -275,5 +285,5 @@ export function takeInviteReplies(
     replies.push({ from: m.from, text });
     taken = [...taken, { from: m.from, atMs: at, text }].slice(-INVITE_REPLY_LIMITS.maxRemembered);
   }
-  return { replies, rest, inbox: { taken } };
+  return { replies, rest, inbox: slid && taken.length > 0 ? { taken, slid: true } : { taken } };
 }

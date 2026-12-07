@@ -60,12 +60,17 @@ function plusDays(day: string, n: number): string {
 }
 
 /**
- * The quota record that counts on `today`: the stored one while `today` is not after its day (a clock
- * stepped back keeps counting in the same record instead of starting a fresh quota), none after.
+ * The quota record that counts on `today`: the stored one while `today` is not after its day and its
+ * day is at most `FUTURE_DAYS` ahead (a clock stepped back a little keeps counting in the same record
+ * instead of starting a fresh quota; a record dated further ahead is a clock glitch and is replaced),
+ * none after.
  */
 function currentDelivered(mailbox: Mailbox, today: string): Delivered | undefined {
   const d = mailbox.delivered;
-  return d !== undefined && dayNumber(today) <= dayNumber(d.day) ? d : undefined;
+  if (d === undefined) return undefined;
+  // a record dated far ahead (a clock that was wrong once) would make the quota permanent: start fresh
+  const ahead = dayNumber(d.day) - dayNumber(today);
+  return ahead >= 0 && ahead <= FUTURE_DAYS ? d : undefined;
 }
 
 const noRecord = (): Record<string, number> => Object.create(null) as Record<string, number>;
@@ -457,7 +462,7 @@ export function applyReceipts(
     // keep the newest days and, within a day, the last added: a fresh receipt is never the one forgotten;
     // the kept ones stay in their stored order
     const keep = new Set(
-      newestFirst([...acknowledged].reverse(), (a) => a.day).slice(0, lim.maxAcknowledged),
+      trimOrder([...acknowledged].reverse(), today, (a) => a.day).slice(0, lim.maxAcknowledged),
     );
     acknowledged = acknowledged.filter((a) => keep.has(a));
   }

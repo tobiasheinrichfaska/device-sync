@@ -94,14 +94,16 @@ function knownListOf(raw: unknown, validators?: Partial<Validators>): KnownDevic
   const entries = raw.flatMap((entry: unknown): KnownDevice[] =>
     guarded(() => knownEntryOf(entry, valid), []),
   );
-  // One entry per device id: exact repeats collapse, an id with different keys loses every entry
-  // (which one is right is unknowable), so the trust derived from the list never depends on its order.
-  const byDevice = new Map<string, KnownDevice | null>();
+  // One entry per device id: exact repeats collapse, an id with entries that differ in anything (keys,
+  // role, name, relay id, check code, date: which one is right is unknowable) loses every entry, so
+  // the trust derived from the list never depends on its order.
+  const spelled = (e: KnownDevice): string => JSON.stringify(Object.entries(e).sort());
+  const byDevice = new Map<string, string | null>();
   for (const e of entries) {
     const seen = byDevice.get(e.device);
-    if (seen === undefined) byDevice.set(e.device, e);
-    else if (seen !== null && (seen.sig !== e.sig || seen.dh !== e.dh))
-      byDevice.set(e.device, null);
+    const mine = spelled(e);
+    if (seen === undefined) byDevice.set(e.device, mine);
+    else if (seen !== null && seen !== mine) byDevice.set(e.device, null);
   }
   const taken = new Set<string>();
   return entries.filter((e) => {

@@ -441,8 +441,13 @@ export function recordContact(
     state: {
       ...observed,
       at: state.kind === 'device' ? eff : Math.max(at, state.at),
-      local: eff,
-      high: eff,
+      // A server answer counted (new, not stale, not ahead) is a fresh reading of the time: the clock
+      // guard restarts from the real device-clock reading, not from `eff`. After a forward jump that was
+      // set right again `eff` is inflated, and keeping it would leave a `revive` lock in `clock` for the
+      // length of the jump although the server just confirmed the time. A device clock has no other
+      // authority, so a `device` lock keeps `eff`.
+      local: state.kind === 'device' ? eff : local,
+      high: state.kind === 'device' ? eff : local,
       expired: false,
       clock: false,
       peer: info.peer ?? null,

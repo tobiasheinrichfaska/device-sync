@@ -1298,7 +1298,7 @@ Mailbox = { items: [ { id, day, text } ], delivered?: { day, per: { <device id>:
 ```
 
 `items` are the carried envelopes in the order they came (the wire text is kept as it is); `delivered`
-counts the new envelopes each other device brought on one day (a clock stepped back keeps counting in the record of the latest day seen, it does not start a fresh quota); `acknowledged` remembers ids a receipt
+counts the new envelopes each other device brought on one day (a clock stepped back by up to `FUTURE_DAYS` keeps counting in the record of the latest day seen, it does not start a fresh quota; a record dated further ahead, from a clock that was wrong once, is replaced by a fresh one); `acknowledged` remembers ids a receipt
 covered. Every operation is a pure function that returns a new value (or the very same object when
 nothing changed, so a watcher is not woken for nothing); "today" and the sending device are parameters.
 The state is plain JSON: `readMailbox` reads stored state back strictly (every envelope is read again, no
@@ -1429,7 +1429,7 @@ one-id messages costs a linear amount, and the memory per session is bounded.
 | `maxTheirIds`     | 4 000 ids         | Most ids the other side may announce in one session           |
 
 plus `maxEnvelopeBytes` and `maxFans` from the envelope. `postStep`'s `maxSend` (not a wire member) must be a non-negative safe integer; anything else (NaN, negative, fractional, Infinity) sends nothing. `resolvePostLimits` takes a partial override of
-own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below 1028) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per record of the latest day seen: a later `today` starts a fresh count, a clock stepped back keeps counting in the same record (no fresh quota). Where several apps share one
+own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below 1028) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per record of the latest day seen: a later `today` starts a fresh count, a clock stepped back by up to `FUTURE_DAYS` keeps counting in the same record (no fresh quota); a record dated further ahead than that is a clock glitch and starts fresh. When acknowledgements are trimmed to `maxAcknowledged`, those dated beyond `FUTURE_DAYS` ahead go first. Where several apps share one
 mailbox store, the app id keeps them apart: ids, check values and every message carry it.
 
 ### What the mailbox protects, and what it does not

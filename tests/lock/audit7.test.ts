@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLockOrder,
+  lockObserve,
+  lockStart,
   lockStatus,
   recordLockContact,
   signLockOrder,
@@ -106,5 +108,30 @@ describe('orders: the counter is bounded', () => {
       });
       expect(a).toMatchObject({ ok: false, reason: 'bad-input' });
     }
+  });
+});
+
+describe('a counted server answer restores a lock after a corrected forward clock jump', () => {
+  it('revive: the clock guard restarts from the real reading, replays stay refused', () => {
+    let t = 1e12;
+    const cfg = { source: 'srv', kind: 'remote', maxDays: 30, warnDays: 20, revive: true } as const;
+    const started = lockStart(cfg, t, t);
+    if (!started.ok) throw new Error(started.reason);
+    let s = started.state;
+    t += DAY_MS;
+    s = lockObserve(s, t + 40 * DAY_MS); // the clock was 40 days ahead for a moment, the app looked
+    t += DAY_MS; // corrected
+    expect(lockStatus(s, t)).toMatchObject({ status: 'locked', reason: 'clock' });
+    const r = recordLockContact(s, 'srv', t, t);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.counted).toBe(true);
+    expect(lockStatus(r.state, t).status).toBe('ok');
+    expect(lockStatus(lockObserve(r.state, t + 10 * DAY_MS), t + 10 * DAY_MS).status).toBe('ok');
+    // the same (old) answer again renews nothing, a stale one is refused
+    expect(recordLockContact(r.state, 'srv', t, t)).toMatchObject({ counted: false, why: 'old' });
+    expect(recordLockContact(r.state, 'srv', t, t + 3 * DAY_MS)).toMatchObject({
+      ok: false,
+      reason: 'time-stale',
+    });
   });
 });

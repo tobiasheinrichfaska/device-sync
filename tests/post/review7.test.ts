@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EMPTY_MAILBOX,
   addEnvelopes,
+  applyReceipts,
   keepNewest,
   postStart,
   postStep,
@@ -145,5 +146,34 @@ describe('wave 37: clock steps and ordering', () => {
     if (!b.ok) throw new Error('refused');
     const sent = readPostMessage(APP, b.send[0] as string);
     expect(sent?.t === 'envelopes' && sent.envelopes.map((e) => e.day)).toEqual([day(0)]);
+  });
+});
+
+describe('wave 38: a quota record dated far ahead', () => {
+  it('a delivered record from a clock at 2099 does not make the quota permanent', () => {
+    const full = Array.from({ length: 400 }, () => fake('2099-01-01'));
+    const a = ok(addEnvelopes(APP, EMPTY_MAILBOX, full, '2099-01-01', { from: A }));
+    expect(a.mailbox.delivered?.day).toBe('2099-01-01');
+    // the clock is right again: today starts a fresh count, the glitch record does not count
+    const b = ok(addEnvelopes(APP, a.mailbox, [fake(TODAY)], TODAY, { from: A }));
+    expect(b.added).toHaveLength(1);
+    expect(b.mailbox.delivered?.day).toBe(TODAY);
+  });
+
+  it('a far-future acknowledgement does not outlast real ones when the list is trimmed', () => {
+    const lim = { maxAcknowledged: 3 };
+    const office = (by: string): boolean => by === 'office';
+    const future = fake('2099-01-01');
+    const real = [fake(TODAY), fake(TODAY), fake(TODAY)];
+    let m: Mailbox = ok(addEnvelopes(APP, EMPTY_MAILBOX, [future], '2099-01-01')).mailbox;
+    m = ok(
+      applyReceipts(APP, m, [{ by: 'office', ids: [future.id] }], office, '2099-01-01', lim),
+    ).mailbox;
+    const r = ok(
+      applyReceipts(APP, m, [{ by: 'office', ids: real.map((e) => e.id) }], office, TODAY, lim),
+    );
+    expect((r.mailbox.acknowledged ?? []).map((x) => x.id).sort()).toEqual(
+      real.map((e) => e.id).sort(),
+    );
   });
 });

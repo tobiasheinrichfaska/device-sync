@@ -38,14 +38,48 @@ describe('takeInviteReplies and a clock reading from the future', () => {
     // a normal clock afterwards still sees the memory (it was not rewritten into the far future)
     const c = takeInviteReplies('alpha', [msg(DEV, 51)], NOW + 1000, b.inbox);
     expect(c.replies).toEqual([]);
-    // and it ages out one window after the last entry
+    // and it ages out one window after the clock came back
     const d = takeInviteReplies(
       'alpha',
       [msg(DEV, 52)],
-      NOW + INVITE_REPLY_LIMITS.windowMs + 1,
+      NOW + 1000 + INVITE_REPLY_LIMITS.windowMs + 1,
       c.inbox,
     );
     expect(d.replies).toHaveLength(1);
+  });
+
+  it('after a gap of more than two windows the memory ages out with repeated calls', () => {
+    const w = INVITE_REPLY_LIMITS.windowMs;
+    let inbox = takeInviteReplies('alpha', batch(DEV, 5), NOW).inbox;
+    let t = NOW + 3 * w;
+    // the first call after the gap still counts the memory (a wild reading does not erase it) ...
+    const first = takeInviteReplies('alpha', [msg(DEV, 50)], t, inbox);
+    expect(first.replies).toEqual([]);
+    inbox = first.inbox;
+    // ... but later calls with a clock still ahead (two windows apart) forget it
+    t += 2 * w;
+    const second = takeInviteReplies('alpha', [msg(DEV, 51)], t, inbox);
+    expect(second.replies).toHaveLength(1);
+    expect(second.inbox.taken.every((e) => e.atMs === t)).toBe(true);
+    expect(second.inbox.slid).toBeUndefined();
+    // seeded burst/gap schedules: no sender is refused for ever once calls move on by a window
+    let seed = 7;
+    const rnd = (): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let run = 0; run < 20; run += 1) {
+      let box = takeInviteReplies('alpha', batch(DEV, 5), NOW).inbox;
+      let clock = NOW;
+      for (let i = 0; i < 6; i += 1) {
+        clock += rnd() < 0.5 ? 3 * w : Math.floor(rnd() * w);
+        box = takeInviteReplies('alpha', [], clock, box).inbox;
+      }
+      clock += 3 * w;
+      box = takeInviteReplies('alpha', [], clock, box).inbox;
+      clock += 3 * w;
+      expect(
+        takeInviteReplies('alpha', [msg(DEV, 99)], clock, box).replies,
+        `run ${run}`,
+      ).toHaveLength(1);
+    }
   });
 
   it('normal use is unchanged', () => {
