@@ -946,7 +946,7 @@ are load protections, not part of the protocol, and a client treats them like an
   deleted its messages. The app treats it as a possible loss (its sync is idempotent and asks again).
 - On `reenrol` the client enrols again once (with a new proof or invitation it obtains) and retries; it does
   not loop. A `reenrol` hook that throws, rejects or answers anything but an enrolment object (`true`, `'yes'`, `1`) means "no enrolment".
-- Hooks never make a call reject: `poll`'s `ask` that throws or answers no list asks nobody, `busy` that throws is "not busy", a
+- Hooks never make a call reject: `poll`'s `ask` that throws or answers no list asks nobody (a list with a bad or repeated id or with more than 200 ids is cleaned: valid distinct ids, the first 200, the rest dropped; `collect`/`collectAll` themselves still answer `bad-argument` for such a list), `busy` that throws is "not busy", a
   `clock` that throws or answers no number is an unusable clock, a rejected thenable of `fetch`, `store.get` or a hook leaves no
   unhandled rejection. `collect`/`collectAll` with a non-list `ask` or no options object answer `bad-argument`, and so does any call whose `signal` option is
   something other than nothing or an abort signal (a boolean `aborted` and the functions `addEventListener` and
@@ -968,7 +968,7 @@ per payload, `i` from 0, `n` from 1, `d` canonical base64url of 1 to `partBytes`
 other spelling. The payload itself is opaque and is sealed by the app before cutting.
 
 Reassembly is per sender (the device id the relay names) and `id`: parts may come in any order; an identical
-repeat is ignored; a repeat of the same part with other bytes is refused and the first stays; a part whose
+repeat is ignored while the transfer is incomplete (a repeat after completion starts the payload again: messages may arrive twice, the app must be idempotent); a repeat of the same part with other bytes is refused and the first stays; a part whose
 `n` differs from the first is refused; a refusal never changes the state. Time is a parameter: an incomplete
 payload is dropped `holdMs` after its first part. A fifth incomplete payload from one sender pushes out the
 oldest. All limits below are `FRAMING_LIMITS` (checked by `tests/relay/docs.test.ts`). Limits a caller passes are

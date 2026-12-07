@@ -347,7 +347,7 @@ export function takeGrant(p: {
 | `maxPlaintextBytes`     | 1 048 576                | the largest plaintext of `encryptGroup`                                                         |
 
 A grant file is read only up to `3 * maxGrantChars` payload bytes (about 160 kB at the defaults; a
-request payload at most 1900 characters), a
+request payload at most 1512 characters, `MAX_REQUEST_CHARS`), a
 message up to `ceil((maxPlaintextBytes + 16) * 4 / 3)` plus a header, a state up to `maxStateChars`;
 longer texts are refused before any WebCrypto call. The context is at most 512 characters.
 

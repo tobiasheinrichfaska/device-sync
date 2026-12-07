@@ -281,6 +281,27 @@ function copyAsk(opts: unknown): readonly string[] | undefined {
   }
 }
 
+/**
+ * The list a `poll` hook answered, made fit for `collectAll`: valid ids only, each once, at most
+ * `maxPresenceAsk` of them (the rest is dropped); a list that cannot be read asks nobody.
+ */
+function cleanAsk(given: readonly unknown[]): readonly string[] {
+  const out: string[] = [];
+  try {
+    const seen = new Set<string>();
+    const n = given.length;
+    for (let i = 0; i < n && out.length < RELAY_LIMITS.maxPresenceAsk; i++) {
+      const id: unknown = given[i];
+      if (typeof id !== 'string' || !RELAY_DEVICE_ID.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+  } catch {
+    return [];
+  }
+  return out;
+}
+
 /** After this many `signer-failed` results in a row the kind becomes class `fatal` (a success resets the count). */
 const SIGNER_FAILURES_MAX = 5;
 /** The protocol revision this client speaks and announces. */
@@ -1899,7 +1920,7 @@ export class RelayClient {
       let ask: readonly string[] = [];
       try {
         const given: unknown = opts.ask?.();
-        if (Array.isArray(given)) ask = given as readonly string[];
+        if (Array.isArray(given)) ask = cleanAsk(given);
         else swallowThenable(given);
       } catch {
         ask = [];

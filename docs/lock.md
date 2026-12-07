@@ -51,7 +51,7 @@ also when the clock is turned back later. **Limits:** the guard only knows what 
 must call `lockObserve` (or `lockCheck`) at every start and whenever it comes to the front and store the
 result. A device whose owner sets the clock back offline BEFORE the app ever looks again, or who restores an
 old stored state, cannot be stopped by any pure code; a server lock catches it at the next contact. A clock
-jumping forward locks early (the safe direction); a counted contact restores it. A counted `remote` answer restarts the clock guard from the real device-clock reading (`local` and `high` are that reading, not the inflated high-water mark), so a `revive` lock is `ok` again at once after a forward jump that was set right (`tests/lock/audit7.test.ts`); a `device` lock keeps its high-water mark.
+jumping forward locks early (the safe direction); a counted contact restores it, except that on a `device` lock with `revive` a counted contact does NOT lift a clock lock while the clock reads below the stored high-water mark (the clock was set back or corrected below `high`): the lock holds until real time reaches `high` again. This fails safe; resetting `high` at a contact would let a thief who sets the clock back be revived (`tests/lock/audit55.test.ts`). A counted `remote` answer restarts the clock guard from the real device-clock reading (`local` and `high` are that reading, not the inflated high-water mark), so a `revive` lock is `ok` again at once after a forward jump that was set right (`tests/lock/audit7.test.ts`); a `device` lock keeps its high-water mark.
 
 ## Contacts that do not count
 
@@ -61,7 +61,7 @@ the peer of the last counted contact again; two stolen devices cannot keep each 
 peer's clock when it made its file, is not newer than the last one; for a `remote` lock, a server time not newer than the last counted one), `clock-differs` (that clock differs from
 the device's by more than `skewMs`), `created-in-future` (that clock is more than 10 minutes, or `skewMs` when larger, ahead of the device clock: otherwise one peer could pin the memory far ahead and every honest file would be `old`). A contact without `created` keeps the remembered one. Whether the peer is trusted and whether the data show this device removed
 is the caller's check (trust layer: `deviceStatus`); it only passes a contact it accepts and calls
-`lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock; without it
+`lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock (not a clock lock whose clock still reads below the high-water mark, see above); without it
 only a new `lockStart` does (the server variant: a locked device is wiped at its next contact).
 
 ## Starting again after a final lock

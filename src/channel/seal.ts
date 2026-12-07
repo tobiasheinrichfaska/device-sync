@@ -14,6 +14,8 @@ import {
   type VersionVector,
 } from '../log/index.ts';
 import { FAN_GROUP } from '../core/envelope.ts';
+import { isDeviceText } from '../core/secure.ts';
+import { isDay } from '../core/day.ts';
 import { writeChannelBody } from './body.ts';
 
 // An app id the markers accept; checked first so a bad one is `bad-input`, never `crypto-failure`.
@@ -93,7 +95,9 @@ export async function sealChannel(params: SealChannelParams): Promise<SealChanne
   let replica = params.replica;
   if (!appIdOk(appId)) return refuse('bad-input', replica);
   if (replica.device !== author.device) return refuse('wrong-device', replica);
-  if (typeof channel !== 'string' || channel.length === 0) return refuse('bad-channel', replica);
+  // The same checks `sealEnvelope` makes, before anything is signed (a refused call leaves the replica as it was).
+  if (!isDeviceText(channel)) return refuse('bad-channel', replica);
+  if (!isDay(params.day)) return refuse('bad-day', replica);
   if (!Array.isArray(readers)) return refuse('bad-input', replica);
   // Same test as `sealEnvelope`, made before anything is signed: WebCrypto would throw on a wrong key.
   const key = author.signing as CryptoKey | null | undefined;

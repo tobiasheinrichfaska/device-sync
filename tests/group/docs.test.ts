@@ -12,7 +12,13 @@ import {
   type GroupRefusal,
 } from '../../src/group/index.ts';
 import { maxDataChars, maxGrantChars, maxStateChars } from '../../src/group/limits.ts';
-import { grantSigText, grantText, requestSigText, requestText } from '../../src/group/wire.ts';
+import {
+  MAX_REQUEST_CHARS,
+  grantSigText,
+  grantText,
+  requestSigText,
+  requestText,
+} from '../../src/group/wire.ts';
 import { APP, fresh, seeded, text, world } from './helpers.ts';
 
 const DOC = readFileSync(new URL('../../docs/group.md', import.meta.url), 'utf8');
@@ -175,5 +181,11 @@ describe('docs/group.md', () => {
     ]) {
       expect(DOC, t).toContain(t);
     }
+  });
+});
+
+describe('docs/group.md request payload bound', () => {
+  it('names the request payload limit of the code', () => {
+    expect(DOC).toContain(`request payload at most ${MAX_REQUEST_CHARS} characters`);
   });
 });
