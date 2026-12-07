@@ -62,6 +62,7 @@ export type InviteError =
   | 'not-allowed'
   | 'bad-inviter'
   | 'bad-random'
+  | 'bad-time'
   | 'bad-role'
   | 'bad-name'
   | 'private-role'
@@ -97,9 +98,15 @@ export function createInvitation(
       : o.voucher.canVouch(inviter, [inviter]),
   );
   if (!allowed) return { ok: false, reason: 'not-allowed' };
-  if (!(random instanceof Uint8Array) || random.length !== 16 || !isCount(now)) {
+  if (!(random instanceof Uint8Array) || random.length !== 16) {
     return { ok: false, reason: 'bad-random' };
   }
+  // A finite fractional clock reading is floored (as everywhere in this layer); anything else is `bad-time`.
+  if (typeof now !== 'number' || !Number.isFinite(now) || now < 0) {
+    return { ok: false, reason: 'bad-time' };
+  }
+  now = Math.floor(now);
+  if (!isCount(now)) return { ok: false, reason: 'bad-time' };
   if (!valid.role(role)) return { ok: false, reason: 'bad-role' };
   if (extra.newName !== undefined && !valid.name(extra.newName)) {
     return { ok: false, reason: 'bad-name' };

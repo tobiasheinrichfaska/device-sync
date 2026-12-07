@@ -423,7 +423,7 @@ export function mergeRetained(
     log,
     collections,
     notices,
-    base: { ...replica.base, ...base },
+    base: Object.assign(copyDict(replica.base ?? {}), base),
   };
 }
 

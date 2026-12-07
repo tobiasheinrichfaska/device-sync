@@ -178,8 +178,20 @@ export async function buildRingRequest(
       content: content.value,
     };
     if (isRingRequest(request)) return pass(request);
-    // A header over the relay's limit comes from the endpoint (its host is the audience): input, not a bug.
-    return fail(vapid.value.header.length > PUSH_LIMITS.ringVapidMax ? 'endpoint' : 'internal');
+    // A header over the relay's limit comes from the endpoint (its host is the audience) or from a long
+    // `subject`: input, not a bug. With a subject, the header is built again without it to tell which.
+    if (vapid.value.header.length <= PUSH_LIMITS.ringVapidMax) return fail('internal');
+    if (p.vapid.subject === undefined) return fail('endpoint');
+    const bare = await buildVapid({
+      endpoint: sub.value.endpoint,
+      privateKey: p.vapid.privateKey,
+      publicKey: p.vapid.publicKey,
+      nowS: p.nowS,
+      ...(p.lifetimeS === undefined ? {} : { lifetimeS: p.lifetimeS }),
+    });
+    return fail(
+      bare.ok && bare.value.header.length <= PUSH_LIMITS.ringVapidMax ? 'subject' : 'endpoint',
+    );
   } catch {
     return fail('crypto');
   }

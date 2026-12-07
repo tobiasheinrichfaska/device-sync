@@ -292,7 +292,7 @@ source and every code the source writes is listed.
 
 | Function                            | Codes                                                                                                                                       |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openKeyStore`                      | `bad-name` `unavailable` `blocked` `quota` `unsupported-version` `foreign-database` `failed`                                                |
+| `openKeyStore`                      | `bad-name` `unavailable` `blocked` `quota` `unsupported-version` `aborted` `closed` `bad-value` `foreign-database` `failed`                 |
 | `KeyStore` (every method)           | `bad-name` `bad-value` `extractable-private-key` `corrupt` `wrong-kind` `unsupported-version` `quota` `aborted` `closed` `blocked` `failed` |
 | `createSingleListener`              | `bad-config` `no-mechanism` `locks-failed`                                                                                                  |
 | `onError` of the listener           | `locks-failed` `channel-failed` `callback-threw`                                                                                            |

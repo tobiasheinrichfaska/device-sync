@@ -66,6 +66,11 @@ export async function signMeetingCode(
   const valid = resolveValidators(o.valid);
   if (!parseIntroduction(who, valid)) throw new Error('invalid introduction');
   if (!valid.role(role)) throw new Error('invalid role');
+  // A finite fractional clock reading is floored (as the checks do); anything else could never be read back.
+  if (typeof time !== 'number' || !Number.isFinite(time) || time < 0) {
+    throw new Error('invalid time');
+  }
+  time = Math.floor(time);
   if (!isCount(time)) throw new Error('invalid time');
   if (isPrivate && !valid.privateRoles(role)) throw new Error('role may not be private');
   const proof = await signText(signingKey, meetingSigningText(o.appId, who, role, time, isPrivate));

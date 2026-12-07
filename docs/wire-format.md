@@ -1563,4 +1563,7 @@ Codes of the log limits, the trust layer and the key export that are not named e
 | `wrong-inviter`        | `checkReply`                                 | the reply is addressed to another device than this one                                                                         |
 | `bad-introduction`     | `checkReply`                                 | the introduction inside the reply is not a valid introduction                                                                  |
 | `own-device`           | `checkReply`, `rememberDevice`               | the introduction names this device itself                                                                                      |
+| `bad-time`             | `createInvitation`                           | the clock reading is not a finite non-negative number (a fractional one is floored)                                            |
+| `bad-since`            | `rememberDevice`                             | `since` is not a date `YYYY-MM-DD` (the reader of the list would drop the entry)                                               |
+| `bad-check-code`       | `rememberDevice`                             | the check code is not exactly five groups of four digits (the reader of the list would drop the entry)                         |
 | `bad-proof`            | `checkReply`                                 | the proof (or the invitation code) is not well formed, its HMAC does not verify, or the app id is not valid (asked first)      |

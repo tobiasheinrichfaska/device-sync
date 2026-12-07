@@ -17,7 +17,10 @@ export function byName(a: { name: string; device: string }, b: { name: string; d
 
 export type RememberResult =
   | { readonly ok: true; readonly list: readonly KnownDevice[]; readonly added: boolean }
-  | { readonly ok: false; readonly reason: 'own-device' | 'bad-role' | 'other-keys' };
+  | {
+      readonly ok: false;
+      readonly reason: 'own-device' | 'bad-role' | 'other-keys' | 'bad-since' | 'bad-check-code';
+    };
 
 /**
  * Takes a device met in person into this device's list. Meeting a known one again changes nothing
@@ -46,6 +49,11 @@ export function rememberDevice(
       added: true,
       list: list.map((b) => (b.device === met.device ? { ...b, role } : b)),
     };
+  }
+  // A new entry: what `parseKnownList` would drop must not be written: a device met in person is a trust root.
+  if (typeof since !== 'string' || !DATE.test(since)) return { ok: false, reason: 'bad-since' };
+  if (typeof checkCode !== 'string' || !CHECK_CODE.test(checkCode)) {
+    return { ok: false, reason: 'bad-check-code' };
   }
   const entry: KnownDevice = {
     device: met.device,

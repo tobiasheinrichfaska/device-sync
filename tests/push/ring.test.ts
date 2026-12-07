@@ -374,4 +374,22 @@ describe('buildRingRequest with an over-long audience', () => {
     const r = await buildRingRequest({ ...params, subscription });
     expect(r).toEqual({ ok: false, reason: 'endpoint' });
   });
+
+  it('answers `subject` when only a long subject pushes the header over ringVapidMax', async () => {
+    const { params } = await setup();
+    const host = `${Array.from({ length: 7 }, () => 'a'.repeat(60)).join('.')}.push.apple.com`;
+    const subscription = {
+      ...(params.subscription as object),
+      endpoint: `https://${host}/x`,
+    } as never;
+    const subject = `mailto:${'s'.repeat(190)}@example.org`.slice(0, 200);
+    const bare = await buildRingRequest({ ...params, subscription });
+    expect(bare.ok).toBe(true);
+    const r = await buildRingRequest({
+      ...params,
+      subscription,
+      vapid: { ...(params.vapid as object), subject } as never,
+    });
+    expect(r).toEqual({ ok: false, reason: 'subject' });
+  });
 });

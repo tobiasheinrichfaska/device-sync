@@ -10,7 +10,7 @@ import { readApprovalState } from './approval.ts';
 import { merge, mergeRetained, byDeviceThenSeq } from './merge.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import type { ApprovalState, Change, Replica, VersionVector } from './types.ts';
-import { count, dict, isPlain } from './validate.ts';
+import { count, dict, isPlain, own } from './validate.ts';
 import { emptyReplica } from './replica.ts';
 
 export const REPLICA_VERSION = 1;
@@ -41,8 +41,8 @@ export function replicaToStored(replica: Replica): StoredReplica {
   const entries = (replica.approval?.entries ?? []).filter(
     (e) =>
       e.change.device !== replica.device &&
-      e.change.seq > (replica.vector[e.change.device] ?? 0) &&
-      e.change.seq > (replica.base?.[e.change.device] ?? 0),
+      e.change.seq > (own(replica.vector, e.change.device) ?? 0) &&
+      e.change.seq > (own(replica.base, e.change.device) ?? 0),
   );
   return {
     v: REPLICA_VERSION,
@@ -168,11 +168,11 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
 
   // Numbers above the condensed part (all of them without a base) are 1..n or base+1..n, no gap, and
   // the vector names the highest.
-  const lower = (d: string): number => (base ? (base[d] ?? 0) : 0);
+  const lower = (d: string): number => (base ? (own(base, d) ?? 0) : 0);
   const held = dict<Set<number>>();
   for (const c of log) (held[c.device] ??= new Set()).add(c.seq);
   for (const d of new Set([...Object.keys(top), ...Object.keys(vector)])) {
-    const n = vector[d] ?? 0;
+    const n = own(vector, d) ?? 0;
     if ((top[d] ?? 0) !== n) return fail(d === device ? 'own-numbers' : 'vector-mismatch');
     const from = lower(d);
     if (from > n) return fail('bad-base');
@@ -211,8 +211,9 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
       const { device: from, seq } = entry.change;
       if (keys.has(`${from}\u0000${seq}`)) return fail('approval-overlap');
       // A held change is one the replica has not applied: its number is above the vector and the base.
-      if (seq <= (vector[from] ?? 0) || seq <= (base?.[from] ?? 0)) return fail('approval-overlap');
-      if (from === device && seq > (vector[device] ?? 0)) return fail('approval-overlap');
+      if (seq <= (own(vector, from) ?? 0) || seq <= (own(base, from) ?? 0))
+        return fail('approval-overlap');
+      if (from === device && seq > (own(vector, device) ?? 0)) return fail('approval-overlap');
     }
     replica = { ...replica, approval: read.state };
   }

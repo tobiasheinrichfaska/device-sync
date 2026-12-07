@@ -328,40 +328,58 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
     return sg.length === 0 || sg.some((id) => !gone.has(id));
   };
   const keys = params.which === 'all' ? state.keys.filter(live) : [current];
-  const grants: IssuedGrant[] = [];
   const skipped: string[] = [];
-  const toList = recipients as { device: string; dh: string; sig: string }[];
-  // One audience per held key for every grant of it (the held audience and all recipients), so the
-  // recipients each see the others as holders.
-  const audiences = new Map<GroupKey, string[]>();
-  for (const held of keys) {
-    const audience = sortedIds([...held.audience, ...toList.map((r) => r.device)]);
-    if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
-    audiences.set(held, audience);
-  }
-  for (const to of toList) {
+  let active = recipients as { device: string; dh: string; sig: string }[];
+  // One audience per held key for every grant of it (the held audience and every recipient that really
+  // gets a grant), so the recipients each see the others as holders. A recipient whose grant cannot be
+  // sealed (an unusable key) is skipped and NOT named in any audience (`needsRotation` keeps listing it
+  // as missing); the grants are then made again with the audience of the remaining recipients.
+  for (;;) {
+    const audiences = new Map<GroupKey, string[]>();
     for (const held of keys) {
-      const audience = audiences.get(held) as string[];
-      const text = await signedGrant(appId, own, to.device, {
-        ...held,
-        set: state.dataSet,
-        audience,
-      });
-      if (text === undefined) return { ok: false, reason: 'bad-own' };
-      const sealed = await sealPayload(appId, own, to, text, random, lim);
-      if (!sealed.ok) {
-        if (sealed.reason === 'bad-random') return { ok: false, reason: 'bad-random' };
-        skipped.push(to.device);
-        continue;
-      }
-      grants.push({ to: to.device, file: sealed.file });
-      // A forward is not an endorsement: the held key keeps its own signers (this device is NOT added), only
-      // the audience grows. Adding the issuer revived keys planted by a removed signer.
-      const merged = addKey(state, { ...held, audience, signers: [] }, lim);
-      if (merged.ok) state = merged.state;
+      const audience = sortedIds([...held.audience, ...active.map((r) => r.device)]);
+      if (audience.length > lim.maxAudience) return { ok: false, reason: 'audience-full' };
+      audiences.set(held, audience);
     }
+    const grants: IssuedGrant[] = [];
+    const failed = new Set<string>();
+    for (const to of active) {
+      for (const held of keys) {
+        const audience = audiences.get(held) as string[];
+        const text = await signedGrant(appId, own, to.device, {
+          ...held,
+          set: state.dataSet,
+          audience,
+        });
+        if (text === undefined) return { ok: false, reason: 'bad-own' };
+        const sealed = await sealPayload(appId, own, to, text, random, lim);
+        if (!sealed.ok) {
+          if (sealed.reason === 'bad-random') return { ok: false, reason: 'bad-random' };
+          failed.add(to.device);
+          break;
+        }
+        grants.push({ to: to.device, file: sealed.file });
+      }
+    }
+    if (failed.size > 0) {
+      skipped.push(...[...failed].sort());
+      active = active.filter((r) => !failed.has(r.device));
+      continue;
+    }
+    // A forward is not an endorsement: the held key keeps its own signers (this device is NOT added), only
+    // the audience grows. Adding the issuer revived keys planted by a removed signer.
+    if (active.length > 0) {
+      for (const held of keys) {
+        const merged = addKey(
+          state,
+          { ...held, audience: audiences.get(held) as string[], signers: [] },
+          lim,
+        );
+        if (merged.ok) state = merged.state;
+      }
+    }
+    return { ok: true, state, grants, skipped };
   }
-  return { ok: true, state, grants, skipped };
 }
 
 export interface AcceptParams {

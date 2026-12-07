@@ -76,6 +76,9 @@ describe('docs/browser.md against the code', () => {
     // codes returned by tables and by `reasonOf`/`mediaErrorCode` rather than by `fail(...)`
     for (const code of ['quota', 'aborted', 'closed', 'bad-value', 'denied', 'not-found', 'in-use'])
       expect(documented.has(code), code).toBe(true);
+    const openRow = DOC.split('\n').find((l) => l.startsWith('| `openKeyStore`  '));
+    for (const code of ['aborted', 'closed', 'bad-value'])
+      expect(openRow, code).toContain(`\`${code}\``);
   });
 
   it('the schema the text describes is the schema in the code', () => {
