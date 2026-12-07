@@ -66,19 +66,26 @@ export function toneHz(plan: TonePlan, tone: number): number {
   return plan.baseHz + tone * plan.stepHz;
 }
 
+/** Most repeats of a plan; far above any realistic value (the shipped plans use 2). */
+const TONE_REPEATS_MAX = 1000;
+
 /** The rate must be an integer in 8000..192000 Hz and the top tone below 0.45 of it (room for the filter). */
 export function rateFits(plan: TonePlan, sampleRate: unknown): sampleRate is number {
-  // a plan that is not an object (a hostile or missing argument) fits no rate: `bad-rate`, never a throw
+  // a plan that is not an object (a hostile or missing argument) fits no rate: `bad-rate`, which also covers an unusable plan, never a throw
   if (typeof plan !== 'object' || plan === null) return false;
   const positive = (v: unknown, integer: boolean): boolean =>
     typeof v === 'number' && Number.isFinite(v) && v > 0 && (!integer || Number.isInteger(v));
-  // every number of the plan must be usable: a zero or negative length or repeat count would reach `render`
+  const notNegative = (v: unknown): boolean =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  // every number of the plan must be usable: a zero or negative length or repeat count would reach
+  // `render`. A gap or a fade of 0 is valid (no gap; `render` keeps one sample of fade). The cap on
+  // `repeats` only bounds the work of the render loop; the encoder's own length check still applies.
   if (
     !positive(plan.repeats, true) ||
-    plan.repeats > 16 ||
+    plan.repeats > TONE_REPEATS_MAX ||
     !positive(plan.toneMs, false) ||
-    !positive(plan.gapMs, false) ||
-    !positive(plan.fadeMs, false) ||
+    !notNegative(plan.gapMs) ||
+    !notNegative(plan.fadeMs) ||
     !positive(plan.stepHz, false) ||
     !positive(plan.baseHz, false) ||
     typeof plan.amplitude !== 'number' ||

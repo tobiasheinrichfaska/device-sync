@@ -31,7 +31,7 @@ whose prototype is not `Object.prototype` or null), objects with a `toJSON`, fun
 ## Markers
 
 `marker(appId, kind, version)` = `${appId}-${kind}:${version}`. `appId` must match
-`^[a-z][a-z0-9]{1,15}$`. Every marker enters hashes, key derivation and AAD, so a different `appId` never
+`^[a-z][a-z0-9]{1,15}$`. `marker` throws `invalid appId` for anything else: in the low-level layers (the strict wire readers and writers of core, post and group, e.g. `readPostMessage`, `readMailbox`, `readEnvelope`, `parseHello`, `parseSealedMessage`, `readFileHeader`, `addEnvelopes`, `pruneMailbox`, `postStart`, `dayChecks`, `mailboxCheck`, `envelopeId`, `parseGrant`) an invalid app id is a programming error and throws. Only the drivers and predicates named in `docs/sync.md` and `docs/channel.md` answer a code or `false`. Every marker enters hashes, key derivation and AAD, so a different `appId` never
 produces the same bytes. All markers of this format use version `2` (`FORMAT_VERSION`).
 
 ## Device keys and points

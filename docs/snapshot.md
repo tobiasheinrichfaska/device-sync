@@ -79,12 +79,13 @@ earlier), an erased change only beside the deletion of its record, no key twice 
 already (`signOwnChanges`, `insertSignatures`). Any device can make one, also one that itself started
 from a snapshot. It returns `{ ok: false, reason }` with the codes below.
 
-| Code                      | Meaning                                                     |
-| ------------------------- | ----------------------------------------------------------- |
-| `unsigned`                | a change of the log has no signature yet                    |
-| `missing-history`         | the log lacks the change at a device's number in the vector |
-| `erased-without-deletion` | an erased change whose record's deletion is not in the log  |
-| `too-large`               | over `maxSnapshotChanges` or `maxSnapshotChars`             |
+| Code                      | Meaning                                                      |
+| ------------------------- | ------------------------------------------------------------ |
+| `unsigned`                | a change of the log has no signature yet                     |
+| `missing-history`         | the log lacks the change at a device's number in the vector  |
+| `erased-without-deletion` | an erased change whose record's deletion is not in the log   |
+| `too-large`               | over `maxSnapshotChanges` or `maxSnapshotChars`              |
+| `bad-input`               | `appId` or `dataSet` is not a valid name (never a rejection) |
 
 ## Starting from one
 

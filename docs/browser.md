@@ -93,8 +93,8 @@ key.
 ### The group state at rest
 
 The group layer's state holds raw 32-byte keys (`docs/group.md`, "The state at rest"). The app does not store
-its text as plain text: `loadOrCreateWrapKey(store)` returns a non-extractable AES-256-GCM `CryptoKey`
-(`generateKey` with `extractable: false`, usages `encrypt` and `decrypt`; record `group-wrap-key`, kind
+its text as plain text: `loadOrCreateWrapKey(store)` returns `{ ok: true, value: { key, created } }`, where `key` is a non-extractable
+AES-256-GCM `CryptoKey` (`generateKey` with `extractable: false`, usages `encrypt` and `decrypt`; record `group-wrap-key`, kind
 `wrapkey`, structured-cloned like the device keys) and `putGroupState`/`getGroupState` seal and open the state
 with it. The sealed text is a record of kind `sealed` (`{ v: 1, kind: 'sealed', text }`, up to `sealedMax`
 characters), named `group-state:<hash of app and data set>` (the hash input is length-prefixed, so no two pairs of app id and data set name share a record), one per data set. The reader of the key store is

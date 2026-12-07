@@ -1,5 +1,6 @@
 import { base64url, canonical, marker, sha256Text, verifyText, signText } from '../core/index.ts';
 import { hasDuplicateKeys, isCompactJson, membersInOrder } from '../core/json.ts';
+import { isAppId } from '../core/appid.ts';
 import { heldIn } from './chain.ts';
 import { changeLink } from './check.ts';
 import { resolveLimits, type Limits } from './limits.ts';
@@ -111,7 +112,9 @@ export type SnapshotFailure =
   | 'missing-history'
   /** An erased change whose record's deletion is not in the log (a rejected change of an approval hook). */
   | 'erased-without-deletion'
-  | 'too-large';
+  | 'too-large'
+  /** `appId` or `dataSet` is not a valid name (checked before anything is made). */
+  | 'bad-input';
 
 export type SnapshotResult =
   | { readonly ok: true; readonly snapshot: Snapshot }
@@ -211,6 +214,8 @@ export async function snapshot(
   options: SnapshotOptions,
 ): Promise<SnapshotResult> {
   const limits = resolveLimits(options.limits);
+  if (!isAppId(options.appId) || !label(options.dataSet, limits.maxName))
+    return { ok: false, reason: 'bad-input' };
   const retained = condense(replica);
   if (typeof retained === 'string') return { ok: false, reason: retained };
   if (retained.length > limits.maxSnapshotChanges) return { ok: false, reason: 'too-large' };
