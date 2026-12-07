@@ -274,7 +274,7 @@ the repository's project notes.
 - Audit waves 1 to 5 (`tests/group/review6.test.ts`, stand memory, framing eviction, notice ceiling, group same-key merge, stored replica writer).
 - Seeded fuzzing of strict readers: `tests/fuzz-all.test.ts` plus fuzz blocks named in its header.
 - Committed vectors for other implementations (`tests/vectors/`), and independent `node:crypto` references (`tests/core/reference.ts`, `tests/core/envelope-reference.ts`, `tests/push/reference.ts`, `tests/group/reference.ts`, `tests/group/rest-reference.ts`) plus a naive differential trust reference (`tests/trust/reference.test.ts`). Caveat: written in the same project from the same texts.
-- A lifecycle integration test (`tests/sync/lifecycle.test.ts`) and 24 opt-in tests in real Chromium (`tests/real-browser/browser.real.ts`).
+- A lifecycle integration test (`tests/sync/lifecycle.test.ts`) and 25 opt-in tests in real Chromium (`tests/real-browser/browser.real.ts`).
 - Relay conformance against the real relay server (opt-in, `tests/relay-real/conformance.real.test.ts`), run once on 2026-11-22.
 
 **Not done**

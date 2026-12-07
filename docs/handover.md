@@ -9,7 +9,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 
 - Branch `claude/project-status-ic3g1l`, pull request **#2** (ready for review, not merged: only the
   owner merges). Head at the time of writing: `fa76aec`. CI ("Tests": typecheck, format, tests, build)
-  was green on that commit. Local run: `npm run typecheck`, `npx vitest run` = 124 files, 1904 tests,
+  was green on that commit. Local run: `npm run typecheck`, `npx vitest run` = 176 files, 2340 tests,
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.
@@ -26,7 +26,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 npm run typecheck
 npx vitest run                  # default suite (about 40-60 s; the machine's load changes timings)
 npx prettier --check src tests docs
-npm run test:browser            # opt-in: 24 tests in real Chromium (Playwright is preinstalled, do not install)
+npm run test:browser            # opt-in: 25 tests in real Chromium (Playwright is preinstalled, do not install)
 RELAY_REAL_PATH=<path to the relay server's source> npm run test:relay-real   # opt-in, real relay server
 ```
 

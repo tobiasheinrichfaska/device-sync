@@ -17,7 +17,7 @@ shapes, merge rules on a business level, rights, texts and UI belong to your app
 - `relay`: client of a store-and-forward relay ([docs/relay-protocol.md](docs/relay-protocol.md)), framing, conformance cases (`device-sync/conformance`)
 - `transfer`: QR fountain frames, tone messages, direct connection by exchanged texts
 - `push`: ring request, Web Push encryption, VAPID, service worker template
-- `browser`: IndexedDB key store, credential store, one listener per tab, camera and audio interfaces ([docs/browser.md](docs/browser.md); 24 opt-in tests in real Chromium, not on real devices or other browsers)
+- `browser`: IndexedDB key store, credential store, one listener per tab, camera and audio interfaces ([docs/browser.md](docs/browser.md); 25 opt-in tests in real Chromium, not on real devices or other browsers)
 - `group`: shared key per data set, epochs, grants, rotation on removal
 - `lock`: contact deadline, signed operator orders (the wipe is only a hook result)
 - `sync`: pull rounds over the relay, removal enforced at the transport, mailbox exchange, snapshot catch-up

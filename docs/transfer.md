@@ -1,6 +1,6 @@
 # Transfer layer: QR frames, tones, direct connection
 
-**New, not yet reviewed, exercised in real Chromium only by the opt-in `npm run test:browser` suite (24 tests, headless, no real camera or microphone, no other browsers).** This document says what `src/transfer/` builds, what
+**New, not yet reviewed, exercised in real Chromium only by the opt-in `npm run test:browser` suite (25 tests, headless, no real camera or microphone, no other browsers).** This document says what `src/transfer/` builds, what
 it does not protect, and the numbers and codes the tests hold the code to (`tests/transfer/docs.test.ts`).
 
 The layer moves **opaque bytes** from one device to another without a server of its own: as an animated

@@ -1,6 +1,6 @@
 # Browser layer: key storage, one listener per device, camera and audio
 
-**New, not yet reviewed, and only exercised in real Chromium by the opt-in `npm run test:browser` suite (24 tests, headless, no real camera, microphone or other browsers).** This document says what `src/browser/` builds,
+**New, not yet reviewed, and only exercised in real Chromium by the opt-in `npm run test:browser` suite (25 tests, headless, no real camera, microphone or other browsers).** This document says what `src/browser/` builds,
 what it does not protect, and the numbers and codes the tests hold the code to
 (`tests/browser/docs.test.ts`). Everything was tested against small fakes written for this repository (an
 in-memory IndexedDB, a Web Locks manager, a broadcast channel, a virtual clock, a `MediaDevices` with counted
