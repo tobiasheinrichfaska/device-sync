@@ -38,6 +38,12 @@ export interface SetPeerState {
   endedMs?: number;
   /** The id of the last ask this device sent (a `behind` hint is believed only for it). */
   lastAsk?: string;
+  /**
+   * A round with this peer was refused with `forged:own-history`: THIS device is the problem (restored from an
+   * old state). No new ask until `untilMs`; cleared by a round that ends without refusal.
+   */
+  selfRefused?:
+    { readonly strikes: number; readonly sinceMs: number; readonly untilMs: number } | undefined;
   /** The peer said our stand is below its base: ask it for a snapshot when the window allows. */
   wantSnapshot: boolean;
   /** A snapshot asked for and not yet taken (or timed out). */

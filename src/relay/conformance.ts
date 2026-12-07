@@ -67,6 +67,13 @@ export interface PossessionSpec {
   readonly certificate: string;
   /** Seconds added to the server's now for the signed time. Default 0. */
   readonly offset?: number;
+  /**
+   * For a time boundary: before the signed time is taken, wait (at most about a second, real time)
+   * until the millisecond within the second of the server's clock is in `[alignMs, alignMs + 300)`, so a
+   * request that completes within 680 ms never crosses a second boundary (the signed time and the
+   * server's clock are whole seconds, a crossing moves the difference by one).
+   */
+  readonly alignMs?: number;
   /** Made once under this name and reused (a replay of the same request). */
   readonly name?: string;
   /** Sign this path / this body instead of the ones sent (a signature for another request). */
@@ -217,6 +224,19 @@ interface Env {
   readonly fixture: ConformanceFixture;
   readonly nowMs: () => number;
   readonly ctx: Context;
+}
+
+/** Wait (bounded, real time) until the clock's millisecond in the second is in [from, from + 300). */
+async function alignToSecond(nowMs: () => number, from: number): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < 1100) {
+    const ms = ((nowMs() % 1000) + 1000) % 1000;
+    if (ms >= from && ms < from + 300) return;
+    const wait = ms < from ? from - ms : 1000 - ms + from;
+    await new Promise<void>((resolve) =>
+      globalThis.setTimeout(resolve, Math.max(1, Math.min(wait, 50))),
+    );
+  }
 }
 
 async function mint(kind: string, args: string[], env: Env): Promise<string> {
@@ -482,6 +502,7 @@ async function runStep(
       let value = pz.name === undefined ? undefined : env.ctx.possessions.get(pz.name);
       if (value === undefined) {
         const key = await deviceKey(pz.key, env);
+        if (pz.alignMs !== undefined) await alignToSecond(env.nowMs, pz.alignMs);
         const t = Math.floor(env.nowMs() / 1000) + (pz.offset ?? 0);
         const text = possessionText(
           step.request.method,

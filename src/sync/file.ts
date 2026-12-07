@@ -281,8 +281,9 @@ export type MakeFileResult =
       readonly ok: true;
       /** The sealed file: hand it to the recipient by any way. */
       readonly file: Uint8Array;
-      /** The replicas with this device's own changes signed (keep them). */
+      /** The replicas with this device's own changes signed (keep them). Also for a removal notice. */
       readonly replica: Replica;
+      /** Every registered set's replica, own changes signed (keep them), whatever the file carries. */
       readonly sets: Readonly<Record<string, Replica>>;
       /** Changes and envelopes in the file. */
       readonly changes: number;
@@ -362,11 +363,17 @@ export async function makeExchangeFile(
       random: cfg.random(12),
     });
     if (!sealed.ok) return refuse('seal-failed', sealed.reason);
+    // The notice carries no set content, but the returned replicas are this device's own state: keep them
+    // (signed), or a caller adopting `sets` would lose every registered set.
+    const heldSets: Record<string, Replica> = {};
+    for (const name of names) {
+      heldSets[name] = await signed(params.held?.sets?.[name] ?? emptyReplica(own.device), name);
+    }
     return {
       ok: true,
       file: sealed.file,
       replica: main,
-      sets: {},
+      sets: heldSets,
       changes: 0,
       envelopes: 0,
       more: false,

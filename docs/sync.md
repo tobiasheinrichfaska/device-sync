@@ -345,6 +345,18 @@ and nothing else) but cannot forge one; a removed device that never collects is 
 shows a removed device the entries of the devices that vouch for it (names, roles, keys, relay ids), which
 it could already see while it was a member.
 
+## Restored device
+
+A device restored from an old backup holds fewer of its own numbers than its peers do. Every answer that
+carries its own signed changes is refused as `forged:own-history` (detail of the `round-refused` event), and
+no later session can fix that: the device itself is the problem. It must re-enrol with a NEW device id.
+Meanwhile the driver does not retry at full cadence: after such a refusal that peer and set are not asked
+again for `ownHistoryBackoffMs`, doubling per refusal in a row up to `ownHistoryBackoffMaxMs`. Only exactly
+`forged:own-history` backs off; every other refusal (and `diverged`) retries as before, and a round that
+ends without refusal clears the backoff. Asks FROM the peer are still answered. No check is relaxed.
+`SyncReport.restored` (`{ peer, set, strikes }`, every step while the backoff stands) tells the app to ask
+the user to re-enrol.
+
 ## Diverged
 
 When two honest devices hold different versions of one change number of a third device (for example a
@@ -424,6 +436,8 @@ prefix is refused again and again (stop exchanging with it, raise the receiver's
 | `snapshotCadenceMs`      | 10_000    | the slowest step cadence a snapshot completes at: scales its outbox expiry and the asker's wait (bulk rate: half of `maxDropsPerStep`) |
 | `snapshotWindowMs`       | 300_000   | one snapshot made, and one asked for, per peer and set per window (`snapshot-rate-limited`)                                            |
 | `snapshotBackoffMaxMs`   | 3_600_000 | longest wait before a snapshot refused for approval is asked for again (`snapshot-blocked`)                                            |
+| `ownHistoryBackoffMs`    | 60_000    | wait before a peer and set are asked again after a round was refused as `forged:own-history`; doubles per refusal in a row             |
+| `ownHistoryBackoffMaxMs` | 3_600_000 | longest of those waits                                                                                                                 |
 | `maxSnapshotsPerStep`    | 1         | snapshots judged per step over all peers (each costs a signature check per retained change)                                            |
 | `maxEvents`              | 50        | events listed in one report                                                                                                            |
 | `busyHoldMs`             | 30_000    | after a frame came or went the step stays "busy" (fast cadence) this long                                                              |

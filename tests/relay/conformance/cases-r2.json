@@ -5836,7 +5836,8 @@
             "possession": {
               "key": "k1",
               "certificate": "{{certificate:alpha:1:dA:buero:k1:86400:main:c}}",
-              "offset": 120
+              "offset": 120,
+              "alignMs": 20
             }
           },
           "expect": {
@@ -5888,7 +5889,8 @@
             "possession": {
               "key": "k1",
               "certificate": "{{certificate:alpha:1:dA:buero:k1:86400:main:c}}",
-              "offset": -121
+              "offset": -121,
+              "alignMs": 20
             }
           },
           "expect": {
@@ -5921,7 +5923,8 @@
             "possession": {
               "key": "k1",
               "certificate": "{{certificate:alpha:1:dA:buero:k1:86400:main:c}}",
-              "offset": 122
+              "offset": 122,
+              "alignMs": 20
             }
           },
           "expect": {

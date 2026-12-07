@@ -25,6 +25,7 @@ export type {
   SyncConfig,
   SyncEvent,
   SyncRelay,
+  Restored,
   SyncReport,
   SyncResult,
 } from './step.ts';

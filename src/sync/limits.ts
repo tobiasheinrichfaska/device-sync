@@ -58,6 +58,9 @@ export interface SyncLimits {
   readonly snapshotWindowMs: number;
   /** After a snapshot is refused for an approval reason (`not-approved`, `held-change`) the next ask waits the window, then twice, four times ... this long at most, unless the replica's approval state changes. */
   readonly snapshotBackoffMaxMs: number;
+  /** After a round was refused as `forged:own-history` (this device was restored from an old state) the next ask of that peer and set waits this long, then twice, four times ... at most `ownHistoryBackoffMaxMs`. */
+  readonly ownHistoryBackoffMs: number;
+  readonly ownHistoryBackoffMaxMs: number;
   /** Snapshots judged per step over all peers together (each costs one signature check per retained change); more are dropped. */
   readonly maxSnapshotsPerStep: number;
   /** Events listed in one report. */
@@ -109,6 +112,8 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   snapshotCadenceMs: 10_000,
   snapshotWindowMs: 300_000,
   snapshotBackoffMaxMs: 3_600_000,
+  ownHistoryBackoffMs: 60_000,
+  ownHistoryBackoffMaxMs: 3_600_000,
   maxSnapshotsPerStep: 1,
   maxEvents: 50,
   busyHoldMs: 30_000,

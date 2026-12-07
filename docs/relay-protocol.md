@@ -1002,7 +1002,7 @@ passwords the server must hold: app, group, text, end, most uses, whether the gr
 private half never leaves the runner), `certificate:APP:GROUP:DEVICE:ROLE:KEY:OFFSET:SECRET[:NAME]` and
 `invitation2:APP:GROUP:INVITER:ROLE:OFFSET:SECRET:NAME` (in a role `~` stands for `:`),
 `founder:APP:GROUP:OFFSET:DEVELOPERKEY:NAME` and `header:possession` or `header:version`. A request may carry
-`possession: { key, certificate, offset?, name?, signPath?, signBody? }` (the runner signs the request it sends,
+`possession: { key, certificate, offset?, alignMs?, name?, signPath?, signBody? }` (the runner signs the request it sends,
 or another one, and adds the header; a `name` makes the value once and reuses it, a replay), and
 `version: N` (the version header). An expectation may add `headersInclude` (every token is in a list-valued
 header). The runner needs nothing from the server for any of it.
@@ -1011,7 +1011,12 @@ header). The runner needs nothing from the server for any of it.
 exactly the limit and one byte more, exactly the byte limit of a collect (messages that fill it) and one byte less,
 the 301st request of one device (and another device that is not held back), the 121st second of the possession
 time (121 seconds behind; 120 ahead is taken), the 21st password try, the third device of a relay that may know
-two. A time limit of the relay is tested 200 ms inside and 200 ms outside, never at the exact millisecond (a
+two. The signed time and the server's clock are whole seconds, so a request that crosses a second boundary
+between signing and checking moves the difference by one; the three steps at the possession limit therefore carry
+`alignMs: 20`: before the runner takes the signed time it waits (at most about a second, real time, by the clock it
+was given) until the millisecond within the second is in `[alignMs, alignMs + 300)`, so a request that completes
+within 680 ms cannot cross a boundary (a runner in another language does the same or accepts a rare false result;
+a server must not depend on it). A time limit of the relay is tested 200 ms inside and 200 ms outside, never at the exact millisecond (a
 message waits 30 s: still there at 29.8 s, gone at 30.2 s; presence likewise), because the runner's requests take
 time of their own and a real server's clock keeps running between two steps. A block is tested to still hold
 after 89 days and 23 hours; when it ends after 90 days is open point 17 and no case pins it. Some error kinds

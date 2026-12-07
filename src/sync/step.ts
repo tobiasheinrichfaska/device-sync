@@ -77,6 +77,16 @@ import {
 import type { RelayClient } from '../relay/index.ts';
 import { resolveSyncLimits, type SyncCode, type SyncLimits } from './limits.ts';
 import { isDivergenceRefusal, type Divergence } from './file.ts';
+
+/** A peer and set whose rounds are refused as `forged:own-history` (this device was restored from an old state). */
+const OWN_HISTORY = 'forged:own-history';
+
+export interface Restored {
+  readonly peer: string;
+  readonly set: string;
+  /** Refusals in a row. */
+  readonly strikes: number;
+}
 import { elapsed, noteLapses, noticeTargetsOf, noticeWatchOf, rememberTold } from './notice.ts';
 import { buildRoster, type Peer, type Roster } from './roster.ts';
 import {
@@ -201,6 +211,13 @@ export interface SyncReport {
    * "Diverged". Also an event `diverged` per case.
    */
   readonly diverged: readonly Divergence[];
+  /**
+   * Peers and sets whose rounds are refused as `forged:own-history`: this device holds an older state of its own
+   * log than the peers (restored from a backup). Retrying cannot help; the asks to those peers back off
+   * (`ownHistoryBackoffMs` doubling to `ownHistoryBackoffMaxMs`). Tell the user to re-enrol with a NEW device id
+   * (docs/sync.md "Restored device").
+   */
+  readonly restored: readonly Restored[];
   /** Snapshots taken at this step (a refused one is a `snapshot-refused` event with the reason). */
   readonly caughtUp: readonly CaughtUp[];
   /** Envelopes that came into the mailbox at this step (open the ones for this device: `openChannel`). */
@@ -514,6 +531,11 @@ async function run(
       passed,
       caughtUp,
       diverged: [...divergedMap.values()],
+      restored: [...state.peers].flatMap(([peer, p]) =>
+        [...p.sets].flatMap(([set, sp]) =>
+          sp.selfRefused ? [{ peer, set, strikes: sp.selfRefused.strikes }] : [],
+        ),
+      ),
       received,
       acknowledged,
       events,
@@ -728,6 +750,14 @@ async function run(
         noteDiverged(peer.device, ctx.name, failure, step.session.subjectDevice);
         return note('diverged', peer.device, step.session.subjectDevice ?? failure);
       }
+      if (failure === OWN_HISTORY) {
+        const strikes = Math.min((ps.selfRefused?.strikes ?? 0) + 1, 32);
+        const delay = Math.min(
+          lim.ownHistoryBackoffMs * 2 ** (strikes - 1),
+          lim.ownHistoryBackoffMaxMs,
+        );
+        ps.selfRefused = { strikes, sinceMs: now, untilMs: now + delay };
+      }
       return note('round-refused', peer.device, failure);
     }
     round.session = step.session;
@@ -736,6 +766,7 @@ async function run(
     }
     if (!last) return;
     applied += step.session.taken;
+    ps.selfRefused = undefined;
     ps.round = undefined;
     ps.endedMs = now;
     ps.again =
@@ -1185,6 +1216,13 @@ async function run(
         if (!presentIds.has(peer.relayId) || !may(ctx, peer)) continue;
         const ps: SetPeerState = setPeer(state, peer.device, ctx.name);
         if (ps.round) continue;
+        // this device is the problem (restored): asking again at full cadence only costs work
+        if (
+          ps.selfRefused &&
+          !elapsed(now, ps.selfRefused.sinceMs, ps.selfRefused.untilMs - ps.selfRefused.sinceMs)
+        ) {
+          continue;
+        }
         if (cfg.snapshot && ps.wantSnapshot && !ps.snapWait) {
           ps.wantSnapshot = false;
           const block = ps.snapBlock;

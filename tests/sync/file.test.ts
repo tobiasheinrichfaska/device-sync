@@ -322,6 +322,34 @@ describe('a file for a removed device', () => {
   });
 });
 
+describe('a file for a removed device keeps the registered sets', () => {
+  it('returns every registered set, signed, so adopting made.sets loses nothing', async () => {
+    const w = await world(['A', 'B', 'C']);
+    const [a, , c] = w.members as [Member, Member, Member];
+    removeFrom(a, c);
+    const sets = { [PLAN]: {}, other: {} };
+    let plan = put(emptyReplica(a.id), PLAN, 'r1', 1);
+    plan = put(plan, PLAN, 'r2', 2);
+    const other = put(emptyReplica(a.id), 'other', 'o1', 1);
+    const made = await makeExchangeFile(cfgOf(a, sets), {
+      to: c.id,
+      replica: a.replica,
+      held: { sets: { [PLAN]: plan, other } },
+      nowMs: NOW,
+    });
+    if (!made.ok) throw new Error(`${made.reason} ${made.detail}`);
+    expect(made.removalNotice).toBe(true);
+    expect(Object.keys(made.sets).sort()).toEqual(['other', PLAN]);
+    expect(rows(made.sets[PLAN])).toEqual(['r1', 'r2']);
+    expect(rows(made.sets.other)).toEqual(['o1']);
+    for (const r of Object.values(made.sets)) {
+      const own = r.log.filter((c) => c.device === a.id);
+      expect(own.length).toBeGreaterThan(0);
+      expect(own.every((c) => typeof c.sig === 'string')).toBe(true);
+    }
+  });
+});
+
 describe('stand memory', () => {
   it('takes the newest stand as it is, is bounded by peers, and reads back strictly', () => {
     let m = EMPTY_STANDS;
