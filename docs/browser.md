@@ -146,7 +146,8 @@ connection and deletes the database.
 `wipe()` (also through the credential store) answers `closed` and cannot survive the clear; writes issued
 before the call run before the clear. It clears the store first, then closes and deletes the database: the data is gone even if another tab
 keeps the delete from finishing (`blocked`); it answers ok when either step succeeded and the failure of the
-delete only when both failed.
+delete only when both failed. After such a failure the handle stays closed (writes answer `closed`), and
+a second `wipe()` tries the delete again; once a wipe has answered ok, later calls answer `closed`.
 
 ### The credential store
 

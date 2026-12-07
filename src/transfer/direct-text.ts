@@ -26,7 +26,8 @@ export type TextReason =
   | 'bad-sdp';
 
 const SESSION = /^[0-9a-f]{16}$/;
-const FINGERPRINT = /^a=fingerprint:sha-(256|384|512) [0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$/;
+const FINGERPRINT = /^a=fingerprint:sha-(256|384|512) ([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2})*)$/;
+const FINGERPRINT_OCTETS: Readonly<Record<string, number>> = { '256': 32, '384': 48, '512': 64 };
 
 /**
  * Strict check of a description: printable ASCII with CRLF line ends, bounded, `v=0` first, exactly one
@@ -52,7 +53,8 @@ export function readSdp(sdp: unknown): TransferResult<string, 'bad-sdp'> {
         return fail('bad-sdp');
     }
     if (line.startsWith('a=fingerprint:')) {
-      if (!FINGERPRINT.test(line)) return fail('bad-sdp');
+      const m = FINGERPRINT.exec(line);
+      if (!m || m[2]!.split(':').length !== FINGERPRINT_OCTETS[m[1]!]) return fail('bad-sdp');
       fingerprints.add(line.toUpperCase());
     }
   }

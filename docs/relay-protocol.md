@@ -1016,7 +1016,7 @@ between signing and checking moves the difference by one; the three steps at the
 `alignMs: 20`: before the runner takes the signed time it waits (at most about a second, real time, by the clock it
 was given) until the millisecond within the second is in `[alignMs, alignMs + 300)`, so a request that completes
 within 680 ms cannot cross a boundary (a runner in another language does the same or accepts a rare false result;
-a server must not depend on it). A time limit of the relay is tested 200 ms inside and 200 ms outside, never at the exact millisecond (a
+a server must not depend on it; the wait is best effort: a coarse injected clock makes the runner give up early and go on unaligned). A time limit of the relay is tested 200 ms inside and 200 ms outside, never at the exact millisecond (a
 message waits 30 s: still there at 29.8 s, gone at 30.2 s; presence likewise), because the runner's requests take
 time of their own and a real server's clock keeps running between two steps. A block is tested to still hold
 after 89 days and 23 hours; when it ends after 90 days is open point 17 and no case pins it. Some error kinds

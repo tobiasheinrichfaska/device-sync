@@ -127,7 +127,8 @@ export class Sim {
   /** The tab does nothing between `from` and `until` (its events wait); its clock reading does not stop. */
   pause(id: string, from: number, until: number): void {
     this.push(from, 'act', id, () => {
-      this.peers.get(id)!.pausedUntil = until;
+      const peer = this.peers.get(id)!;
+      peer.pausedUntil = Math.max(peer.pausedUntil, until);
     });
   }
 

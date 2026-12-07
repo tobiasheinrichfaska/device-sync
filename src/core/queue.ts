@@ -11,6 +11,9 @@
  *   const queue = createWriteQueue();
  *   await queue.enqueue(() => storeReplica(write, currentReplica()));
  *
+ * A job must never await another `enqueue` on the SAME queue: that job waits for this one to settle and
+ * this one waits for it, so both wait for ever (a deadlock). Call the inner work directly instead.
+ *
  * It orders jobs inside one tab only; two tabs need a lock (see `createSingleListener`).
  */
 export interface WriteQueue {

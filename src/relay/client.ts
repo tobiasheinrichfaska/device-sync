@@ -326,6 +326,8 @@ export class RelayClient {
   /** The access text the relay last called of no use; while the store still holds it, calls fail at once. */
   private stale: string | undefined;
   private enrolling: Promise<RelayResult<EnrolValue>> | undefined;
+  /** The `forgets` count the running enrolment started under. */
+  private enrollingForgets = 0;
   private renewing: Promise<RelayResult<{ until: string; info?: RelayInfo }>> | undefined;
   private reenrolFlight: Promise<boolean> | undefined;
   /**
@@ -841,11 +843,18 @@ export class RelayClient {
    * back (`blocked-mark`): the app calls `forget()` when the person chose to start again.
    */
   enrol(how: Enrolment, opts: { signal?: AbortSignal } = {}): Promise<RelayResult<EnrolValue>> {
-    if (this.enrolling) return this.enrolling;
-    const p = this.doEnrol(how, opts.signal).finally(() => {
-      this.enrolling = undefined;
+    // An enrolment that began before a `forget()` is never shared with a call after it: that one is
+    // superseded and stores nothing, so the later call runs its own with its own proof.
+    if (this.enrolling && this.enrollingForgets === this.forgets) return this.enrolling;
+    const p: Promise<RelayResult<EnrolValue>> = this.doEnrol(
+      how,
+      opts.signal,
+      this.forgets,
+    ).finally(() => {
+      if (this.enrolling === p) this.enrolling = undefined;
     });
     this.enrolling = p;
+    this.enrollingForgets = this.forgets;
     return p;
   }
 
@@ -894,6 +903,7 @@ export class RelayClient {
   private async doEnrol(
     how: Enrolment,
     signal: AbortSignal | undefined,
+    forgotten: number,
   ): Promise<RelayResult<EnrolValue>> {
     // A blocked mark may be stored: a store that cannot be read, or holds a text this version does not
     // understand (a mark of a newer format?), never lets the device enrol itself back. `forget()` clears it.
@@ -910,7 +920,6 @@ export class RelayClient {
     }
     const way = this.wayOf(how);
     if (!way) return local('bad-argument');
-    const forgotten = this.forgets;
     const signer = this.o.signer;
     // An invitation of revision 2 is taken in together with this device's key: without a signer nothing is sent.
     if (way.member === 'einladung' && !way.old && !signer) return local('no-signer');
@@ -962,6 +971,9 @@ export class RelayClient {
     // The baseline is read BEFORE the write that may fail: credentials another tab stores in the
     // window after the failure must not become the baseline that `saveCredentials()` overwrites.
     const before = await this.loadState();
+    // A `forget()` that returned (or began) while the baseline was read: nothing is stored. No await
+    // lies between this check and the start of the write (`writeStore` calls `set` at once).
+    if (this.forgets !== forgotten) return local('superseded', 1);
     try {
       await this.writeStore(() => this.o.store.set(writeStoredCredentials(r.value.creds)));
       this.unsaved = undefined;

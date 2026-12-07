@@ -80,6 +80,7 @@ The header's `rs` field is the record size that was **requested**; the record it
 it: it is exactly plaintext + the delimiter + `padding` zero octets + the 16-octet tag, which must not be
 longer than `rs` (otherwise `too-long`; an `rs` below 18 or above 4096 is `record-size`, a `padding` above
 4096 is `padding`). So a body is always 86 + plaintext + 1 + `padding` + 16 octets, whatever `rs` says.
+The `rs` field is not covered by the AEAD (RFC 8188: only the key, nonce and record are authenticated), so a changed `rs` that is still at least the record length decrypts to the same plaintext.
 `tests/vectors/push-extra.json` has bodies for `rs` 18, 100 (padding 20; and a record that fills `rs`
 exactly) and 4096 (padding 3900), made from a fixed sender key, salt and auth secret, and the refusals.
 

@@ -402,6 +402,27 @@ describe('wipe', () => {
     tab.close();
   });
 
+  it('a failed wipe (clear and delete both failed) can be tried again; writes stay refused', async () => {
+    const idb = new FakeIdb();
+    const { store } = await opened(idb);
+    await store.putText('a', '1');
+    idb.faults.commitError = 'QuotaExceededError';
+    const real = idb.deleteDatabase.bind(idb);
+    let fail = true;
+    idb.deleteDatabase = (name: string) => {
+      if (fail) throw new Error('boom');
+      return real(name);
+    };
+    const first = await store.wipe();
+    expect(first.ok).toBe(false);
+    expect(await store.putText('b', '2')).toEqual({ ok: false, reason: 'closed' });
+    fail = false;
+    expect(await store.wipe()).toEqual({ ok: true, value: null });
+    expect(idb.dbs.has(DB.name)).toBe(false);
+    // once done, final
+    expect(await store.wipe()).toEqual({ ok: false, reason: 'closed' });
+  });
+
   it('is final at once: a write issued after wipe() was called is refused and nothing survives', async () => {
     const idb = new FakeIdb();
     const { store } = await opened(idb);

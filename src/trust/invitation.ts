@@ -1,6 +1,6 @@
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
 import { resolveValidators } from './ids.ts';
-import type { DeviceEntry, DeviceStatus, Introduction, ProtocolOptions, Voucher } from './types.ts';
+import type { DeviceEntry, Introduction, ProtocolOptions, Voucher } from './types.ts';
 import {
   decodeUtf8,
   isCode,
@@ -365,11 +365,12 @@ export async function invitationId(open: OpenInvitation): Promise<string> {
  * a second reply with the same code also passes.
  *
  * WARNING: `inviter` is normally an entry from `listDevices`, which is the RAW record (`removed` is
- * what some device wrote last, never the derived verdict). A removed inviter looks fine there, its
- * `mayInvite` answers yes, and the device it admits is trusted by nobody. Pass `status` (the inviter's
- * `deviceStatus`, derived) so that an inviter that is not trusted (removed included) is refused as
- * `inviter-not-trusted`. Without `status` the old behaviour stays: nothing is checked about the
- * inviter's standing here.
+ * what some device wrote last, never the derived verdict). The inviter is this device itself, and
+ * `deviceStatus` of the own id is never trusted (the own id is skipped in the derivation), so it
+ * cannot be used here. Pass `own` instead: the derived `Trust` (or anything with its `selfRemoved`),
+ * or the verdict of the removal notice / the lock. A device that a trusted device removed is refused
+ * as `inviter-not-trusted` (its `mayInvite` would still answer yes on the raw entry, and the device
+ * it admits would be trusted by nobody). Without `own` nothing is checked about the inviter's standing.
  */
 export async function checkReply(
   o: ProtocolOptions & { readonly voucher: Voucher },
@@ -379,11 +380,11 @@ export async function checkReply(
   now: number,
   inviter: DeviceEntry,
   used?: InvitationLedger,
-  status?: DeviceStatus,
+  own?: { readonly selfRemoved: boolean },
 ): Promise<ReplyCheck> {
   if (!open) return { ok: false, reason: 'no-invitation' };
   if (!inviter || !o.voucher) return { ok: false, reason: 'no-inviter' };
-  if (status && (!status.trusted || status.removed)) {
+  if (own?.selfRemoved === true) {
     return { ok: false, reason: 'inviter-not-trusted' };
   }
   if (!(now < open.until)) return { ok: false, reason: 'expired' };

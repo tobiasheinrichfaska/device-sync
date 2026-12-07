@@ -229,7 +229,8 @@ interface Env {
 /**
  * Wait until the injected clock's millisecond in the second is in [from, from + 300). Bounded by the
  * injected clock and by a number of tries: when that clock does not advance across a wait (frozen),
- * the run goes on unaligned.
+ * the run goes on unaligned. Best effort only: a coarse injected clock (whole seconds, or one that
+ * jumps) can give up early, and then the run goes on unaligned and a boundary case can be flaky.
  */
 async function alignToSecond(nowMs: () => number, from: number): Promise<void> {
   const startClock = nowMs();

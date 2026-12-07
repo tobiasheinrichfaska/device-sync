@@ -27,6 +27,9 @@ import { FakePeer } from './direct-fakes.ts';
 import { APP, bytes, rng } from './helpers.ts';
 
 const SESSION = '0123456789abcdef';
+const FP = Array.from({ length: 32 }, (_, i) =>
+  (i + 1).toString(16).padStart(2, '0').toUpperCase(),
+).join(':');
 const SDP = [
   'v=0',
   'o=- 1 2 IN IP4 127.0.0.1',
@@ -34,7 +37,7 @@ const SDP = [
   't=0 0',
   'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
   'c=IN IP4 0.0.0.0',
-  'a=fingerprint:sha-256 AA:BB:CC:DD',
+  `a=fingerprint:sha-256 ${FP}`,
   'a=candidate:1 1 udp 2122260223 192.168.1.20 54321 typ host',
   '',
 ].join('\r\n');
@@ -97,9 +100,19 @@ describe('texts', () => {
       bad(SDP.replace('m=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'm=video 9 RTP/AVP 96')),
     ).toBe(false);
     expect(bad(SDP.replace('m=application', 'm=audio'))).toBe(false);
-    expect(bad(SDP.replace('a=fingerprint:sha-256 AA:BB:CC:DD\r\n', ''))).toBe(false);
-    expect(bad(SDP.replace('sha-256 AA:BB:CC:DD', 'md5 AA'))).toBe(false);
-    expect(bad(SDP.replace('sha-256 AA:BB:CC:DD', 'sha-256 AA:BB:ZZ'))).toBe(false);
+    expect(bad(SDP.replace(`a=fingerprint:sha-256 ${FP}\r\n`, ''))).toBe(false);
+    expect(bad(SDP.replace(`sha-256 ${FP}`, 'md5 AA'))).toBe(false);
+    expect(bad(SDP.replace(`sha-256 ${FP}`, 'sha-256 AA:BB:ZZ'))).toBe(false);
+    const cut = FP.split(':').slice(0, 31).join(':');
+    expect(bad(SDP.replace(FP, cut))).toBe(false); // too short for sha-256
+    expect(bad(SDP.replace(FP, FP + ':00'))).toBe(false); // too long for sha-256
+    expect(bad(SDP.replace(`sha-256 ${FP}`, 'sha-256 AA:BB'))).toBe(false);
+    const f48 = Array.from({ length: 48 }, () => 'AB').join(':');
+    const f64 = Array.from({ length: 64 }, () => 'AB').join(':');
+    expect(bad(SDP.replace(`sha-256 ${FP}`, `sha-384 ${f48}`))).toBe(true);
+    expect(bad(SDP.replace(`sha-256 ${FP}`, `sha-512 ${f64}`))).toBe(true);
+    expect(bad(SDP.replace(`sha-256 ${FP}`, `sha-384 ${FP}`))).toBe(false);
+    expect(bad(SDP.replace(`sha-256 ${FP}`, `sha-512 ${f48}`))).toBe(false);
     expect(bad(SDP + 'm=application 9 UDP/DTLS/SCTP x\r\n')).toBe(false); // two media sections
     expect(bad(SDP.replace('v=0', 'v=1'))).toBe(false);
     expect(bad(SDP.replace(/\r\n/g, '\n'))).toBe(false);
@@ -121,7 +134,7 @@ describe('texts', () => {
     ).description('offer').sdp;
     expect(readSdp(sdp).ok).toBe(true);
     expect(fingerprintsOf(sdp)).toHaveLength(1);
-    expect(fingerprintsOf(SDP)).toEqual(['SHA-256 AA:BB:CC:DD']);
+    expect(fingerprintsOf(SDP)).toEqual([`SHA-256 ${FP}`]);
   });
 
   it('the longest allowed description still fits the text limit', () => {

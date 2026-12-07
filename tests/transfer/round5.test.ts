@@ -20,6 +20,7 @@ import { APP } from './helpers.ts';
 
 const head = ['v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', 't=0 0'];
 const media = 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel';
+const hex = (b: string): string => Array.from({ length: 32 }, () => b).join(':');
 const fp = (n: string): string => `a=fingerprint:sha-256 ${n}`;
 const sdpOf = (lines: string[]): string => lines.join('\r\n') + '\r\n';
 
@@ -28,7 +29,7 @@ describe('round 5: the description reader', () => {
     ...head,
     media,
     'c=IN IP4 0.0.0.0',
-    fp('AA:BB'),
+    fp(hex('AA')),
     'a=candidate:1 1 udp 1 10.0.0.1 9 typ host',
   ]);
 
@@ -37,26 +38,31 @@ describe('round 5: the description reader', () => {
   });
 
   it('a bare line feed inside a line cannot smuggle in another media section', () => {
-    const smuggled = sdpOf([...head, 'a=x\nm=video 9 UDP/TLS/RTP/SAVPF 96', media, fp('AA:BB')]);
+    const smuggled = sdpOf([...head, 'a=x\nm=video 9 UDP/TLS/RTP/SAVPF 96', media, fp(hex('AA'))]);
     expect(readSdp(smuggled)).toEqual({ ok: false, reason: 'bad-sdp' });
-    const smuggled2 = sdpOf([...head, 'a=x\nm=audio 9 UDP/TLS/RTP/SAVPF 111', media, fp('AA:BB')]);
+    const smuggled2 = sdpOf([
+      ...head,
+      'a=x\nm=audio 9 UDP/TLS/RTP/SAVPF 111',
+      media,
+      fp(hex('AA')),
+    ]);
     expect(readSdp(smuggled2).ok).toBe(false);
   });
 
   it('a bare carriage return inside a line is refused too', () => {
-    expect(readSdp(sdpOf([...head, 'a=x\rm=video 9 RTP/AVP 0', media, fp('AA:BB')])).ok).toBe(
+    expect(readSdp(sdpOf([...head, 'a=x\rm=video 9 RTP/AVP 0', media, fp(hex('AA'))])).ok).toBe(
       false,
     );
   });
 
   it('a line feed cannot hide an unchecked fingerprint line', () => {
-    expect(readSdp(sdpOf([...head, media, fp('AA:BB'), 'a=x\na=fingerprint:sha-256 zz'])).ok).toBe(
-      false,
-    );
+    expect(
+      readSdp(sdpOf([...head, media, fp(hex('AA')), 'a=x\na=fingerprint:sha-256 zz'])).ok,
+    ).toBe(false);
   });
 
   it('the text reader refuses the same description', () => {
-    const smuggled = sdpOf([...head, 'a=x\nm=video 9 RTP/AVP 0', media, fp('AA:BB')]);
+    const smuggled = sdpOf([...head, 'a=x\nm=video 9 RTP/AVP 0', media, fp(hex('AA'))]);
     const body = Buffer.from(smuggled).toString('base64url');
     expect(readDirectText(APP, `${APP}-direct:1.offer.0123456789abcdef.${body}`)).toEqual({
       ok: false,
@@ -68,9 +74,11 @@ describe('round 5: the description reader', () => {
   });
 
   it('two different fingerprints are refused, the same one repeated is fine', () => {
-    expect(readSdp(sdpOf([...head, media, fp('AA:BB'), fp('CC:DD')])).ok).toBe(false);
-    expect(readSdp(sdpOf([...head, fp('AA:BB'), media, fp('aa:bb')])).ok).toBe(true);
-    expect(fingerprintsOf(sdpOf([...head, media, fp('aa:bb')]))).toEqual(['SHA-256 AA:BB']);
+    expect(readSdp(sdpOf([...head, media, fp(hex('AA')), fp(hex('CC'))])).ok).toBe(false);
+    expect(readSdp(sdpOf([...head, fp(hex('AA')), media, fp(hex('aa'))])).ok).toBe(true);
+    expect(fingerprintsOf(sdpOf([...head, media, fp(hex('aa'))]))).toEqual([
+      `SHA-256 ${hex('AA')}`,
+    ]);
     expect(candidatesOfSdp(good)).toHaveLength(1);
   });
 });

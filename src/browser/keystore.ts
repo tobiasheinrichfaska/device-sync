@@ -61,7 +61,10 @@ export interface KeyStore {
   putSealed(name: string, text: string): Promise<StoreResult<null>>;
   /** Removes one record (no error when it does not exist). */
   remove(name: string): Promise<StoreResult<null>>;
-  /** Deletes every record and then the database itself. The store is closed afterwards. */
+  /**
+   * Deletes every record and then the database itself. The store is closed afterwards. When both steps
+   * failed, the answer is the failure and a second `wipe()` tries the delete again (writes stay refused).
+   */
   wipe(): Promise<StoreResult<null>>;
   /** Closes the connection; every later call answers `closed`. */
   close(): void;
@@ -274,6 +277,22 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
   let open = true;
   // Set the moment `wipe()` is called: later calls answer `closed`; only the clear itself still runs.
   let wiping = false;
+  // A wipe that failed (the clear AND the delete failed): the handle is closed, a second `wipe()` tries
+  // the delete again (it removes every record with the database); writes stay refused meanwhile.
+  let wipeFailed = false;
+  let wipeRetrying = false;
+  const deleteDb = () =>
+    new Promise<StoreResult<null>>((resolve) => {
+      let req;
+      try {
+        req = idb.deleteDatabase(dbName);
+      } catch (e) {
+        return resolve(fail(reasonOf(e, 'failed')));
+      }
+      req.onsuccess = () => resolve(pass(null));
+      req.onerror = () => resolve(fail(reasonOf(req.error, 'failed')));
+      req.onblocked = () => resolve(fail('blocked'));
+    });
   const closeDb = (): void => {
     if (!open) return;
     open = false;
@@ -430,22 +449,22 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
       // Clear first: the data is gone even if another tab keeps the database from being deleted.
       // The store is final from this call on: a write issued later answers `closed`, so it cannot queue
       // behind the clear and survive it (writes issued before this call run before the clear).
+      if (wipeFailed) {
+        if (wipeRetrying) return fail('closed');
+        wipeRetrying = true;
+        const again = await deleteDb();
+        wipeRetrying = false;
+        wipeFailed = !again.ok;
+        return again;
+      }
       if (wiping || !open) return fail('closed');
       wiping = true;
       const cleared = await transact('readwrite', (os) => os.clear(), true);
       closeDb();
-      const deleted = await new Promise<StoreResult<null>>((resolve) => {
-        let req;
-        try {
-          req = idb.deleteDatabase(dbName);
-        } catch (e) {
-          return resolve(fail(reasonOf(e, 'failed')));
-        }
-        req.onsuccess = () => resolve(pass(null));
-        req.onerror = () => resolve(fail(reasonOf(req.error, 'failed')));
-        req.onblocked = () => resolve(fail('blocked'));
-      });
-      return cleared.ok || deleted.ok ? pass(null) : deleted;
+      const deleted = await deleteDb();
+      if (cleared.ok || deleted.ok) return pass(null);
+      wipeFailed = true;
+      return deleted;
     },
   };
 }

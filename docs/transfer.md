@@ -111,7 +111,7 @@ is a failure. The texts travel by any means (QR codes, a relay, a message).
 `readSdp` accepts a description only if it is printable ASCII with CRLF line ends, within the limits, starts
 with `v=0`, has **exactly one media section and that one is `application`** (so a text cannot ask for a camera
 or a microphone), has **no bare CR or LF inside a line** (a parser that splits on LF would see a line the checks
-did not), and carries DTLS fingerprint lines of the usual shape that **all name one value** (the same one may repeat
+did not), and carries DTLS fingerprint lines of exactly one shape (`sha-256`, `sha-384` or `sha-512` with exactly 32, 48 or 64 colon-separated hex octets; any other hash or count is `bad-sdp`) that **all name one value** (the same one may repeat
 at session and media level; two different values are refused as `bad-sdp`). `fingerprintsOf` returns
 those lines: an app that has an authenticated channel (a sealed session) should sign or compare them, because
 the fingerprint is what binds the data channel to the description that was exchanged.

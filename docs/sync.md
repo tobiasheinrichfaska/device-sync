@@ -305,8 +305,15 @@ device that sees the removal sends the notice; there is no election.
 > **What the app must do:** before (or right after) removing a voucher that introduced others, run
 > `addDevice` on the removing device for each device downstream (C and D, with their `Introduction`s
 > and roles; ask the devices or read them from `listDevices`), sign and let it sync. Then A trusts C
-> and D (they are vouched by A), C and D see B removed, and `rotateAfterRemoval` returns grants for [C, D].
-> Or remove from the lowest-rank side: remove D, then C, then B. Check `Trust.removed` and the number of
+> and D (they are vouched by A) and `rotateAfterRemoval` returns grants for [C, D].
+> **This only works if C and D can trust A.** A device decides by its own viewpoint: C and D must have A
+> among their met-in-person devices (`direct`) or a chain they already trust that reaches A. If they only
+> met B (and D only C), A is trusted by nobody downstream: C and D still trust B, A's removal and its
+> data are not accepted, and A's grants and messages are dropped as `unknown-sender`. So the
+> corrected recipe is: (1) C and D meet A in person (or A is added to their `direct` list in another way
+> they already trust), (2) A runs `addDevice` for C and D, (3) A removes B, (4) A rotates the group key.
+> Only then do C and D see B removed. There is no alternative in removing D, then C, then B: that removes
+> all three and leaves A alone. Check `Trust.removed` and the number of
 > `peers` after every removal; a removal that leaves the group with fewer peers than you expect is this
 > case. Pinned by `tests/trust/lifecycle-audit.test.ts` (F1).
 
@@ -396,7 +403,7 @@ This is by design (a tip is an unproven claim; no check is relaxed), but it is n
 
 - `takeExchangeFile` returns `diverged: Divergence[]` (`{ peer, set, reason, subject? }`) next to `refused`,
   even though the call is `ok: true` with `applied: 0`.
-- `SyncReport.diverged` lists the same for relay rounds (asked or answered), and one `diverged` event per case.
+- `SyncReport.diverged` lists the same for relay rounds (asked or answered), and one `diverged` event per case. It is **per step**: the next `syncOnce` starts with an empty list, so an app must collect the entries over all steps (or act on the `diverged` events) and not read only the last report.
 - `isDivergenceRefusal(text)` tells the two refusal texts.
 
 The app should show it and act on it. Recipe:

@@ -16,7 +16,6 @@ import {
   checkReply,
   computeTrust,
   createInvitation,
-  deviceStatus,
   invitationLink,
   invitationProof,
   judgeRemovalNotice,
@@ -119,7 +118,14 @@ describe('F1: removing a middle voucher of a chain', () => {
     const healed = await computeTrust(fixed, directA, O);
     expect(names(healed.trusted).sort()).toEqual(['A', 'C', 'D']);
     expect(healed.removed).toEqual([b.id]);
-    // C and D, now holding A's entries and removal, see B removed (A is their device met in person)
+    // A's entries do NOT help a device that has A neither among its met-in-person devices nor in a
+    // chain it already trusts: C (which met B) still trusts B and ignores A's removal and its data.
+    const atC3 = await computeTrust(holding(c, fixed), [known(b, 'admin')], O);
+    expect(atC3.removed).toEqual([]);
+    expect(names(atC3.trusted)).toContain('B');
+    expect(names(atC3.trusted)).not.toContain('A');
+    // Corrected recipe: C (and D alike) must first meet A in person (A in `direct`); only then, holding
+    // A's entries and removal, they see B removed.
     const atC2 = await computeTrust(holding(c, fixed), [known(a, 'admin')], O);
     expect(atC2.removed).toEqual([b.id]);
     expect(names(atC2.trusted)).not.toContain('B');
@@ -194,14 +200,15 @@ describe('F3: a device cannot remove itself', () => {
 });
 
 describe('F4: checkReply and the standing of the inviter', () => {
-  it('a removed inviter passes with the raw entry, and is refused when the derived status is passed', async () => {
+  it('a removed inviter passes with the raw entry, and is refused when its own trust says it was removed', async () => {
     const a = await dev('A');
     const b = await dev('B');
     const x = await dev('X');
     const base = await enter(a, emptyOf(a), b, 'admin', O);
     const removed = await drop(a, base, b, O);
-    const statusB = await deviceStatus(removed, b.id, { ...O, direct: [known(a, 'admin')] });
-    expect(statusB.removed).toBe(true);
+    // Seen from B itself: the inviter is the own device (`deviceStatus` of the own id is never trusted).
+    const atB = await computeTrust(merge(emptyOf(b), removed.log).replica, [known(a, 'admin')], O);
+    expect(atB.selfRemoved).toBe(true);
 
     const raw: DeviceEntry = { ...b.intro, role: 'admin', removed: false, private: false };
     const now = 1_800_000_000_000;
@@ -219,11 +226,13 @@ describe('F4: checkReply and the standing of the inviter', () => {
     // old behaviour: the raw record looks fine
     expect(await checkReply(...args)).toEqual({ ok: true });
     // with the derived status: refused
-    expect(await checkReply(...args, undefined, statusB)).toEqual({
+    expect(await checkReply(...args, undefined, atB)).toEqual({
       ok: false,
       reason: 'inviter-not-trusted',
     });
-    const okStatus = await deviceStatus(base, b.id, { ...O, direct: [known(a, 'admin')] });
-    expect(await checkReply(...args, undefined, okStatus)).toEqual({ ok: true });
+    // A healthy inviter is never refused (the own device has no derived `trusted` flag).
+    const okTrust = await computeTrust(merge(emptyOf(b), base.log).replica, [known(a, 'admin')], O);
+    expect(okTrust.selfRemoved).toBe(false);
+    expect(await checkReply(...args, undefined, okTrust)).toEqual({ ok: true });
   });
 });
