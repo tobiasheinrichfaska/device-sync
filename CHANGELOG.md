@@ -2,6 +2,7 @@
 
 ## 0.0.0 (unreleased)
 
+- transfer: the callee of a direct connection waits `answerMs` + `connectMs` (not only `connectMs`) after it made its answer text, so a person who carries the text for more than 15 s no longer finds the callee already failed while the caller still waits
 - log/snapshot: `catchUp` also applies an absolute ceiling `SNAPSHOT_COUNTER_MAX` (2^40) to the snapshot clock, retained change clocks (`clock-jump`) and vector entries and retained change numbers (new code `counter-limit`); tests: `tests/log/snapshot-ceiling.test.ts`
 - log/snapshot: `catchUp` refuses a snapshot whose clock is more than `MAX_CLOCK_JUMP` past the replica's clock and the highest retained change clock (`clock-jump`); a trusted producer could claim `MAX_SAFE_INTEGER` and make every later local write fail `clock-overflow`; `tests/log/snapshot-clock.test.ts`
 - sync: registered data set names that are `Object.prototype` members (`constructor`, `toString`, `valueOf`, ...) no longer find an inherited function as a held replica or set rule (`takeExchangeFile` threw a `TypeError`); registry reads go through `ownEntry`; `tests/sync/proto-setnames.test.ts`

@@ -330,7 +330,7 @@ describe('the handshake machine', () => {
     expect(r.actions).toEqual(['apply-offer']);
     expect(r.state).toMatchObject({ phase: 'gathering', session: SESSION });
     r = directStep(r.state, { t: 'local-text', now: 9 }, C);
-    expect(r.state).toMatchObject({ phase: 'connecting', deadline: 9 + C.connectMs });
+    expect(r.state).toMatchObject({ phase: 'connecting', deadline: 9 + C.answerMs + C.connectMs });
     r = directStep(r.state, { t: 'channel-open', now: 11 }, C);
     expect(r.state.phase).toBe('open');
   });

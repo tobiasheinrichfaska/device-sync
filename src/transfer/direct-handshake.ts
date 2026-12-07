@@ -180,6 +180,8 @@ export function directStep(s: DirectState, e: DirectEvent, c: HandshakeConfig): 
       if (s.phase !== 'gathering') return refuse('unexpected');
       return s.role === 'caller'
         ? { state: go('awaiting-answer', e.now, c.answerMs), actions: [] }
-        : { state: go('connecting', e.now, c.connectMs), actions: [] };
+        : // The callee cannot see when the caller gets its answer text (a person carries it), so it waits as long
+          // as the caller may take to answer, plus the time to connect.
+          { state: go('connecting', e.now, c.answerMs + c.connectMs), actions: [] };
   }
 }
