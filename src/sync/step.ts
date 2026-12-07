@@ -691,11 +691,20 @@ async function run(
   const finish = (): SyncResult => {
     const newlyRemoved = trust.removed.filter((id) => !state.removed.has(id));
     state.removed = new Set(trust.removed);
+    // `again` (a follow-up ask is wanted) counts only for a peer that is present now: an absent peer
+    // cannot be asked, so it must not keep the driver busy for ever
+    const presentNow = new Set(present);
+    const isPresent = (device: string): boolean => {
+      const relayId = roster.peers.get(device)?.relayId;
+      return relayId !== undefined && presentNow.has(relayId);
+    };
     const busy =
-      [...state.peers.values()].some(
-        (p) =>
+      [...state.peers].some(
+        ([device, p]) =>
           p.post.round !== undefined ||
-          [...p.sets.values()].some((sp) => sp.round !== undefined || sp.again),
+          [...p.sets.values()].some(
+            (sp) => sp.round !== undefined || (sp.again && isPresent(device)),
+          ),
       ) || [...state.outbox.values()].some((q) => q.length > 0);
     const report: SyncReport = {
       trust,

@@ -28,12 +28,12 @@ import {
 import { domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
 
-/** A timer delay a runtime can honour: a number clamped to 1 ms up to 2^31-1 ms (`Infinity` is the maximum, `-Infinity` 1 ms); a non-number or NaN is `fallback`. */
 /** The default wait for candidates: 5 s, but always below the setup deadline so a short `setupMs` stays usable. */
 function defaultGatherWait(setupMs: number): number {
   return Number.isFinite(setupMs) ? Math.min(5_000, Math.max(1, Math.floor(setupMs) - 1)) : 5_000;
 }
 
+/** A timer delay a runtime can honour: a number clamped to 1 ms up to 2^31-1 ms (`Infinity` is the maximum, `-Infinity` 1 ms); a non-number or NaN is `fallback`. */
 function timerDelay(n: unknown, fallback: number): number {
   if (typeof n !== 'number' || Number.isNaN(n)) return fallback;
   return Math.min(2_147_483_647, Math.max(1, n));

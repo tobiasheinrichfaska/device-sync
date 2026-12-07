@@ -95,8 +95,9 @@ that its `knew` covers a request is what settles that request.
    this"; it is derived and stays, so the app keeps its own list of the ones it showed (key `device#seq`).
 7. **Removal of an approver**: when the app's `isApprover` stops answering `true` for a device, what that
    device wrote is a request again (against the approved value of the remaining approvers), its decisions no
-   longer settle anything, and it cannot decide (`not-approver`). A conflict on a record an approver hid is
-   still reported, but its requests are not open (rule 2).
+   longer settle anything, and it cannot decide (`not-approver`). On a record an approver hid, only an
+   `approver-clash` and the hidden field itself are still reported; the requests (and so the
+   `concurrent-requests` / `approval-not-known` conflicts) of its other fields are not open (rule 2).
 
 ## Codes
 

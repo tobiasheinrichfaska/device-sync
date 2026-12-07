@@ -47,6 +47,8 @@ export function handshakeConfigProblem(c: HandshakeConfig): 'bad-config' | undef
     const v = c?.[k];
     if (!Number.isInteger(v) || v < 1 || v > 3_600_000) return 'bad-config';
   }
+  // the candidate wait must be at least 1 ms and below `setupMs`, so `setupMs` needs 2 ms at least
+  if (c.setupMs < 2) return 'bad-config';
   return undefined;
 }
 

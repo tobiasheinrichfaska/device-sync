@@ -111,8 +111,8 @@ changed; a registered set that is not in `held.sets` starts empty under this dev
 
 With `SyncConfig.post` the mailbox (`docs/wire-format.md`, "Mailbox") travels with the sync:
 
-- The mailbox comes in `held.mailbox` and goes out in `SyncResult.mailbox` (pruned: too old, too far ahead,
-  acknowledged; at most 2000 envelopes). The app puts its own envelopes in with `addEnvelopes` (no `from`) and
+- The mailbox comes in `held.mailbox` and goes out in `SyncResult.mailbox` (pruned: too old, acknowledged; items dated
+  ahead are refused on intake, not pruned; at most 2000 envelopes). The app puts its own envelopes in with `addEnvelopes` (no `from`) and
   opens the ones addressed to it with `openChannel` (`docs/channel.md`); `report.received` lists what came in at
   this step.
 - Per peer and step one mailbox exchange (`postStart` / `postStep`: a check value per day, the ids of the days
@@ -507,7 +507,7 @@ An asker keeps its own asks to one peer and set below `maxAsksPerWindow - 2` per
 | `answerChars` | 240_000 | budget of one answer, in JSON characters |
 | `maxFramesPerAnswer` | 60 | frames of one answer; the budget is halved until it fits, else `answer-too-large` |
 | `maxSets` | 16 | data sets a registry may hold besides the main one |
-| `maxExchangeEnvelopes` | 100 | newest envelopes one mailbox exchange (or file) offers and announces |
+| `maxExchangeEnvelopes` | 100 | most envelopes one mailbox exchange (or file) sends, the newest the peer lacks (the ids of the whole pruned mailbox are announced) |
 | `maxExchangeFileBytes` | 8_000_000 | payload bytes of an exchange file; the answer budget is halved until it fits |
 | `maxNoticeChars` | 8000 | characters of the notice slot of an exchange file |
 | `maxRememberedPeers` | 256 | peers the stand memory of an exchange file remembers |
@@ -656,7 +656,7 @@ return exactly `true` to allow; a Promise, a throw or any other answer refuses (
 - A relay can drop, delay, duplicate and reorder; a device that is offline for more than 30 s misses what was
   dropped meanwhile and catches up by the vector at the next meeting. There is no store-and-forward at the
   relay; the mailbox exchange between devices is the store-and-forward (an envelope sits in a mailbox for 30 days).
-- A mailbox exchange moves at most the newest `maxExchangeEnvelopes` envelopes a round; a message lost or
+- A mailbox exchange sends at most the newest `maxExchangeEnvelopes` envelopes the peer lacks a round; a message lost or
   reordered by the relay ends the exchange and costs one new one. An envelope is delivered at least once to
   a reader whose carriers meet it, never exactly once: apps must be idempotent.
 - Nothing is persisted by the driver: after a restart every peer is asked again. The replicas and the mailbox

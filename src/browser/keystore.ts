@@ -457,8 +457,16 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
         wipeFailed = !again.ok;
         return again;
       }
-      if (wiping || !open) return fail('closed');
+      if (wiping) return fail('closed');
       wiping = true;
+      if (!open) {
+        // closed by `close()` or a version change: no handle to clear through, but deleting the
+        // database needs none, and it removes every record
+        const removed = await deleteDb();
+        if (removed.ok) return pass(null);
+        wipeFailed = true;
+        return removed;
+      }
       const cleared = await transact('readwrite', (os) => os.clear(), true);
       closeDb();
       const deleted = await deleteDb();

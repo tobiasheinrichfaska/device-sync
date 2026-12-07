@@ -1,8 +1,8 @@
 # Review guide for a human security reviewer
 
-**Status of this package: not security-reviewed by a human.** Five adversarial AI review rounds were run
-(four on core primitives, log and trust; a fifth pass on session, file, envelope, post, relay, push,
-transfer and browser; section 8 lists what is covered); they found real problems (section 5), which is a reason to expect more, not a sign of safety. Nothing
+**Status of this package: not security-reviewed by a human.** Many adversarial AI audit rounds were run
+(early rounds on core primitives, log and trust, then a pass on session, file, envelope, post, relay, push,
+transfer and browser, followed by audit rounds over the whole package; section 8 lists what is covered); they found real problems (section 5), which is a reason to expect more, not a sign of safety. Nothing
 here is an approval. This guide is written for a cryptographer or application-security engineer who has
 never seen the code. It says where to look first, what the code claims, which tests guard each claim, and
 what is known to be missing. Every path in backticks was checked to exist (`tests/review-guide.test.ts`

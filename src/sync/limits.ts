@@ -32,7 +32,7 @@ export interface SyncLimits {
   readonly maxFramesPerAnswer: number;
   /** Most data sets a registry may hold besides the main one (more is refused as `bad-input`). */
   readonly maxSets: number;
-  /** Most envelopes (the newest) one mailbox exchange of a step offers and announces. */
+  /** Most envelopes one mailbox exchange of a step SENDS (the newest the peer lacks); the ids of the whole pruned mailbox are announced. */
   readonly maxExchangeEnvelopes: number;
   /** An exchange file (`makeExchangeFile`): most payload bytes before sealing; the answer budget is halved until it fits. */
   readonly maxExchangeFileBytes: number;

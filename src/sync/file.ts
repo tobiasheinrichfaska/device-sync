@@ -95,6 +95,9 @@ export function rememberStand(
   maxPeers: number = resolveSyncLimits().maxRememberedPeers,
 ): StandMemory {
   if (!isDeviceText(device) || FORBIDDEN_NAMES.has(device) || !isSetName(set)) return memory;
+  // room for no peer at all: nothing is remembered (the memory stays as it is, and a memory read
+  // with the same bound is accepted)
+  if (!(maxPeers >= 1)) return memory;
   const merged = dict<number>();
   for (const [d, n] of Object.entries(vector)) merged[d] = n;
   const out = dict<Record<string, VersionVector>>();

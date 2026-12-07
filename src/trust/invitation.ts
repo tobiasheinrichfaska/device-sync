@@ -106,7 +106,8 @@ export function createInvitation(
     return { ok: false, reason: 'bad-time' };
   }
   now = Math.floor(now);
-  if (!isCount(now)) return { ok: false, reason: 'bad-time' };
+  // the end of the invitation (`now` + 24 h) must itself be a count the readers accept
+  if (!isCount(now) || !isCount(now + INVITATION_MS)) return { ok: false, reason: 'bad-time' };
   if (!valid.role(role)) return { ok: false, reason: 'bad-role' };
   if (extra.newName !== undefined && !valid.name(extra.newName)) {
     return { ok: false, reason: 'bad-name' };

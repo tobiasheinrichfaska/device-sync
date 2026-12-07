@@ -5,7 +5,7 @@ device, end-to-end encrypted transfer (files, envelopes, sessions), device trust
 client for a simple message relay, and Web Push helpers. The package is app-independent: record
 shapes, merge rules on a business level, rights, texts and UI belong to your app.
 
-> **Not security-reviewed by a human — do not use for real data.** Five adversarial AI review rounds have been run (core primitives, log and trust in rounds 1 to 4; session, file, envelope, mailbox, relay, push, transfer and browser in one pass in round 5); every round still found issues. The group, lock, sync, channel, snapshot, approval and review layers have had no review round. See [docs/review-guide.md](docs/review-guide.md), section 8.
+> **Not security-reviewed by a human — do not use for real data.** Many adversarial AI audit rounds have been run (early review rounds on core primitives, log and trust, then session, file, envelope, mailbox, relay, push, transfer and browser, followed by audit rounds over the whole package); every round still found issues. The group, lock, sync, channel, snapshot, approval and review layers have had no review round. See [docs/review-guide.md](docs/review-guide.md), section 8.
 
 **Status: work in progress (0.0.0), not published to npm.** Layers (see
 [docs/architecture.md](docs/architecture.md)):

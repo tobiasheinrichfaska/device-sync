@@ -149,6 +149,10 @@ keeps the delete from finishing (`blocked`); it answers ok when either step succ
 delete only when both failed. After such a failure the handle stays closed (writes answer `closed`), and
 a second `wipe()` tries the delete again; once a wipe has answered ok, later calls answer `closed`.
 
+`wipe()` also works on a store that was closed before (by `close()` or by a version change from another tab):
+there is no handle to clear through, so it goes straight to deleting the database, which needs none and removes
+every record. It answers ok when the delete succeeded and the failure otherwise (a second `wipe()` tries again).
+
 ### The credential store
 
 `relayCredentialStore(store, recordName?)` is the `CredentialStore` of the relay client: `get` returns the

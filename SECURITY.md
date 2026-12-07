@@ -2,9 +2,9 @@
 
 ## Status
 
-**This package is not security-reviewed by a human.** Five adversarial AI review rounds have been run
-(rounds 1 to 4: core primitives, log, trust; round 5, one pass: session, file, envelope, post, relay, push,
-transfer, browser). The group, lock, sync, channel, snapshot, approval and review layers have had no review
+**This package is not security-reviewed by a human.** Many adversarial AI audit rounds have been run
+(early review rounds on core primitives, log, trust, then session, file, envelope, post, relay, push,
+transfer, browser, followed by audit rounds over the whole package). The group, lock, sync, channel, snapshot, approval and review layers have had no review
 round. AI review is no substitute for an independent human review. Do not use it for real data. See
 [docs/review-guide.md](docs/review-guide.md) and [docs/threat-model.md](docs/threat-model.md) for what is
 claimed and what is known to be missing.

@@ -110,7 +110,7 @@ for the parser), the origin (`time`, `by`) and the own device id with the strict
 answer `{ ok: false, reason }` instead of creating a change a conforming receiver would refuse
 (which would block everything later from this device, the numbering being gapless). Reasons:
 `invalid-name`, `invalid-value`, `too-large`, `too-many-fields`, `invalid-origin`, `invalid-device`,
-`too-many-devices` (more than `maxDevices` unresolved concurrent writes to the fields: one `knew` could not
+`too-many-devices` (more than `maxDevices` unresolved concurrent writes to the fields, for a final deletion the heads of all fields of the record: one `knew` could not
 name them all), `clock-overflow`, plus
 `no-fields`, `no-record`, `record-deleted`, `unknown-change`, `unchanged`. The stored value is a copy.
 
@@ -143,7 +143,7 @@ everything the head's author knew (the causal hold), and notices compare only he
 names the heads over all fields of the record. So the number of devices named is the number of
 **unresolved concurrent** writes, not the number of devices that ever wrote the field: a field written
 by 80 devices one after another, each synced first, stays writable (`too-many-devices` only happens with
-more than `maxDevices` unresolved heads). A record the author never held gives `{}`. Devices with
+more than `maxDevices` unresolved heads). The heads of a final deletion are counted over ALL fields: devices that hold the last writes of different fields, which do not conflict with each other, still count one each, so a record whose fields were last written by more than `maxDevices` devices cannot be finally deleted by this device (`too-many-devices`) until `maxDevices` is raised (`tests/log/audit54.test.ts`); a deletion must name every head it knew, or a receiver could not tell what it erased. A record the author never held gives `{}`. Devices with
 number 0 are left out; keys are sorted. Every decision of the model asks `knew` only about such
 devices, so it decides exactly as with the whole stand (`tests/log/basis.test.ts`, 400 random runs).
 `concurrent(a, b)`: both carry `knew`, come from different devices, and neither knew the other
