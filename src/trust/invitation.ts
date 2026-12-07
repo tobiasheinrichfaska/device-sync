@@ -1,3 +1,4 @@
+import { isAppId } from '../core/appid.ts';
 import { allowsOnly, guarded, swallowThenable } from '../core/hook.ts';
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
 import { resolveValidators } from './ids.ts';
@@ -393,6 +394,8 @@ export async function checkReply(
   used?: InvitationLedger,
   own?: { readonly selfRemoved: boolean },
 ): Promise<ReplyCheck> {
+  // An invalid app id is answered as a code before any hook or ledger is asked (`proofText` would throw).
+  if (!isAppId(o?.appId)) return { ok: false, reason: 'bad-proof' };
   if (!open) return { ok: false, reason: 'no-invitation' };
   if (!inviter || !o.voucher) return { ok: false, reason: 'no-inviter' };
   // `own` given but not `{ selfRemoved: boolean }` (an untyped caller still passing the old status):

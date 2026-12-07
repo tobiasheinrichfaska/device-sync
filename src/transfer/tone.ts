@@ -90,7 +90,10 @@ export function rateFits(plan: TonePlan, sampleRate: unknown): sampleRate is num
     !positive(plan.baseHz, false) ||
     typeof plan.amplitude !== 'number' ||
     !Number.isFinite(plan.amplitude) ||
-    plan.amplitude <= 0
+    plan.amplitude <= 0 ||
+    plan.amplitude > 1 ||
+    !notNegative(plan.minSnr) ||
+    !notNegative(plan.minPower)
   )
     return false;
   return (

@@ -1563,4 +1563,4 @@ Codes of the log limits, the trust layer and the key export that are not named e
 | `wrong-inviter`        | `checkReply`                                 | the reply is addressed to another device than this one                                                                         |
 | `bad-introduction`     | `checkReply`                                 | the introduction inside the reply is not a valid introduction                                                                  |
 | `own-device`           | `checkReply`, `rememberDevice`               | the introduction names this device itself                                                                                      |
-| `bad-proof`            | `checkReply`                                 | the proof (or the invitation code) is not well formed, or its HMAC does not verify                                             |
+| `bad-proof`            | `checkReply`                                 | the proof (or the invitation code) is not well formed, its HMAC does not verify, or the app id is not valid (asked first)      |

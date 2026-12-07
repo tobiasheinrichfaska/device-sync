@@ -105,7 +105,7 @@ function of the keys a device holds:
    grants, whatever the arrival order (`tests/group/samekey.test.ts`, seeded shuffles): entry set,
    lowest author claim, united audiences and signers. **Forwarding is not endorsement.** `issueGrants` never adds
    the issuer to the signers of a key it passes on (only the audience grows), and `which: 'all'` skips keys that only removed
-   devices delivered, so a re-issue cannot revive a key planted by a removed signer (`tests/group/reissue.test.ts`). **Residual
+   devices delivered (`which: 'current'` forwards the preferred key as it is, also when every signer of every key held is removed: it keeps those signers, so it gains none), so a re-issue cannot revive a key planted by a removed signer (`tests/group/reissue.test.ts`). **Residual
    divergence.** `preferredKeyFor` asks whether any signer of a key is not removed. Signers are authenticated deliveries, so
    two devices that received a key by different paths can hold different signer sets: a planted key forwarded by an honest
    device BEFORE the plant's signer was removed counts as vouched for by the forwarder at the receiver but not at devices that

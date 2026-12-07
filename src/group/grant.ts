@@ -318,8 +318,10 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
   if (recipients.some((r) => !r || r.device === own.device || trust.removed.includes(r.device))) {
     return { ok: false, reason: 'bad-recipient' };
   }
-  // Only keys somebody still trusted vouched for are passed on: a key that only removed devices delivered
-  // stays held (old data readable) but is never forwarded, so it cannot gain a live signer here.
+  // `which: 'all'` passes on only keys with a signer who is not removed (a key that only removed devices
+  // delivered stays held, old data readable, but is not forwarded). `which: 'current'` passes on the
+  // preferred key (`preferredKeyFor`) even if every signer of every key held is removed: the original
+  // signers stay as they are (forwarding is not endorsement).
   const gone = new Set<string>(trust.removed);
   const live = (k: GroupKey): boolean => {
     const sg = k.signers ?? [];

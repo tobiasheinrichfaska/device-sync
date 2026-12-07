@@ -626,7 +626,7 @@ describe('checkReply own argument and readChanges input guards', () => {
   it('an untyped caller passing a DeviceStatus as `own` is refused, not silently unchecked', async () => {
     const { checkReply } = await import('../../src/trust/index.ts');
     const r = await checkReply(
-      { voucher: {} } as never,
+      { appId: 'times', voucher: {} } as never,
       {} as never,
       'a',
       {} as never,
