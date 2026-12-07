@@ -37,7 +37,7 @@ agreement keys of the devices that may read it, as the trust layer verified them
 | `bad-author`       | the signing key is no ECDSA private key (checked before anything is signed)   |
 | `bad-channel`      | the channel is empty or not a device-like text                                |
 | `bad-day`          | the day is not `YYYY-MM-DD`                                                   |
-| `bad-input`        | readers is not a list                                                         |
+| `bad-input`        | readers is not a list, or `appId` is not a valid app id                       |
 | `wrong-device`     | the replica belongs to another device than the author                         |
 | `change-too-large` | one change alone does not fit an envelope                                     |
 | `crypto-failure`   | WebCrypto failed                                                              |

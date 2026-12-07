@@ -84,7 +84,7 @@ low 16 bits of CRC-32 over the domain marker `<appId>-tone:1`, the length and th
 `ultrasonic` (17.5 to 19.4 kHz, needs a sampling rate of at least 43045 Hz, so in practice 44.1 kHz or more; below that `bad-rate`) and `audible` (1.5 to 3.4 kHz). A message of
 16 octets takes about 5.1 s per copy.
 
-A plan is usable when `repeats` is an integer from 1 to `TONE_REPEATS_MAX` (1000, far above any realistic value; it only bounds the render loop), `toneMs`, `stepHz` and `baseHz` are positive finite numbers, `gapMs` and `fadeMs` are finite and not negative (0 is valid: no gap; a fade of 0 still keeps one sample) and `amplitude` is finite. Anything else is answered `bad-rate`, which therefore also covers an unusable tone plan.
+A plan is usable when `repeats` is an integer from 1 to `TONE_REPEATS_MAX` (1000, far above any realistic value; it only bounds the render loop), `toneMs`, `stepHz` and `baseHz` are positive finite numbers, `gapMs` and `fadeMs` are finite and not negative (0 is valid: no gap; a fade of 0 still keeps one sample) and `amplitude` is finite and greater than 0 (a plan of zero or negative amplitude is silence or an inverted tone that no reader would find). A positive amplitude so small that its power is below the plan's `minPower` (about 1e-4 for the shipped plans) is still accepted by the encoder and not found by the decoder: `minPower` is part of the plan, so choose the two together. Anything else is answered `bad-rate`, which therefore also covers an unusable tone plan.
 
 The decoder (and the browser layer's `readSamples`) takes at most `BROWSER_LIMITS.samplesMax` (1_048_576)
 samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` and

@@ -37,8 +37,11 @@ const isDay = (v: unknown): v is string =>
   !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) &&
   new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 
+const LAST_DAY_MS = 253_402_214_400_000; // 9999-12-31T00:00:00Z: the last day `toISOString` writes in four digits
 const dayPlus = (day: string, days: number): string =>
-  new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  new Date(Math.min(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000, LAST_DAY_MS))
+    .toISOString()
+    .slice(0, 10);
 
 /** The day (UTC) of a time in ms; the empty text (not a day: every function here refuses it) for a time that is not usable (not finite, negative, beyond year 9999). Never throws. */
 export const planDay = (ms: number): string =>

@@ -7,9 +7,8 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 
 ## 1. State
 
-- Branch `claude/project-status-ic3g1l`, pull request **#2** (ready for review, not merged: only the
-  owner merges). Head at the time of writing: `fa76aec`. CI ("Tests": typecheck, format, tests, build)
-  was green on that commit. Local run: `npm run typecheck`, `npx vitest run` = 176 files, 2340 tests,
+- Work happens on a feature branch and goes in through a pull request (only the owner merges). CI
+  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 229 files, 2763 tests (1 skipped),
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.

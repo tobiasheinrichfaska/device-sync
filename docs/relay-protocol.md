@@ -1103,8 +1103,8 @@ keeps this list true.
 it against the in-memory reference server in `tests/relay/reference-server.ts`, which implements exactly
 this document and nothing hidden. That server is **not shipped in the package**: it lives in the
 repository checkout only (the package ships the runner and the case files), so an implementer clones the
-repository to run it. CI also shows that the runner fails against thirty deliberately broken
-variants of it (eighteen faults, such as a missing header, a loose content type or a global instead of a
+repository to run it. CI also shows that the runner fails against thirty-one deliberately broken
+variants of it (nineteen faults, such as a missing header, a loose content type or a global instead of a
 per-device request limit, and twelve servers with a number that is one off: body limits, waiting time,
 presence time, request limit). Opt-in, outside CI, `npm run test:relay-real` runs the same
 cases and the client against the real Node relay server (see "Verification against the existing relay").

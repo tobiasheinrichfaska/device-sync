@@ -2,7 +2,7 @@
 // envelopes that fit the envelope limit, each sealed for all readers at once and signed by the author.
 // The app decides who the readers are (it passes their agreement keys as the trust layer verified
 // them); this layer decides nothing about roles.
-import { resolveEnvelopeLimits, sealEnvelope, type Envelope } from '../core/index.ts';
+import { marker, resolveEnvelopeLimits, sealEnvelope, type Envelope } from '../core/index.ts';
 import type { EnvelopeLimits } from '../core/index.ts';
 import {
   insertSignatures,
@@ -15,6 +15,16 @@ import {
 } from '../log/index.ts';
 import { FAN_GROUP } from '../core/envelope.ts';
 import { writeChannelBody } from './body.ts';
+
+// An app id the markers accept; checked first so a bad one is `bad-input`, never `crypto-failure`.
+const appIdOk = (appId: unknown): boolean => {
+  try {
+    marker(appId as string, 'gkey');
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export type SealChannelRefusal =
   | 'no-reader'
@@ -81,6 +91,7 @@ export async function sealChannel(params: SealChannelParams): Promise<SealChanne
     replica,
   });
   let replica = params.replica;
+  if (!appIdOk(appId)) return refuse('bad-input', replica);
   if (replica.device !== author.device) return refuse('wrong-device', replica);
   if (typeof channel !== 'string' || channel.length === 0) return refuse('bad-channel', replica);
   if (!Array.isArray(readers)) return refuse('bad-input', replica);
