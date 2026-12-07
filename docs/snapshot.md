@@ -106,17 +106,18 @@ the snapshot adds the retained changes above what it holds, raises the vector an
 With a key source that is `selfVerifying` (the trust layer's), the device list inside the snapshot may
 make the authors and the producer known.
 
-| Code                     | Meaning                                                                           |
-| ------------------------ | --------------------------------------------------------------------------------- |
-| `unreadable`             | not a snapshot (shape, limits, order, tails, links)                               |
-| `untrusted-producer`     | the hook said no (or threw)                                                       |
-| `unknown-producer`       | no key for the producer                                                           |
-| `bad-producer-signature` | the signature, data set or app does not match                                     |
-| `forged`                 | a retained change is false; `rejection` names it and the reason (as in a session) |
-| `unknown-author`         | no key for the author of a retained change                                        |
-| `inconsistent`           | an empty replica does not end with the data the producer signed                   |
-| `held-change`            | the replica holds a change back (`Replica.approval`) that the stand would cover   |
-| `not-approved`           | the app's `approval` hook did not answer `apply` for a retained change            |
+| Code                     | Meaning                                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unreadable`             | not a snapshot (shape, limits, order, tails, links)                                                                                          |
+| `untrusted-producer`     | the hook said no (or threw)                                                                                                                  |
+| `unknown-producer`       | no key for the producer                                                                                                                      |
+| `bad-producer-signature` | the signature, data set or app does not match                                                                                                |
+| `forged`                 | a retained change is false; `rejection` names it and the reason (as in a session)                                                            |
+| `unknown-author`         | no key for the author of a retained change                                                                                                   |
+| `inconsistent`           | an empty replica does not end with the data the producer signed                                                                              |
+| `held-change`            | the replica holds a change back (`Replica.approval`) that the stand would cover                                                              |
+| `clock-jump`             | the snapshot's clock is more than `MAX_CLOCK_JUMP` (10 000 000) past the larger of the replica's clock and the highest retained change clock |
+| `not-approved`           | the app's `approval` hook did not answer `apply` for a retained change                                                                       |
 
 **Hold-back.** A change held by the approval layer (`docs/approval.md`) lives outside `vector`. A snapshot
 raises the stand over what it condenses, so a held change under that stand would be dropped silently at the

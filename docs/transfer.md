@@ -81,13 +81,13 @@ Hann-windowed frame of about 21 ms and takes a tone only if it is clearly above 
 (`minSnr`) and above a floor (`minPower`). A message is `length | payload | check` as bytes (the check is the
 low 16 bits of CRC-32 over the domain marker `<appId>-tone:1`, the length and the payload) and is sent
 `repeats` times (2) with a gap, so a burst of noise over one copy leaves the other. Two plans exist as data:
-`ultrasonic` (17.5 to 19.4 kHz, needs at least 44.1 kHz sampling) and `audible` (1.5 to 3.4 kHz). A message of
+`ultrasonic` (17.5 to 19.4 kHz, needs a sampling rate of at least 43045 Hz, so in practice 44.1 kHz or more; below that `bad-rate`) and `audible` (1.5 to 3.4 kHz). A message of
 16 octets takes about 5.1 s per copy.
 
 The decoder (and the browser layer's `readSamples`) takes at most `BROWSER_LIMITS.samplesMax` (1_048_576)
 samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` therefore
 refuses with `bad-samples` a message that would not leave that room, so its output is never refused by
-`decodeToneMessage`. The longest payload per sampling rate (both plans):
+`decodeToneMessage`. The longest payload per sampling rate (the `audible` plan from 8000 Hz; the `ultrasonic` plan only from 43045 Hz, and 96000 and 192000 hold for both):
 
 | Rate (Hz)                   | Longest payload (octets) |
 | --------------------------- | ------------------------ |

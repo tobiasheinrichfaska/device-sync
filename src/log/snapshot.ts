@@ -10,7 +10,7 @@ import { reviewRetention } from './review.ts';
 import { judgeRetained, safeKeyFor, type JudgeOptions, type Rejection } from './signing.ts';
 import type { ApprovalHook, Change, DeviceId, Replica, VersionVector } from './types.ts';
 import { allowsOnly, dict, isPlain, label, own, swallowThenable } from './validate.ts';
-import { seen } from './vector.ts';
+import { MAX_CLOCK_JUMP, seen } from './vector.ts';
 
 /** Version of the snapshot format (part of the signed text). */
 export const SNAPSHOT_VERSION = 1;
@@ -339,6 +339,8 @@ export type CatchUpFailure =
   | 'inconsistent'
   /** The replica holds a change back (`Replica.approval`) that the snapshot's stand would cover. */
   | 'held-change'
+  /** The snapshot's clock lies more than `MAX_CLOCK_JUMP` past what this replica and the retained changes show. */
+  | 'clock-jump'
   /** The hook (`CatchUpOptions.approval`) did not apply a retained change. */
   | 'not-approved';
 
@@ -393,6 +395,11 @@ export async function catchUp(
     ),
   );
   if (!trusted) return { ok: false, reason: 'untrusted-producer' };
+  // The normal merge path refuses a clock more than MAX_CLOCK_JUMP ahead; a snapshot may not raise
+  // the replica's clock past that either (a huge clock would make every later local write overflow).
+  let clockBase = replica.clock;
+  for (const c of snap.changes) if (c.clock > clockBase) clockBase = c.clock;
+  if (snap.clock > clockBase + MAX_CLOCK_JUMP) return { ok: false, reason: 'clock-jump' };
   // What this replica lacks, and the stand it reaches.
   const news = snap.changes.filter((c) => c.seq > seen(replica.vector, c.device));
   const vector = dict<number>();
