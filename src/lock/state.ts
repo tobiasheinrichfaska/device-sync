@@ -406,6 +406,15 @@ export function recordContact(
     const behind = seen - (at - state.at);
     if (behind > Math.max(state.skewMs, REMOTE_AHEAD_MS))
       return { ok: false, reason: 'time-stale' };
+    // A clock set back below the last contact makes `seen` 0, so a held-back genuine answer would look fresh
+    // and (counted) restart the guard from the set-back reading. The guard already saw `eff - state.local` of
+    // elapsed time; an answer that lags behind that by more than the tolerance is stale too. (A corrected
+    // forward jump has `local >= state.local` and is not affected.)
+    if (
+      local < state.local &&
+      at - state.at < eff - state.local - Math.max(state.skewMs, REMOTE_AHEAD_MS)
+    )
+      return { ok: false, reason: 'time-stale' };
   }
   if (
     (info.peer !== undefined && !isDeviceText(info.peer)) ||

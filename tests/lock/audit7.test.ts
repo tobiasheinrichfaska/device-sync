@@ -134,4 +134,20 @@ describe('a counted server answer restores a lock after a corrected forward cloc
       reason: 'time-stale',
     });
   });
+  it('a held-back old answer delivered after the clock was set back is refused', () => {
+    const t = 1e12;
+    const cfg = { source: 'srv', kind: 'remote', maxDays: 30, warnDays: 20, revive: true } as const;
+    const started = lockStart(cfg, t, t);
+    if (!started.ok) throw new Error(started.reason);
+    const s = lockObserve(started.state, t + 25 * DAY_MS); // real day 25, the app looked
+    const back = t - 35 * DAY_MS; // clock set back 60 days
+    expect(lockStatus(lockObserve(s, back), back)).toMatchObject({ reason: 'clock' });
+    expect(recordLockContact(s, 'srv', t + DAY_MS, back)).toMatchObject({
+      ok: false,
+      reason: 'time-stale',
+    });
+    // a fresh answer (server time near the observed day 25) still restores a revive lock
+    const fresh = recordLockContact(s, 'srv', t + 25 * DAY_MS, back);
+    expect(fresh).toMatchObject({ ok: true, counted: true });
+  });
 });

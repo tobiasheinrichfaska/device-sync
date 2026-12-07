@@ -239,7 +239,7 @@ describe('parseKnownList: one entry per device id', () => {
     }
   });
 
-  it('same id and keys but another role, name or check code is a conflict in either order', async () => {
+  it('same id and keys but another role, name or check code keeps one entry, the same in either order', async () => {
     const [a, c, me] = [await dev('Anna'), await dev('Carla'), await dev('Me')];
     const make = (d: typeof a) => {
       const r = rememberDevice(
@@ -264,8 +264,16 @@ describe('parseKnownList: one entry per device id', () => {
         [ea, other, ec],
         [other, ea, ec],
       ]) {
-        expect(parseKnownList(list).map((e) => e.device)).toEqual([c.id]);
+        const out = parseKnownList(list);
+        expect(out.map((e) => e.device).sort()).toEqual([a.id, c.id].sort());
+        const kept = out.find((e) => e.device === a.id);
+        const want = [ea, other].map((e) => JSON.stringify(Object.entries(e).sort())).sort()[0];
+        expect(JSON.stringify(Object.entries(kept as object).sort())).toBe(want);
       }
     }
+    // different keys under one id still drop the id
+    const evil = { ...ea, sig: ec.sig, dh: ec.dh };
+    expect(parseKnownList([ea, evil, ec]).map((e) => e.device)).toEqual([c.id]);
+    expect(parseKnownList([evil, ea, ec]).map((e) => e.device)).toEqual([c.id]);
   });
 });

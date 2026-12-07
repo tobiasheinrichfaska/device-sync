@@ -94,20 +94,24 @@ function knownListOf(raw: unknown, validators?: Partial<Validators>): KnownDevic
   const entries = raw.flatMap((entry: unknown): KnownDevice[] =>
     guarded(() => knownEntryOf(entry, valid), []),
   );
-  // One entry per device id: exact repeats collapse, an id with entries that differ in anything (keys,
-  // role, name, relay id, check code, date: which one is right is unknowable) loses every entry, so
-  // the trust derived from the list never depends on its order.
+  // One entry per device id: exact repeats collapse; an id whose entries disagree on the keys loses every
+  // entry (which keys are right is unknowable); entries that agree on the keys but differ in role, name,
+  // relay id, check code or date keep ONE, the smallest by canonical spelling, so the trust derived from the
+  // list never depends on its order.
   const spelled = (e: KnownDevice): string => JSON.stringify(Object.entries(e).sort());
-  const byDevice = new Map<string, string | null>();
+  const keysOf = (e: KnownDevice): string => JSON.stringify([e.sig, e.dh]);
+  const best = new Map<string, { keys: string; text: string } | null>();
   for (const e of entries) {
-    const seen = byDevice.get(e.device);
-    const mine = spelled(e);
-    if (seen === undefined) byDevice.set(e.device, mine);
-    else if (seen !== null && seen !== mine) byDevice.set(e.device, null);
+    const seen = best.get(e.device);
+    const mine = { keys: keysOf(e), text: spelled(e) };
+    if (seen === undefined) best.set(e.device, mine);
+    else if (seen !== null && seen.keys !== mine.keys) best.set(e.device, null);
+    else if (seen !== null && mine.text < seen.text) best.set(e.device, mine);
   }
   const taken = new Set<string>();
   return entries.filter((e) => {
-    if (byDevice.get(e.device) === null || taken.has(e.device)) return false;
+    const b = best.get(e.device);
+    if (!b || b.text !== spelled(e) || taken.has(e.device)) return false;
     taken.add(e.device);
     return true;
   });
