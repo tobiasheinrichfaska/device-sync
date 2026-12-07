@@ -218,7 +218,7 @@ candidate), `public` (an end has a public address and nothing was translated) an
 | `createDirect`           | `bad-app-id`, `bad-config`, `bad-session`, `bad-stun`                                                                                                                                 |
 | `DirectConnection`       | `bad-state`, `no-candidates`, `closed`, `timeout` (a read that waited too long), `not-open`, `send-failed`, `send-timeout`                                                            |
 | chunks                   | `bad-message`, `bad-id`, `too-large`, `bad-chunk`, `out-of-order`, `mismatch`                                                                                                         |
-| `closeReason()`          | `cancelled`, `protocol`, `overflow`, `peer-closed`                                                                                                                                    |
+| `closeReason()`          | `cancelled`, `protocol`, `overflow`, `peer-closed` (none after a failure or an end)                                                                                                   |
 
 ## What was not done
 

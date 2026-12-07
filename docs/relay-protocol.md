@@ -624,7 +624,10 @@ from an old access to a certificate, `negotiate` finds the revision, `invite`, `
 calls, and a certificate whose key is not the signer's is refused locally (`key-missing`, class `reenrol`). A signer that
 throws or rejects, answers a signature that is not 64 bytes, or a clock that is no usable time (before second 1)
 is the local kind `signer-failed` (class `retry`, nothing was sent): the device is not lost, so the `reenrol` hook
-is NOT run and no one-time proof or invitation is burned for a passing fault.
+is NOT run and no one-time proof or invitation is burned for a passing fault. A signer that never works is not a
+passing fault: after 5 `signer-failed` results in a row of one client (any calls, counted from the last signature
+that worked) the result keeps the kind `signer-failed` but has class `fatal`, so a caller and `poll` stop with it.
+The `reenrol` hook is still not run (it would burn a proof); the app must replace the signer or enrol again itself.
 
 **Superseded renewal.** `renew` and `upgrade` store their answer only while the store still holds the credential the
 request used. When another enrolment, renewal, block mark or `forget()` changed it meanwhile, nothing is overwritten and the

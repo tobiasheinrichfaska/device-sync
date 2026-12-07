@@ -91,6 +91,7 @@ export function dueBlocks(
   plan: readonly BlockPlanEntry[],
   o: { readonly today: string; readonly start?: boolean; readonly max?: number },
 ): string[] {
+  if (o === null || typeof o !== 'object' || !isDay(o.today)) return [];
   return cleanBlockPlan(plan, o.today)
     .filter((e) => o.start === true || e.last !== o.today)
     .sort((a, b) => (a.last ?? '').localeCompare(b.last ?? ''))
@@ -151,6 +152,10 @@ export async function blockAndNote(
   readonly plan: BlockPlanEntry[];
   readonly result: Awaited<ReturnType<RelayClient['block']>>;
 }> {
+  // A `today` that is no day cannot plan the repetition: refuse BEFORE anything is sent.
+  if (o === null || typeof o !== 'object' || !isDay(o.today)) {
+    return { plan: readBlockPlan(plan), result: badArgument };
+  }
   const own = await client.deviceId();
   const note = device !== own;
   let current = note
@@ -160,6 +165,17 @@ export async function blockAndNote(
   if (result.ok && note) current = markReported(current, [device], o.today);
   return { plan: current, result };
 }
+
+/** The local refusal of a call whose argument is unusable (nothing was sent). */
+const badArgument: RelayFailure = {
+  ok: false,
+  kind: 'bad-argument',
+  token: null,
+  status: null,
+  class: 'fatal',
+  retryAfterMs: null,
+  attempts: 0,
+};
 
 /** A refusal that is final for this block: asking again gives the same answer. */
 const accepted = (f: RelayFailure): boolean =>
@@ -181,6 +197,8 @@ export function planFromReports(
   }[],
   today: string,
 ): BlockPlanEntry[] {
+  // `today` that is no day: nothing can be judged as running out, so nothing is taken (the plan is kept)
+  if (!isDay(today)) return [...plan];
   let out = [...plan];
   for (const r of reports) {
     if (!RELAY_DEVICE_ID.test(r.device) || !isDay(r.since)) continue;

@@ -228,7 +228,8 @@ export class DirectConnection {
 
   /** Ends the connection on purpose (or because the other side broke the rules). */
   close(why: DirectClosed = 'cancelled'): void {
-    this.closedWhy ??= why;
+    // after a failure or an end the connection did not end "without a failure" any more: no reason then
+    if (this.state.phase !== 'failed' && this.state.phase !== 'closed') this.closedWhy ??= why;
     this.step({ t: 'cancel' });
   }
 

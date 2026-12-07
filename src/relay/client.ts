@@ -255,6 +255,8 @@ interface Spec<T> {
 const PROOF = /^n1\.[A-Za-z0-9_-]{1,400}\.[A-Za-z0-9_-]{86}$/;
 const INVITATION =
   /^e1\.[a-z][a-z0-9]{1,15}\.[1-9][0-9]{0,11}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
+/** After this many `signer-failed` results in a row the kind becomes class `fatal` (a success resets the count). */
+const SIGNER_FAILURES_MAX = 5;
 /** The protocol revision this client speaks and announces. */
 const REVISION = 2;
 const URGENCIES = ['very-low', 'low', 'normal', 'high'];
@@ -412,6 +414,8 @@ export class RelayClient {
    * decide a write: `storeIfStill` and `noteBlocked` compare the count before and after the read.
    */
   private generation = 0;
+  /** Consecutive `signer-failed` results of this client; reset by a signature that worked. */
+  private signerFailures = 0;
   /** Counts `forget()` calls: an enrolment that was on its way when the person forgot is not stored. */
   private forgets = 0;
   /**
@@ -547,6 +551,16 @@ export class RelayClient {
         () => finish({ ok: false, why: 'error' }),
       );
     });
+  }
+
+  /**
+   * `signer-failed` (class `retry`); after `SIGNER_FAILURES_MAX` in a row the same kind with class `fatal`
+   * (a signer that never works is lost: callers and `poll` stop). The re-enrolment hook is never run for it.
+   */
+  private signerFailed(attempts: number): RelayFailure {
+    this.signerFailures += 1;
+    const f = local('signer-failed', attempts);
+    return this.signerFailures >= SIGNER_FAILURES_MAX ? { ...f, class: 'fatal' } : f;
   }
 
   /** The failure of a step that did not end well: what cut the call, or `otherwise`. */
@@ -816,11 +830,16 @@ export class RelayClient {
             nowMs: numberFrom(() => this.o.clock()),
           }),
         );
-        if (!signed.ok) return this.cutOr(scope, 'signer-failed', attempts);
+        if (!signed.ok) {
+          return scope.cut === undefined
+            ? this.signerFailed(attempts)
+            : this.cutOr(scope, 'signer-failed', attempts);
+        }
         const value = signed.v;
         // The signer threw, answered badly or the clock is no usable time: a local, passing failure. The
         // device is not lost, so this is NOT `key-missing` (that would run the re-enrolment hook).
-        if (value === undefined) return local('signer-failed', attempts);
+        if (value === undefined) return this.signerFailed(attempts);
+        this.signerFailures = 0;
         headers[this.headerNames.possession] = value;
         headers[this.headerNames.version] = String(REVISION);
       } else if (spec.announce) {

@@ -565,6 +565,19 @@ describe('closeReason after a failure', () => {
     expect(a.c.status().phase).toBe('failed');
     expect(a.c.status().failure).toBe('ice-failed');
     expect(a.c.closeReason()).toBeUndefined();
+    // an app that closes after the failure does not turn it into a cancellation
+    a.c.close();
+    a.c.close('protocol');
+    expect(a.c.closeReason()).toBeUndefined();
+    expect(a.c.status().failure).toBe('ice-failed');
+  });
+
+  it('a second close never overwrites the first reason', async () => {
+    const time = new VirtualTime();
+    const a = make('caller', time);
+    a.c.close('protocol');
+    a.c.close();
+    expect(a.c.closeReason()).toBe('protocol');
   });
 });
 

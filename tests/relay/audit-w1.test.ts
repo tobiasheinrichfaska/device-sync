@@ -2,9 +2,12 @@
 // not carry one caller's abort, `poll` ends on abort whatever the handler does, option validation.
 import { describe, expect, it } from 'vitest';
 import {
+  blockAndNote,
+  dueBlocks,
   encodeInviteReply,
   noteBlock,
   planDay,
+  planFromReports,
   repeatBlocks,
   takeInviteReplies,
 } from '../../src/relay/index.ts';
@@ -171,5 +174,71 @@ describe('F5: option validation and never-throw readers', () => {
     }
     const r = await repeatBlocks(h.client, plan, { today: '2026-01-02', max: -1 });
     expect(r.open).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('audit: a signer that never works ends in a fatal signer-failed; a bad `today` is refused before sending', () => {
+  const broken = async () => {
+    const base = await newSigner();
+    let fail = false;
+    const signer = {
+      publicKey: base.signer.publicKey,
+      sign: (d: Uint8Array): unknown =>
+        fail ? Promise.reject(new Error('lost')) : base.signer.sign(d),
+    };
+    let hooks = 0;
+    const h = await enrolled({
+      signer,
+      maxAttempts: 1,
+      sleep: () => Promise.resolve(),
+      reenrol: () => {
+        hooks += 1;
+        return undefined;
+      },
+    });
+    return { h, hooks: () => hooks, set: (v: boolean) => (fail = v) };
+  };
+
+  it('poll ends after 5 signer-failed results in a row with class fatal and never runs the hook', async () => {
+    const b = await broken();
+    b.set(true);
+    const ac = new AbortController();
+    const end = await b.h.client.poll(() => undefined, { signal: ac.signal });
+    expect(end).toMatchObject({ ok: false, kind: 'signer-failed', class: 'fatal' });
+    expect(b.hooks()).toBe(0);
+  });
+
+  it('a signer failing once or four times then working never escalates', async () => {
+    const b = await broken();
+    for (let round = 0; round < 3; round++) {
+      b.set(true);
+      for (let i = 0; i < 4; i++) {
+        expect(await b.h.client.ping()).toMatchObject({ kind: 'signer-failed', class: 'retry' });
+      }
+      b.set(false);
+      expect((await b.h.client.ping()).ok).toBe(true);
+    }
+  });
+});
+
+describe('audit: blockAndNote with a today that is no day', () => {
+  it('refuses before anything is sent and keeps the plan', async () => {
+    let sent = 0;
+    const client = {
+      deviceId: () => Promise.resolve('geraet-' + '1'.repeat(32)),
+      block: () => {
+        sent += 1;
+        return Promise.resolve({ ok: true } as never);
+      },
+    };
+    const dev = 'geraet-' + '2'.repeat(32);
+    const r = await blockAndNote(client, [], dev, { today: planDay(Number.NaN) });
+    expect(sent).toBe(0);
+    expect(r.result).toMatchObject({ ok: false, kind: 'bad-argument' });
+    expect(r.plan).toEqual([]);
+    expect(
+      dueBlocks([{ device: dev, since: '2026-01-01', until: '2099-01-01' }], { today: '' }),
+    ).toEqual([]);
+    expect(planFromReports([], [{ device: dev, since: '2026-01-01' }], '')).toEqual([]);
   });
 });
