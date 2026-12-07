@@ -29,15 +29,31 @@ Anything built against an earlier checkout must be checked against these.
   `timeoutMs` so later writes are not blocked for ever (the abandoned call may still complete later). A
   `signal` option that is not an abort signal (`'x'`, `{}`, `5`, `{ aborted: false }`) is `bad-argument`
   for every call including `poll`, no longer a `TypeError`.
-- **Relay client, late store writes:** a store write that the client gave up on (`timeout`/`aborted`) and
-  that lands later, after a newer write (a `forget()` that answered `ok`, or a newer enrolment), is now
-  reconciled: the client makes one compensating write of what it means the store to hold, never for the late
-  landing of a compensation, failures swallowed. The guarantee is eventual (`docs/relay-protocol.md`); a store
-  that never settles a write cannot be reconciled. Test `tests/relay/client-late-write.test.ts` (150 seeded
-  schedules).
+- **Relay client, late store writes:** the compensating write for a store write that landed after the call
+  gave up on it (wave 30) is removed again: it could resurrect credentials after a returned `forget()`, was
+  never retried, and in several tabs could delete another tab's newer credentials. Back to the bounded queue:
+  an abandoned write may land later and the client does not compensate; no guarantee after an abandoned
+  write. An app that needs one serialises its store access itself or uses a store with transactions (the
+  shipped IndexedDB store orders its transactions; only custom stores that settle writes late are affected).
+  `hasUnsavedCredentials()`/`saveCredentials()` unchanged. Test `tests/relay/client-late-write.test.ts`
+  pins this.
 - **Sync driver, refused peers:** a peer and set whose rounds are refused as `forged` (anything but
   `forged:own-history`) twice in a row are asked again only after a doubling wait (`refusedFreeRounds` 2,
   `refusedBackoffMs` 10 s, `refusedBackoffMaxMs` 10 min); a round without refusal clears it. New limits.
+- **Sync driver, refused-round back-off:** a strike is counted only when the culprit of the refusal is the
+  peer itself (or none is named), never when it is a third device whose signed change an honest peer merely
+  relayed. The back-off holds back the ordinary ask only; a wanted snapshot is not delayed by it.
+  `docs/sync.md`, test in `tests/sync/refused-backoff.test.ts`.
+- **Transfer, `drain()`:** a channel that is not open with unsent data (`bufferedAmount` above 0), or a queued
+  send that failed because the connection closed or the send threw, now answers `closed` / `send-failed` instead
+  of `ok`; a closed channel with nothing unsent stays `ok`. Tests in `tests/transfer/direct.test.ts`.
+- **Docs:** the reason codes `wrong-keys`, `session-changes`, `session-chars`, `count-mismatch`,
+  `conflicting-duplicate`, `too-many-senders`, `bad-app`, `same-network`, `translated`, `not-removed`,
+  `not-lead`, `not-needed`, `stale-snapshot` and the trust codes `bad-introduction`, `bad-inviter`, `bad-proof`,
+  `bad-relay-id`, `bad-relay-invitation`, `no-invitation`, `own-device`, `private-role`, `write-refused`,
+  `wrong-inviter` are documented (`docs/wire-format.md`, `docs/sync.md`, `docs/transfer.md`, `docs/group.md`),
+  held to the docs by `tests/reason-codes-docs.test.ts`. `docs/group.md` and `docs/browser.md` state that a group
+  state stored under the old record name is silently ignored (no migration at 0.0.0).
 - **Sync driver, replay cost:** investigated a step time that rose under a relay replaying old messages: no
   state grows (bounded `answered`, ask rate limit, bounded buffer); the cost follows the bytes of the replayed
   messages. Documented in `docs/sync.md` and guarded by `tests/sync/replay-cost.test.ts` (600 steps, flat

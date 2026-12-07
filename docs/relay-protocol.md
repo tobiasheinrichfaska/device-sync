@@ -643,7 +643,7 @@ hooks of one public call share ONE budget of `timeoutMs` (the time they use up i
 of retry pauses is not); a retry pause may last its own length plus `timeoutMs`. A step that is cut ends the whole call
 with `timeout` (or `aborted` when the caller's signal fired first, or `storage` / `key-missing` when the store or signer
 itself fails), and no further step of that call runs. What an abandoned store call, signer or hook does later is not
-undone and not awaited: an abandoned write may still land (see "Late landing" below), and a re-enrolment hook that was cut keeps running for its
+undone and not awaited: an abandoned write may still land (see "Late landing" below; the client does not compensate), and a re-enrolment hook that was cut keeps running for its
 own `timeoutMs` for the calls that share it (`reenrol` answers `timeout` for them). An enrolment whose store write was cut
 keeps the credentials in memory (`hasUnsavedCredentials()`, `saveCredentials()`) and answers the cut kind. An answer counts only when its content type is `application/json` (parameters
 ignored): a success body of another type is `malformed`, and an error body of another type is read like a gateway's
@@ -673,17 +673,15 @@ The package wipes nothing (keys, data, screens are the app's, in the hook).
 
 **Client clock and credential store (client conventions).** The client never throws for a clock that is not a usable time (not finite, negative or beyond the year 9999): `renewIfDue` answers `renewed: false` and a blocked mark takes the day `1970-01-01`, the `onBlocked` hook still runs. All `set` and `remove` calls of one client on its `CredentialStore` are serialised in call order (one at a time), so a store whose writes would take effect out of order cannot leave credentials after a forget that answered `ok`; a store call that never settles holds back the later writes of that client for at most `timeoutMs` from the moment it started, then the queue goes on without it (the abandoned call may still complete later, out of order with the writes after it, and the call that awaited it has already ended with `timeout`, `aborted` or `storage`). A store should settle every call; the client's limits only keep a hung store from hanging the app. Several tabs still need one client per store or a lock (`createSingleListener`).
 
-**Late landing of an abandoned write (eventual guarantee).** The client remembers what each started write meant to leave
-in the store (a bounded list of at most 32 entries; a write the store refused means nothing). When a write that was
-abandoned (the call ended with `timeout`/`aborted`) settles successfully LATER and a newer write of this client exists,
-the store may now hold older content than the client means it to (credentials back after a `forget()` that answered `ok`,
-or an older enrolment over a newer one). The client then makes ONE compensating write through the same queue: it removes
-or stores what it means the store to hold at that moment. Never more than one per abandoned write, never for the late
-landing of a compensation itself, a failing compensation is swallowed (no timer, no loop, nothing kept beyond the entry).
-The guarantee is therefore eventual: between the late landing and the end of the compensation the store shows the old
-content (a read in that window, by this client or another tab, sees it), and a store that never settles a write (or
-refuses the compensation too) cannot be reconciled; the app sees it as the older content on the next read. A write
-that was never started (the call was cut while waiting for its turn) never lands.
+**Late landing of an abandoned write (no guarantee).** When a store call is abandoned (the call ended with
+`timeout`/`aborted`) it may still settle LATER, out of order with the writes after it: credentials can come back after a
+`forget()` that answered `ok`, or an older enrolment can replace a newer one. The client does NOT compensate: it
+makes no corrective write (a store that lands writes arbitrarily late cannot be reconciled from the client side
+without races of its own, and a compensation could delete another tab's newer credentials). There is no guarantee
+after an abandoned write. An app that needs one serialises its store access itself or uses a store with transactions.
+The shipped IndexedDB store orders its transactions, so this concerns only custom stores that settle writes late.
+`hasUnsavedCredentials()` and `saveCredentials()` still work. A write that was never started (the call was cut while
+waiting for its turn) never lands.
 
 **Invitation links and the reply (client conventions, not part of the protocol).** An invitation link of the
 trust layer may carry the relay's own invitation `e2` (`relayInvitation`): the new device takes it in at the

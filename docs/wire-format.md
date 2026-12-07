@@ -1534,3 +1534,24 @@ collection, id, kind, check[, prev]}`, a `redacted` change counting as `set`; `p
   the code that is written down; `mailbox.json` holds three envelopes without crypto content, the check
   value texts with their hashes, and one message of each kind. A port derives the keys from the JWKs and
   must reproduce every hex value and open the envelope.
+
+## Further reason codes
+
+Codes of the log limits, the trust layer and the key export that are not named elsewhere in this document. Each is a
+`reason` of a result, never an exception.
+
+| Code                   | Where                                        | Meaning                                                                                                                        |
+| ---------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `session-changes`      | `LimitReason` of a session (`Session.limit`) | reading stopped because the session already holds `maxSessionChanges` changes (a cut, not a refusal: the next session goes on) |
+| `session-chars`        | `LimitReason` of a session                   | the same for `maxSessionChars` characters                                                                                      |
+| `wrong-keys`           | `importDeviceKeys`                           | the keys do not match the `expect` public keys, or `expect` / the options are not usable (fails closed)                        |
+| `bad-inviter`          | `createInvitation`                           | the inviter's introduction is not a valid introduction                                                                         |
+| `bad-relay-invitation` | `createInvitation`                           | the relay's own invitation text was refused by the app's `relayInvitation` validator                                           |
+| `bad-relay-id`         | `addDevice`                                  | the relay id was refused by the `relayId` validator                                                                            |
+| `private-role`         | `addDevice`, `createInvitation`              | a private device with a role the `privateRoles` validator does not allow                                                       |
+| `write-refused`        | `addDevice` and the other device-list writes | the log refused the record write (a limit, a name or a value rule)                                                             |
+| `no-invitation`        | `checkReply`                                 | there is no open invitation to check the reply against                                                                         |
+| `wrong-inviter`        | `checkReply`                                 | the reply is addressed to another device than this one                                                                         |
+| `bad-introduction`     | `checkReply`                                 | the introduction inside the reply is not a valid introduction                                                                  |
+| `own-device`           | `checkReply`, `rememberDevice`               | the introduction names this device itself                                                                                      |
+| `bad-proof`            | `checkReply`                                 | the proof (or the invitation code) is not well formed, or its HMAC does not verify                                             |

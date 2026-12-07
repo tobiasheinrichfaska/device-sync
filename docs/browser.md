@@ -245,6 +245,10 @@ exactly `width * height * 4` bytes in a `Uint8ClampedArray`. A frame reader or f
 Permissions and secure contexts: `getUserMedia` needs HTTPS (or localhost); the prompt and its text belong to
 the browser. A page that is not in a secure context gets `undefined` for `mediaDevices`: `unsupported`.
 
+A group state stored under the old record name (before the hash input of `groupStateRecordName` was
+length-prefixed) is silently ignored: the reader looks only under the new name, so no state is found and the app asks
+for grants again. There is no migration at 0.0.0.
+
 ## What is NOT covered
 
 - **Not run in a real browser.** IndexedDB transaction timing, `onversionchange` ordering, structured clone

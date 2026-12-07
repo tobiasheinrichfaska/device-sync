@@ -424,6 +424,42 @@ describe('sending into a slow link', () => {
     expect(await caller.c.drain()).toEqual({ ok: true, value: null });
   });
 
+  it('drain on a channel closed by the peer with unsent data answers closed', async () => {
+    const time = new VirtualTime();
+    const { caller, callee } = await connect(time);
+    const ch = caller.peer.channel as FakeChannel;
+    ch.bufferedAmount = 5000;
+    expect((await caller.c.send(Uint8Array.of(1, 2, 3))).ok).toBe(true);
+    callee.c.close();
+    await settle();
+    expect(await caller.c.drain()).toEqual({ ok: false, reason: 'closed' });
+  });
+
+  it('drain on a closed channel with nothing unsent stays ok', async () => {
+    const time = new VirtualTime();
+    const { caller, callee } = await connect(time);
+    callee.c.close();
+    await settle();
+    expect(await caller.c.drain()).toEqual({ ok: true, value: null });
+  });
+
+  it('drain does not hide a queued send that failed because the connection closed', async () => {
+    const time = new VirtualTime();
+    const { caller } = await connect(time);
+    const ch = caller.peer.channel as FakeChannel;
+    ch.bufferedAmount = L.highWaterBytes + 1;
+    const sending = caller.c.send(Uint8Array.of(1));
+    await settle();
+    const d = caller.c.drain();
+    await settle();
+    caller.c.close();
+    const [sr, dr] = await Promise.all([sending, d]);
+    expect(sr.ok).toBe(false);
+    expect(dr.ok).toBe(false);
+    ch.bufferedAmount = 0;
+    expect((await caller.c.drain()).ok).toBe(true);
+  });
+
   it('a send that throws is reported as send-failed', async () => {
     const time = new VirtualTime();
     const { caller } = await connect(time);

@@ -359,15 +359,6 @@ interface Scope {
 
 const newScope = (signal?: AbortSignal): Scope => ({ signal, spent: 0, cut: undefined });
 
-/** One started store write of the client (`writeStore`): `text` is what it stores, `undefined` removes. */
-interface Intent {
-  seq: number;
-  readonly text: string | undefined;
-  state: 'pending' | 'ok' | 'failed';
-}
-
-const MAX_INTENTS = 32;
-
 type StepResult<V> = { ok: true; v: V } | { ok: false; why: 'error' | 'timeout' | 'aborted' };
 
 /**
@@ -497,48 +488,6 @@ export class RelayClient {
   private writeTail: Promise<void> = Promise.resolve();
 
   /**
-   * What this client last meant to leave in the store, newest last (see `writeStore`): one entry per
-   * started write, with the state of that write. A write that was cut but may still land is `pending`;
-   * one that was refused is `failed` and means nothing. Bounded: older entries than the newest settled
-   * one are dropped, and at most `MAX_INTENTS` are kept.
-   */
-  private intents: Intent[] = [];
-  private intentSeq = 0;
-
-  /** The newest write that did not fail: what the store is meant to hold. */
-  private wanted(): Intent | undefined {
-    for (let i = this.intents.length - 1; i >= 0; i -= 1) {
-      if (this.intents[i]!.state !== 'failed') return this.intents[i];
-    }
-    return undefined;
-  }
-
-  private trimIntents(): void {
-    let ok = -1;
-    for (let i = this.intents.length - 1; i >= 0; i -= 1) {
-      if (this.intents[i]!.state === 'ok') {
-        ok = i;
-        break;
-      }
-    }
-    if (ok > 0) this.intents.splice(0, ok);
-    while (this.intents.length > MAX_INTENTS) {
-      const drop = this.intents.findIndex((x) => x.state !== 'ok');
-      if (drop < 0 || drop === this.intents.length - 1) break;
-      this.intents.splice(drop, 1);
-    }
-  }
-
-  /**
-   * An abandoned write landed after a newer write was made: the store may now hold older content than
-   * this client means it to. One compensating write of what is wanted NOW, through the queue; never
-   * for the landing of a compensation, failures swallowed.
-   */
-  private reconcile(): void {
-    void this.writeStore(newScope(), 'again').catch(() => undefined);
-  }
-
-  /**
    * One awaited external step of a call (a store call, the signer, the re-enrolment hook, a sleep),
    * raced against the call's shared time budget and the caller's abort signal. Never rejects and never
    * leaves an unhandled rejection. A step that is cut sets `scope.cut`, and every later step of the
@@ -613,23 +562,9 @@ export class RelayClient {
    * moment it started: then the queue goes on without it (the abandoned call may still complete later,
    * out of order with the writes after it).
    */
-  private async writeStore(scope: Scope, what: string | undefined | 'again'): Promise<void> {
-    const again = what === 'again';
-    const intent: Intent | undefined = again
-      ? undefined
-      : { seq: 0, text: what as string | undefined, state: 'pending' };
-    const act = (): Promise<void> | void => {
-      let text: string | undefined;
-      if (again) {
-        const w = this.wanted();
-        if (!w) return undefined;
-        text = w.text;
-      } else {
-        text = intent!.text;
-      }
-      return text === undefined ? this.o.store.remove() : this.o.store.set(text);
-    };
-    let ended = false;
+  private async writeStore(scope: Scope, text: string | undefined): Promise<void> {
+    const act = (): Promise<void> | void =>
+      text === undefined ? this.o.store.remove() : this.o.store.set(text);
     this.writing += 1;
     this.generation += 1;
     const before = this.writeTail;
@@ -647,12 +582,6 @@ export class RelayClient {
         () =>
           new Promise<void>((resolve, reject) => {
             started = true;
-            if (intent) {
-              this.intentSeq += 1;
-              intent.seq = this.intentSeq;
-              this.intents.push(intent);
-              this.trimIntents();
-            }
             const abandon = globalThis.setTimeout(release, this.timeoutMs);
             const end = (): void => {
               globalThis.clearTimeout(abandon);
@@ -663,25 +592,16 @@ export class RelayClient {
               answer = awaitHook(act());
             } catch (error) {
               end();
-              if (intent) intent.state = 'failed';
               reject(error);
               return;
             }
             answer.then(
               () => {
                 end();
-                if (intent) {
-                  intent.state = 'ok';
-                  // The call was cut before the write settled: it lands late. If a newer write was
-                  // made meanwhile, the store may now hold the older content.
-                  if (ended && (this.wanted()?.seq ?? 0) > intent.seq) this.reconcile();
-                  this.trimIntents();
-                }
                 resolve();
               },
               (error) => {
                 end();
-                if (intent) intent.state = 'failed';
                 reject(error);
               },
             );
@@ -690,7 +610,6 @@ export class RelayClient {
       if (!r.ok) throw new Error('write failed');
     } finally {
       if (!started) release();
-      ended = true;
       this.writing -= 1;
       this.generation += 1;
     }

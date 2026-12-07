@@ -129,6 +129,8 @@ export class DirectConnection {
   private deadlineHandle: unknown;
   private nextId = 0;
   private sendChain: Promise<unknown> = Promise.resolve();
+  /** The reason of the last queued send that failed because the connection did (reported once by `drain`). */
+  private sendFailure: 'closed' | 'send-failed' | undefined;
   /** Waits of sends and `drain` on the one buffer: each wants it at or below its own target. */
   private readonly bufferWaits: number[] = [];
   private savedThreshold: number | undefined;
@@ -426,7 +428,15 @@ export class DirectConnection {
   /** Sends one message (up to `messageBytesMax`), chunked; sends are queued, never interleaved. */
   send(message: Uint8Array): Promise<Result<null>> {
     const run = this.sendChain.then(() => this.sendNow(message));
-    this.sendChain = run.catch(() => undefined);
+    this.sendChain = run.then(
+      (r) => {
+        if (!r.ok) {
+          if (r.reason === 'send-failed') this.sendFailure = 'send-failed';
+          else if (r.reason === 'closed' || r.reason === 'not-open') this.sendFailure = 'closed';
+        }
+      },
+      () => undefined,
+    );
     return run;
   }
 
@@ -518,8 +528,13 @@ export class DirectConnection {
   async drain(): Promise<Result<null>> {
     const queued = this.sendChain;
     await queued;
+    const failed = this.sendFailure;
+    this.sendFailure = undefined;
+    if (failed) return fail(failed);
     const ch = this.channel;
-    if (!ch || ch.readyState !== 'open' || ch.bufferedAmount === 0) return pass(null);
+    // a channel that is not open keeps what it did not send: that data is lost, not delivered
+    if (ch && ch.readyState !== 'open') return ch.bufferedAmount > 0 ? fail('closed') : pass(null);
+    if (!ch || ch.bufferedAmount === 0) return pass(null);
     return this.below(ch, 0);
   }
 

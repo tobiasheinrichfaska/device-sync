@@ -110,4 +110,35 @@ describe('a peer whose rounds are refused', () => {
     const lim = a.state.peers.get(h.id)?.sets.get('main')?.refusedBack;
     expect(lim?.strikes).toBe(seen.length);
   }, 60000);
+
+  it("an honest relayer of a third device's refused change gets no strike and recovers at once", async () => {
+    const w = await world(['A', 'B', 'H']);
+    const [a, b, h] = w.members as [Member, Member, Member];
+    let hostile = true;
+    for (const m of [a, b]) {
+      m.config = {
+        ...m.config,
+        judge: { mayWrite: (author: string) => (m === a && hostile ? author !== h.id : true) },
+      };
+    }
+    for (let i = 0; i < 3; i += 1) for (const m of w.members) await step(w, m);
+    note(h, 'h1', 'from h');
+    for (let i = 0; i < 40; i += 1) {
+      for (const m of w.members) await step(w, m);
+      w.advance(1000);
+    }
+    expect(a.replica.collections.notes?.h1).toBeUndefined();
+    // B carries H's change, A refuses it, but the culprit is H: H has strikes, B has none
+    expect(a.state.peers.get(h.id)?.sets.get('main')?.refusedBack?.strikes).toBeGreaterThan(0);
+    expect(a.state.peers.get(b.id)?.sets.get('main')?.refusedBack).toBeUndefined();
+    hostile = false;
+    note(b, 'b1', 'from b');
+    // B was never delayed: within a few steps (not minutes) A has what B holds, H's change included
+    for (let i = 0; i < 6; i += 1) {
+      for (const m of w.members) await step(w, m);
+      w.advance(1000);
+    }
+    expect(a.replica.collections.notes?.b1).toBeDefined();
+    expect(a.replica.collections.notes?.h1).toBeDefined();
+  }, 60000);
 });

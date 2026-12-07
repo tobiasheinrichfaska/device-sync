@@ -137,7 +137,7 @@ Receiving starts the moment the channel exists, and what arrives before anybody 
 bounded inbox: in an earlier implementation a ping that came while the other side still read its statistics
 was lost. Sending is queued (two `send` calls never interleave their chunks), waits while the channel's buffer
 is above the high-water mark, and `drain()` first waits for the sends queued before it, then until everything left the device (the buffer is
-at 0): closing earlier drops what still waits there. Sends and `drain` share the channel's one low-water
+at 0): closing earlier drops what still waits there. A channel that is no longer open with data still unsent (`bufferedAmount` above 0), or a queued send that failed because the connection closed (`closed`) or the send threw (`send-failed`), answers `{ ok: false, reason }` instead of `ok`; a failed send is reported once, by the next `drain`. A closed channel with nothing unsent and no failed send stays `ok`. Sends and `drain` share the channel's one low-water
 threshold: it is kept at the lowest target waited for and every wake-up (the event, or a poll each second)
 re-reads the buffer. A clock that throws is an unusable reading (`bad-time`), never a rejected promise.
 
@@ -194,6 +194,13 @@ re-reads the buffer. A clock that throws is an unusable reading (`bad-time`), ne
 | `statsMax`         | 500        | Entries of `getStats()` the path reader looks at                            |
 | `highWaterBytes`   | 1_048_576  | A sender waits while more than this is buffered                             |
 | `lowWaterBytes`    | 262_144    | The buffer level that wakes a waiting sender                                |
+
+## Path kinds
+
+`pathKind` names the way a connection took, from the chosen candidate pair, never from an address. The first
+matching rule wins: `relay` (either end is a TURN relay candidate), `same-network` (both ends are local),
+`translated` (an end was mapped by a STUN server or a router: a server-reflexive or a peer-reflexive public IPv4
+candidate), `public` (an end has a public address and nothing was translated) and `unclear` (nothing matches).
 
 ## Codes
 

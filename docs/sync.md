@@ -422,7 +422,11 @@ in a row with one peer and set, the next ask waits `refusedBackoffMs`, doubling 
 (for example after a rule changed) is back at full cadence with its first good round; the asks FROM that peer
 are still answered, and nothing in the checks is relaxed. A hostile peer therefore costs a bounded, falling
 amount of work, and it cannot slow the rounds with any other peer (the memory is per peer and set).
-Honest disagreement (two devices with different `mayWrite` answers) backs off the same way and ends only with a
+A strike is counted only when the culprit of the refusal is the peer itself (the refusal names the peer's own
+device, or names none): when the refused change was signed by a THIRD device that an honest peer merely relayed,
+the peer is not delayed and recovers with its first good round once the hook allows that device. The wait holds
+back the ordinary ask only; a wanted snapshot (`SyncConfig.snapshot`) is requested at its own pace (the snapshot
+window and snapshot back-off), so a back-off never delays a catch-up. Honest disagreement (two devices with different `mayWrite` answers) backs off the same way and ends only with a
 round that ends without refusal.
 
 ## Diverged
@@ -651,3 +655,19 @@ return exactly `true` to allow; a Promise, a throw or any other answer refuses (
 - A trusted peer can make this device pull rounds (an ask that claims to be ahead) and spend answers; both
   are bounded per window and per round.
 - Not run against a real relay; the reference server was written from the protocol document.
+
+## Further reason codes
+
+Reasons that appear as the detail of a code above or as a result of a helper, not as codes of their own.
+
+| Reason                  | Where                                      | Meaning                                                                                                           |
+| ----------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `malformed`             | `FrameAssembler` refusal (`frame-refused`) | the frame is not a frame of this app                                                                              |
+| `bad-sender`            | `FrameAssembler` refusal                   | the sender is not a relay device id                                                                               |
+| `bad-time`              | `FrameAssembler` refusal                   | the time given is not a finite number                                                                             |
+| `count-mismatch`        | `FrameAssembler` refusal                   | a frame of a known transfer names another part count than the first one did                                       |
+| `conflicting-duplicate` | `FrameAssembler` refusal                   | a part that was already held arrives again with other bytes (an identical repeat is only a duplicate)             |
+| `too-many-senders`      | `FrameAssembler` refusal                   | a new sender while `maxSenders` senders are already held                                                          |
+| `bad-app`               | `splitPayload`                             | the app id gives no frame marker                                                                                  |
+| `not-removed`           | `removalNotice`                            | the removal of the target does not count in this replica (or the target is this device): no notice can be made    |
+| `stale-snapshot`        | wire packet kind, noted as `stale-round`   | a snapshot message for a round or set this device is no longer waiting for; dropped before the snapshot is parsed |

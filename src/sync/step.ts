@@ -924,7 +924,14 @@ async function run(
         noteDiverged(peer.device, ctx.name, failure, step.session.subjectDevice);
         return note('diverged', peer.device, step.session.subjectDevice ?? failure);
       }
-      if (failure.startsWith('forged:') && failure !== OWN_HISTORY) {
+      // a strike only when the culprit is the peer itself (or none is named): an honest peer that merely
+      // relayed a change of a third device must not be delayed for what that device signed
+      const culprit = step.session.refusalDevice;
+      if (
+        failure.startsWith('forged:') &&
+        failure !== OWN_HISTORY &&
+        (culprit === undefined || culprit === peer.device)
+      ) {
         const strikes = Math.min((ps.refusedBack?.strikes ?? 0) + 1, 32);
         const over = strikes - lim.refusedFreeRounds;
         if (over > 0) {
@@ -1405,12 +1412,11 @@ async function run(
           continue;
         }
         // the peer's answers were refused as forged again and again: every round costs signature checks
-        if (
-          ps.refusedBack &&
-          !elapsed(now, ps.refusedBack.sinceMs, ps.refusedBack.untilMs - ps.refusedBack.sinceMs)
-        ) {
-          continue;
-        }
+        // (the wait holds back the ordinary ask only: a wanted snapshot is asked for at its own pace, bounded
+        // by `snapshotWindowMs` and the snapshot back-off, so a back-off never delays a catch-up)
+        const backedOff =
+          ps.refusedBack !== undefined &&
+          !elapsed(now, ps.refusedBack.sinceMs, ps.refusedBack.untilMs - ps.refusedBack.sinceMs);
         if (cfg.snapshot && ps.wantSnapshot && !ps.snapWait) {
           ps.wantSnapshot = false;
           const block = ps.snapBlock;
@@ -1444,7 +1450,7 @@ async function run(
           ps.askedVector !== here ||
           ps.endedMs === undefined ||
           elapsed(now, ps.endedMs, lim.idleRoundMs);
-        if (!due) continue;
+        if (!due || backedOff) continue;
         const started = startSession(ctx.replica);
         const id = Array.from(cfg.random(8), (b) => b.toString(16).padStart(2, '0')).join('');
         const first = started.send[0];
