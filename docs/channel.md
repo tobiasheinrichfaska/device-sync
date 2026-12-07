@@ -86,7 +86,9 @@ Per envelope, in this order:
    applied).
 
 One bad envelope never costs the others: they are judged one by one, each against the replica as the earlier
-ones left it. A hook that throws counts as "no". An envelope that waits is not in `taken`, so no receipt
+ones left it. A hook that throws counts as "no". A `judge(channel)` that throws, answers with a Promise or other
+thenable, or answers anything but an object is **fail closed**: the envelope waits as `judge-failed`, is not
+in `taken` (no receipt) and is tried again on the next call. An envelope that waits is not in `taken`, so no receipt
 covers it and carriers keep it.
 
 | Code                 | Where    | Meaning                                                                           |
@@ -102,6 +104,7 @@ covers it and carriers keep it.
 | `bad-change`         | rejected | a change failed (`detail`: the log's reason, e.g. `bad-signature`, `not-allowed`) |
 | `pending`            | waiting  | a change's author cannot be checked yet                                           |
 | `held`               | waiting  | a change waits for an earlier one (a gap)                                         |
+| `judge-failed`       | waiting  | the app's `judge(channel)` hook threw, was async or answered a non-object         |
 
 ### Receipts
 

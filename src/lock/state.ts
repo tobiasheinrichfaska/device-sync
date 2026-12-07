@@ -2,6 +2,7 @@
 // deletion in here: times come in as parameters, the state goes out as text, and what a locked device
 // must erase is the app's hook result (`lockCheck`), never an action of the package.
 import { hasMembers, isDeviceText, isPlain, parseJson } from '../core/secure.ts';
+import { swallowThenable } from '../core/hook.ts';
 
 export const DAY_MS = 86_400_000;
 /** Version of the stored state text. */
@@ -521,7 +522,14 @@ export function lockCheck<T>(
     hooks.onLocked !== undefined &&
     (observed.wipeOn === 'locked' || atContact)
   ) {
-    wipe = hooks.onLocked({ reason: status.reason as LockReason, by: observed.by });
+    // A notifier that throws is ignored (the observed state and the status stand, no wipe is handed
+    // out); a rejected Promise of it is swallowed.
+    try {
+      wipe = hooks.onLocked({ reason: status.reason as LockReason, by: observed.by });
+      swallowThenable(wipe);
+    } catch {
+      wipe = undefined;
+    }
   }
   return { status, state: observed, wipe };
 }

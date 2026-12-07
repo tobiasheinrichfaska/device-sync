@@ -4,6 +4,7 @@
 // in a result, an error or a log. Retries are bounded, with backoff, and only for kinds the protocol
 // calls retryable (and, for a request that is not safe to repeat, only where nothing was stored).
 import { base64url } from '../core/encoding.ts';
+import { awaitHook, numberFrom, swallowThenable } from '../core/hook.ts';
 import { createWriteQueue } from '../core/queue.ts';
 import { kindOfToken, LOCAL_KINDS, type KindClass, type LocalKind } from './kinds.ts';
 import { ENDPOINTS, RECOMMENDED_POLL, RELAY_LIMITS } from './limits.ts';
@@ -463,7 +464,7 @@ export class RelayClient {
 
   private async loadState(): Promise<StoredState | undefined | 'storage'> {
     try {
-      const text = await this.o.store.get();
+      const text = await awaitHook(this.o.store.get());
       return text === undefined ? undefined : readStoredState(text, this.o.appId);
     } catch {
       return 'storage';
@@ -504,7 +505,7 @@ export class RelayClient {
     const g = this.generation;
     let stored: string | undefined;
     try {
-      stored = await this.o.store.get();
+      stored = await awaitHook(this.o.store.get());
     } catch {
       return local('storage');
     }
@@ -572,7 +573,7 @@ export class RelayClient {
     // The day first: a clock that throws or gives no day must not lose the mark or the hook.
     let day = NO_DAY;
     try {
-      day = dayOf(this.o.clock()) ?? NO_DAY;
+      day = dayOf(numberFrom(() => this.o.clock())) ?? NO_DAY;
     } catch {
       // keep NO_DAY
     }
@@ -655,7 +656,7 @@ export class RelayClient {
           path: `/${spec.endpoint}`,
           body: spec.body ?? '',
           certificate: creds.access,
-          nowMs: this.o.clock(),
+          nowMs: numberFrom(() => this.o.clock()),
         });
         if (value === undefined) return local('key-missing', attempts);
         headers[this.headerNames.possession] = value;
@@ -693,17 +694,19 @@ export class RelayClient {
         void (async (): Promise<RelayResult<T>> => {
           let response: Response;
           try {
-            response = await this.o.fetch(`${this.base}/${spec.endpoint}`, {
-              method: spec.method,
-              headers,
-              ...(spec.body === undefined ? {} : { body: spec.body }),
-              credentials: 'omit',
-              cache: 'no-store',
-              redirect: 'error',
-              referrerPolicy: 'no-referrer',
-              mode: 'cors',
-              signal: controller.signal,
-            });
+            response = await awaitHook(
+              this.o.fetch(`${this.base}/${spec.endpoint}`, {
+                method: spec.method,
+                headers,
+                ...(spec.body === undefined ? {} : { body: spec.body }),
+                credentials: 'omit',
+                cache: 'no-store',
+                redirect: 'error',
+                referrerPolicy: 'no-referrer',
+                mode: 'cors',
+                signal: controller.signal,
+              }),
+            );
           } catch {
             if (spec.signal?.aborted) return local('aborted', attempts);
             return local(timedOut ? 'timeout' : 'network', attempts);
@@ -861,7 +864,9 @@ export class RelayClient {
       }
       let enrolment: Enrolment | undefined;
       try {
-        enrolment = await this.o.reenrol?.();
+        const given: unknown = await awaitHook(this.o.reenrol?.());
+        // Only an object is an enrolment: `true`, `'yes'` or `1` mean "no enrolment".
+        enrolment = typeof given === 'object' && given !== null ? (given as Enrolment) : undefined;
       } catch {
         return false;
       }
@@ -888,7 +893,7 @@ export class RelayClient {
       maxChars: 60_000,
       read: (t) => readHealthAnswer(t),
       repeatable: true,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
   }
 
@@ -905,7 +910,7 @@ export class RelayClient {
     if (this.enrolling && this.enrollingForgets === this.forgets) return this.enrolling;
     const p: Promise<RelayResult<EnrolValue>> = this.doEnrol(
       how,
-      opts.signal,
+      signalOf(opts),
       this.forgets,
     ).finally(() => {
       if (this.enrolling === p) this.enrolling = undefined;
@@ -966,7 +971,7 @@ export class RelayClient {
     // understand (a mark of a newer format?), never lets the device enrol itself back. `forget()` clears it.
     let stored: string | undefined;
     try {
-      stored = await this.o.store.get();
+      stored = await awaitHook(this.o.store.get());
     } catch {
       return local('storage');
     }
@@ -1076,7 +1081,7 @@ export class RelayClient {
       info?: RelayInfo;
     }>
   > {
-    return this.pingWith(false, opts.signal);
+    return this.pingWith(false, signalOf(opts));
   }
 
   private pingWith(announce: boolean, signal?: AbortSignal) {
@@ -1140,9 +1145,9 @@ export class RelayClient {
         },
       };
     }
-    let r = await this.pingWith(true, opts.signal);
+    let r = await this.pingWith(true, signalOf(opts));
     if (!r.ok && r.kind === 'network' && !readCertificate(c.access)) {
-      r = await this.pingWith(false, opts.signal);
+      r = await this.pingWith(false, signalOf(opts));
     }
     return r.ok ? { ok: true, value: from(r.value.info) } : r;
   }
@@ -1152,7 +1157,7 @@ export class RelayClient {
     opts: { signal?: AbortSignal } = {},
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
     if (this.renewing) return this.renewing;
-    const p = this.doRenew(opts.signal).finally(() => {
+    const p = this.doRenew(signalOf(opts)).finally(() => {
       this.renewing = undefined;
     });
     this.renewing = p;
@@ -1293,7 +1298,7 @@ export class RelayClient {
           : undefined;
       },
       repeatable: true,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
     if (!r.ok) return r;
     const kept = await this.storeIfStill(c.access, r.value.creds);
@@ -1323,7 +1328,7 @@ export class RelayClient {
     if (c === undefined) return local('no-credentials');
     let today: string | undefined;
     try {
-      today = dayOf(this.o.clock());
+      today = dayOf(numberFrom(() => this.o.clock()));
     } catch {
       today = undefined;
     }
@@ -1368,7 +1373,7 @@ export class RelayClient {
         return a;
       },
       repeatable: false,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
   }
 
@@ -1383,7 +1388,7 @@ export class RelayClient {
       maxChars: 300_000,
       read: (t) => readDevicesAnswer(t),
       repeatable: true,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
   }
 
@@ -1410,7 +1415,7 @@ export class RelayClient {
       maxChars: 60_000,
       read: (t) => (readBlockAnswer(t, device) ? { device } : undefined),
       repeatable: true,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
     if (
       r.ok &&
@@ -1460,7 +1465,7 @@ export class RelayClient {
       maxChars: 60_000,
       read: (t) => readDropAnswer(t, ids),
       repeatable: false,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
     if (!r.ok) return r;
     const byDevice = Object.create(null) as Record<string, DropResult>;
@@ -1486,7 +1491,15 @@ export class RelayClient {
 
   /** `abholen`: collects once. Messages come in the order of dropping and are gone from the relay. */
   collect(opts: CollectOptions = {}): Promise<RelayResult<CollectAnswer>> {
-    const ask = opts.ask ?? [];
+    const given: unknown = opts === null || typeof opts !== 'object' ? undefined : opts.ask;
+    if (
+      opts === null ||
+      typeof opts !== 'object' ||
+      (given !== undefined && !Array.isArray(given))
+    ) {
+      return Promise.resolve(local('bad-argument'));
+    }
+    const ask: readonly string[] = (given as readonly string[] | undefined) ?? [];
     if (
       ask.length > RELAY_LIMITS.maxPresenceAsk ||
       new Set(ask).size !== ask.length ||
@@ -1504,7 +1517,7 @@ export class RelayClient {
       read: (t) => readCollectAnswer(t, ask),
       repeatable: true,
       onRetried: (v) => ({ ...v, retried: true }),
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
   }
 
@@ -1513,6 +1526,7 @@ export class RelayClient {
    * lost: when a later call fails, the messages so far are returned with `interrupted` set.
    */
   async collectAll(opts: CollectAllOptions = {}): Promise<RelayResult<CollectAllValue>> {
+    if (opts === null || typeof opts !== 'object') return local('bad-argument');
     const maxCalls = Math.max(1, opts.maxCalls ?? 10);
     const maxMessages = opts.maxMessages ?? 500;
     const maxBytes = opts.maxBytes ?? 8 * 1_048_576;
@@ -1579,7 +1593,7 @@ export class RelayClient {
       maxChars: 60_000,
       read: (t) => readRingAnswer(t),
       repeatable: false,
-      signal: opts.signal,
+      signal: signalOf(opts),
     });
   }
 
@@ -1599,7 +1613,16 @@ export class RelayClient {
   ): Promise<RelayFailure> {
     let failures = 0;
     while (!opts.signal.aborted) {
-      const r = await this.collectAll({ ask: opts.ask?.() ?? [], signal: opts.signal });
+      // A hook that throws or answers no list asks nobody; `busy` that throws is "not busy".
+      let ask: readonly string[] = [];
+      try {
+        const given: unknown = opts.ask?.();
+        if (Array.isArray(given)) ask = given as readonly string[];
+        else swallowThenable(given);
+      } catch {
+        ask = [];
+      }
+      const r = await this.collectAll({ ask, signal: opts.signal });
       let wait: number;
       if (r.ok) {
         failures = 0;
@@ -1608,7 +1631,15 @@ export class RelayClient {
         } catch {
           // A handler that fails does not stop the loop; the messages are the handler's to keep.
         }
-        wait = opts.busy?.() ? this.pollBusyMs : this.pollIdleMs;
+        let busy = false;
+        try {
+          const answer: unknown = opts.busy?.();
+          busy = answer === true;
+          if (!busy) swallowThenable(answer);
+        } catch {
+          busy = false;
+        }
+        wait = busy ? this.pollBusyMs : this.pollIdleMs;
         if (r.value.interrupted) wait = Math.max(wait, r.value.interrupted.retryAfterMs ?? 0);
       } else {
         if (r.kind === 'aborted') return r;
@@ -1624,6 +1655,13 @@ export class RelayClient {
     }
     return local('aborted');
   }
+}
+
+/** The caller's abort signal of an options argument that may be anything (`null`, a string): none then. */
+function signalOf(opts: unknown): AbortSignal | undefined {
+  if (opts === null || typeof opts !== 'object') return undefined;
+  const signal = (opts as { signal?: AbortSignal }).signal;
+  return signal;
 }
 
 /** The access of a stored credential text, for a caller that needs the expiry second. */

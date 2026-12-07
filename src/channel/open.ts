@@ -30,7 +30,8 @@ export type ChannelCode =
   | 'bad-body'
   | 'bad-change'
   | 'pending'
-  | 'held';
+  | 'held'
+  | 'judge-failed';
 
 export interface ChannelEntry {
   readonly id: string;
@@ -104,7 +105,8 @@ export interface OpenChannelParams {
  * envelope layer), body read strictly, every change judged by signature and rights (one false and the
  * envelope is dropped as a whole: `bad-change`), merged. An envelope whose changes cannot all be taken
  * yet (an author not checkable, a gap) waits and is not in `taken`: no receipt until it is. Never throws
- * on foreign input; a hook that throws counts as "no".
+ * on foreign input; a hook that throws counts as "no"; a `judge` that throws, answers with a Promise or a non-object leaves the
+ * envelope waiting as `judge-failed` (nothing taken, no receipt).
  */
 export async function openChannel(params: OpenChannelParams): Promise<OpenChannelResult> {
   const { appId, own } = params;
@@ -147,30 +149,38 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       return false;
     }
   };
+  // The `judge` hook gates what is taken: absent means no extra hooks, but a throw, a Promise or other
+  // thenable, or anything that is not an object FAILS CLOSED (`undefined`: the envelope waits).
   const judgeFor = (
     channel: string,
-  ): ReturnType<NonNullable<OpenChannelParams['judge']>> | undefined => {
+  ): ReturnType<NonNullable<OpenChannelParams['judge']>> | undefined | 'failed' => {
+    if (params.judge === undefined) return undefined;
     try {
-      const answer: unknown = params.judge?.(channel);
+      const answer: unknown = params.judge(channel);
       swallowThenable(answer);
       return typeof answer === 'object' && answer !== null && !('then' in answer)
         ? (answer as ReturnType<NonNullable<OpenChannelParams['judge']>>)
-        : undefined;
+        : 'failed';
+    } catch {
+      return 'failed';
+    }
+  };
+  const judgeBatch = async (channel: string, replica: Replica, news: readonly Change[]) => {
+    try {
+      const extra = judgeFor(channel);
+      if (extra === 'failed') return undefined;
+      return await readChanges(replica, news, {
+        appId,
+        dataSet: channel,
+        keys: params.keys,
+        ownDevice: own.device,
+        ...extra,
+        mayWrite: (author, change, state) =>
+          may(author, channel) && (extra?.mayWrite ? extra.mayWrite(author, change, state) : true),
+      });
     } catch {
       return undefined;
     }
-  };
-  const judgeBatch = (channel: string, replica: Replica, news: readonly Change[]) => {
-    const extra = judgeFor(channel);
-    return readChanges(replica, news, {
-      appId,
-      dataSet: channel,
-      keys: params.keys,
-      ownDevice: own.device,
-      ...extra,
-      mayWrite: (author, change, state) =>
-        may(author, channel) && (extra?.mayWrite ? extra.mayWrite(author, change, state) : true),
-    });
   };
   for (const envelope of params.envelopes) {
     const id = typeof envelope === 'string' ? undefined : envelope.id;
@@ -234,6 +244,10 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       : emptyReplica(own.device);
     const news = body.changes.filter((c) => c.seq > seen(replica.vector, c.device));
     const judged = await judgeBatch(channel, replica, news);
+    if (judged === undefined) {
+      waiting.push({ id: opened.id, code: 'judge-failed' });
+      continue;
+    }
     if (judged.rejected > 0) {
       const first = judged.rejections[0];
       // An erased change whose deletion sits in another envelope is not a forgery: it waits for the
@@ -310,6 +324,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
         for (const c of w.changes)
           if (c.seq > seen(replica.vector, c.device)) all.set(`${c.device}\u0000${c.seq}`, c);
       const judged = await judgeBatch(channel, replica, [...all.values()]);
+      if (judged === undefined) break;
       if (judged.rejected > 0) {
         const bad = new Set(
           judged.rejections.map((r) => `${r.change.device}\u0000${r.change.seq}`),

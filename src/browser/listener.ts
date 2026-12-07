@@ -1,3 +1,4 @@
+import { swallowThenable, numberFrom } from '../core/hook.ts';
 import { fail, isName, pass, type BrowserResult } from './limits.ts';
 import { errorName } from './idb.ts';
 import {
@@ -82,16 +83,26 @@ export interface SingleListener {
 
 export type ListenerReason = 'bad-config' | 'no-mechanism' | 'locks-failed';
 
+/** The app's `onError`, called so that a throw or a rejected Promise of it is ignored. */
+function reportError(o: SingleListenerOptions, code: ListenerErrorCode): void {
+  try {
+    swallowThenable((o.onError as ((c: ListenerErrorCode) => unknown) | undefined)?.(code));
+  } catch {
+    // a failing notifier is ignored
+  }
+}
+
 export function createSingleListener(
   o: SingleListenerOptions,
 ): BrowserResult<SingleListener, ListenerReason> {
   if (!o || !isName(o.name) || typeof o.onGain !== 'function' || typeof o.onLose !== 'function')
     return fail('bad-config');
+  // An app callback may throw or answer with a Promise (its rejection is swallowed): never an escape.
   const safe = (fn: () => void): void => {
     try {
-      fn();
+      swallowThenable((fn as () => unknown)());
     } catch {
-      o.onError?.('callback-threw');
+      reportError(o, 'callback-threw');
     }
   };
   if (o.locks) return withLocks(o, o.locks, safe);
@@ -138,7 +149,7 @@ function withLocks(
     retryHandle = timers.set(() => {
       retryPending = false;
       if (!released && !request()) {
-        o.onError?.('locks-failed');
+        reportError(o, 'locks-failed');
         retryLater();
       }
     }, pause());
@@ -149,7 +160,7 @@ function withLocks(
       safe(o.onLose);
     }
     if (e !== undefined && !(released && errorName(e) === 'AbortError')) {
-      o.onError?.('locks-failed');
+      reportError(o, 'locks-failed');
       retryLater();
     }
   };
@@ -206,7 +217,10 @@ function withChannel(
   };
   if (typeof o.clock !== 'function' || !o.timers || leaderConfigProblem(cfg))
     return fail('bad-config');
-  const { clock, timers } = o;
+  const { timers } = o;
+  const appClock = o.clock;
+  // A clock that throws (or answers no number) is an unusable clock: NaN, which the machine ignores.
+  const clock = (): number => numberFrom(() => appClock());
   let state: LeaderState;
   let handle: unknown;
   let timerSet = false;
@@ -217,7 +231,7 @@ function withChannel(
       try {
         channel.postMessage(writeLeaderMessage(m));
       } catch {
-        o.onError?.('channel-failed');
+        reportError(o, 'channel-failed');
       }
     }
     if (timerSet) timers.clear(handle);
@@ -252,7 +266,13 @@ function withChannel(
   state = first.state;
   apply(first);
   return pass({
-    isLeader: () => isLeaseValid(cfg, state, clock()),
+    isLeader: () => {
+      try {
+        return isLeaseValid(cfg, state, clock());
+      } catch {
+        return false;
+      }
+    },
     release() {
       if (state.role === 'released') return;
       apply(leaderRelease(cfg, state));

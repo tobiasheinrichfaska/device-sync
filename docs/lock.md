@@ -120,7 +120,8 @@ operators whose counters collide see the second refused as `replayed`; the order
 `lockCheck(state, now, { onLocked }, atContact)` returns `{ status, state, wipe }`. `wipe` is whatever
 `onLocked({ reason, by })` returned, while the device is locked and the app has not called `lockMarkWiped`
 (so a crash before erasing repeats the instruction). With `wipeOn: 'contact'` it is given only when
-`atContact` is true. The package never deletes.
+`atContact` is true. The package never deletes. `onLocked` is a notifier: a throw is caught (the observed state
+and the status stand, no wipe is handed out) and a Promise or thenable it returns has its rejection swallowed.
 
 ## State text
 

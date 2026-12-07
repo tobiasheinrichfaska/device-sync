@@ -86,6 +86,7 @@ export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, Vapi
     const publicKey = await importPublicKey(p.publicKey, 'sig');
     if (!publicKey) return fail('vapid-key');
     const expiresS = p.nowS + lifetime;
+    if (!Number.isSafeInteger(expiresS)) return fail('time');
     const input = `${base64url(utf8.encode(JWT_HEADER))}.${base64url(
       utf8.encode(claimsText(audience, expiresS, p.subject)),
     )}`;

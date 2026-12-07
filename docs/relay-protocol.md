@@ -903,7 +903,10 @@ are load protections, not part of the protocol, and a client treats them like an
   short answer then does NOT prove that nothing was waiting, an earlier answer may have been lost after the relay
   deleted its messages. The app treats it as a possible loss (its sync is idempotent and asks again).
 - On `reenrol` the client enrols again once (with a new proof or invitation it obtains) and retries; it does
-  not loop.
+  not loop. A `reenrol` hook that throws, rejects or answers anything but an enrolment object (`true`, `'yes'`, `1`) means "no enrolment".
+- Hooks never make a call reject: `poll`'s `ask` that throws or answers no list asks nobody, `busy` that throws is "not busy", a
+  `clock` that throws or answers no number is an unusable clock, a rejected thenable of `fetch`, `store.get` or a hook leaves no
+  unhandled rejection. `collect`/`collectAll` with a non-list `ask` or no options object answer `bad-argument`.
 - **Polling:** the documented cadence is about every second while an exchange runs, otherwise at most
   every 10 seconds, and only while the app is in front. The relay allows 300 requests per device and minute.
   After a failure wait 2, 4, 8 ... at most 60 seconds. `RECOMMENDED_POLL` has the defaults.

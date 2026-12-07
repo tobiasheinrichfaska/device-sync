@@ -350,7 +350,10 @@ describe('what a hello and a peer key must be', () => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
     const twin =
       eph.slice(0, -1) + (alphabet[alphabet.indexOf(eph.at(-1) as string) ^ 1] as string);
-    expect(fromBase64url(twin)).toEqual(fromBase64url(eph)); // the same bytes
+    expect(() => fromBase64url(twin)).toThrow(); // the decoder itself refuses the second spelling
+    expect(atob(twin.replace(/-/g, '+').replace(/_/g, '/') + '=')).toBe(
+      atob(eph.replace(/-/g, '+').replace(/_/g, '/') + '='),
+    ); // the same bytes for a lenient decoder
     expect(await tryHello(twin)).toBe('unreadable');
     expect(await tryHello(eph)).toBe('open');
   });

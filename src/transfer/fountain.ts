@@ -108,7 +108,7 @@ export function createFountainSender(
     return fail('bad-block-size');
   const blocks = blocksFor(o.payload.length, o.blockBytes);
   if (blocks > L.blocksMax) return fail('too-large');
-  const payload = o.payload.slice();
+  const payload = new Uint8Array(o.payload); // a copy even for a Node Buffer (its slice() is a view)
   const { transferId, blockBytes } = o;
   const payloadCheck = crc32([domainPayload, payload]);
   let cursor = 0;
@@ -176,7 +176,7 @@ export function parseFrame(
     blocks,
     length,
     payloadCheck: view.getUint32(15),
-    data: bytes.slice(L.frameHeaderBytes, end),
+    data: new Uint8Array(bytes.subarray(L.frameHeaderBytes, end)),
   });
 }
 
@@ -278,7 +278,7 @@ export class FountainReceiver {
   payload(): TransferResult<Uint8Array, 'incomplete'> {
     if (!this.result) return fail('incomplete');
     this.taken = true;
-    return pass(this.result.slice());
+    return pass(new Uint8Array(this.result));
   }
 
   /**

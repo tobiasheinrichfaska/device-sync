@@ -37,7 +37,34 @@ const isText = (v: unknown, max: number): v is string =>
 
 /** `#` (fragment) and the backslash are excluded from URL_FORM, the rest is plain printable ASCII. */
 const isUrl = (v: unknown): v is string =>
-  typeof v === 'string' && v.length <= PUSH_LIMITS.workerUrlMax && URL_FORM.test(v);
+  typeof v === 'string' &&
+  v.length <= PUSH_LIMITS.workerUrlMax &&
+  URL_FORM.test(v) &&
+  isNormalUrl(v);
+
+/**
+ * The worker resolves the URL with `new URL`: accept only a text the URL parser leaves unchanged, so an
+ * invalid host or port (`https://999.999.999.999`, `:99999`) and a path that is rewritten (`..`, `%2e%2e`,
+ * `/./`, a default port, an upper-case host) is refused here instead of meaning something else there.
+ */
+function isNormalUrl(v: string): boolean {
+  try {
+    if (v.startsWith('/')) {
+      const u = new URL(v, 'https://scope.invalid');
+      return u.origin === 'https://scope.invalid' && u.pathname + u.search === v;
+    }
+    const u = new URL(v);
+    return (
+      u.protocol === 'https:' &&
+      u.username === '' &&
+      u.password === '' &&
+      u.hash === '' &&
+      (u.href === v || u.href === v + '/')
+    );
+  } catch {
+    return false;
+  }
+}
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' &&

@@ -41,3 +41,37 @@ export function allowsOnly(call: () => unknown): boolean {
   swallowThenable(answer);
   return false;
 }
+
+/**
+ * Awaits what an app hook returned (a value, a Promise or a hostile thenable) without leaving an
+ * unhandled rejection: a `then` that returns a rejected Promise of its own is swallowed too. A throw
+ * of the thenable's `then` becomes a rejection of the result.
+ */
+export function awaitHook<T>(answer: T | PromiseLike<T>): Promise<T> {
+  let then: unknown;
+  try {
+    then = (answer as { then?: unknown } | null)?.then;
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  if (typeof then !== 'function') return Promise.resolve(answer as T);
+  return new Promise<T>((resolve, reject) => {
+    try {
+      swallowReturned(then.call(answer, resolve, reject));
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+/** A hook's number (a clock): `NaN` for a throw, a thenable (swallowed) or anything but a number. */
+export function numberFrom(call: () => unknown): number {
+  try {
+    const answer = call();
+    if (typeof answer === 'number') return answer;
+    swallowThenable(answer);
+  } catch {
+    // fall through
+  }
+  return Number.NaN;
+}

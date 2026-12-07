@@ -30,6 +30,19 @@ Anything built against an earlier checkout must be checked against these.
   refuses; `readChanges` of a non-array reads nothing; `recordLockContact` of an unusable state is
   `not-a-state` and a malformed `info` is `bad-input`; camera polling and direct-connection timers clamp their
   delays to 1 ms up to 2^31-1 ms.
+- **Audit batch (transfer, push, core, browser):** inputs are copied with `new Uint8Array(x)` instead of
+  `.slice()` (a Node `Buffer`'s `slice` is a view): fountain sender payload and parsed frame data, `readChunk`
+  data, `ChunkAssembler` parts and the payload handed out; `DirectConnection.drain()` waits for sends queued
+  before it and until the buffer is 0, sends and `drain` share the channel threshold without stranding each
+  other (lowest target, re-read on every event and each second); a throwing `clock` in `createDirect` is a
+  `bad-time` reading, not a rejection; `buildServiceWorkerSource` refuses (`url`) URLs the URL parser
+  rewrites or rejects (bad host or port, `..`, `%2e%2e`, `/./`, default port, upper-case host);
+  `buildVapid` refuses (`time`) an expiry that is not a safe integer; `importDeviceKeys` accepts only the exact
+  compact text `exportDeviceKeys` writes, fails closed (`wrong-keys`) for an explicit `expect` that is not a
+  pair of strings, and its doc now says a private half that does not match is `bad-key` and that swapped
+  signing/agreement keys import; `fromBase64url` refuses non-canonical spare bits; **format change:**
+  `groupStateRecordName` hashes a length-prefixed input, so stored record names of group state change (an
+  old sealed state is not found: ask the other devices for grants again; unpublished, nothing migrated).
 - **Gating hooks answer exactly `true`:** `quota` and the `deviceId` predicate (parsers and packet reader) now
   refuse a truthy non-boolean answer such as a `RegExp` match result or a string; return a boolean
   (`=== true`, or `re.test(id)`). The same rule now holds for `roleCounts`, `ApproveAllOptions.select`, the
@@ -89,6 +102,15 @@ Anything built against an earlier checkout must be checked against these.
   (`key-mismatch` for a slot with another key).
 - **Group format version 3:** grants and rotation requests are signed (`gkey`, `greq`); same-key entries
   merge (lowest author, united audience); `usable` predicate.
+- **Hooks fail closed (wave 28):** a `judge(channel)` of `openChannel` that throws, answers async or a
+  non-object leaves the envelope waiting as `judge-failed` (was: no extra hooks); `syncOnce` processes every
+  message a collect call returned (`maxMessagesPerStep` only stops further calls); `random` may answer a longer
+  byte view (first `n` bytes, cross-realm ok); `makeExchangeFile`/`takeExchangeFile` refuse a bad `direct` or
+  `random` as `bad-input`; `currentRoster` now returns `{ ok, ... }` and `{ ok: false, reason: 'bad-input' }` for
+  a bad `direct`; relay client `poll`/`collect`/`collectAll`/`devices` never reject on bad hooks or arguments, a
+  `reenrol` answering a non-object means no enrolment, thenables of `fetch`/`store.get`/`clock` leave no unhandled
+  rejection; listener callbacks, `onError` and `clock` never escape; `lockCheck` survives a throwing `onLocked`;
+  `checkReply` refuses (`already-used`) when the ledger's `has` throws or answers anything but `false`.
 - **Divergence:** `diverged` is reported by exchange-file take and by `SyncReport` (`Divergence`,
   `isDivergenceRefusal`); removing a device does not heal it, rebuilding the replica from the admin's log
   does (`docs/sync.md`). No check was weakened.

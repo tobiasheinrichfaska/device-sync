@@ -65,7 +65,7 @@ function readChunkOf(bytes: unknown): TransferResult<Chunk, 'bad-chunk'> {
     id: view.getUint32(1),
     index,
     count,
-    data: bytes.slice(L.chunkHeaderBytes),
+    data: new Uint8Array(bytes.subarray(L.chunkHeaderBytes)),
   });
 }
 
@@ -103,7 +103,7 @@ export class ChunkAssembler {
       this.reset();
       return fail('too-large');
     }
-    this.parts.push(c.data.slice());
+    this.parts.push(new Uint8Array(c.data));
     this.next = c.index + 1;
     if (this.next < this.count) return pass(undefined);
     const out = new Uint8Array(this.total);

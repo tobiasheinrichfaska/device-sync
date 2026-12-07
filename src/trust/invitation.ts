@@ -1,4 +1,4 @@
-import { allowsOnly } from '../core/hook.ts';
+import { allowsOnly, swallowThenable } from '../core/hook.ts';
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
 import { resolveValidators } from './ids.ts';
 import type { DeviceEntry, Introduction, ProtocolOptions, Voucher } from './types.ts';
@@ -408,7 +408,20 @@ export async function checkReply(
   );
   if (!allowed) return { ok: false, reason: 'not-allowed' };
   if (!isProof(reply.proof) || !isCode(open.code)) return { ok: false, reason: 'bad-proof' };
-  if (used && used.has(await invitationId(open))) return { ok: false, reason: 'already-used' };
+  if (used) {
+    // Fail closed: only an answer of exactly `false` lets the invitation through; a throw, a thenable
+    // (its rejection is swallowed) or any other answer is `already-used`.
+    let seen: unknown = true;
+    try {
+      seen = used.has(await invitationId(open));
+    } catch {
+      seen = true;
+    }
+    if (seen !== false) {
+      swallowThenable(seen);
+      return { ok: false, reason: 'already-used' };
+    }
+  }
   const text = proofText(o.appId, ownDevice, open.role, reply.introduction);
   let good = false;
   try {

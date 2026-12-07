@@ -95,6 +95,9 @@ refuses with `bad-samples` a message that would not leave that room, so its outp
 | 96000                       | 15                       |
 | 192000                      | 4                        |
 
+So `toneMessageMax` (16) is not reachable above about 88.2 kHz: from there the sample budget of the decoder
+limits the payload to fewer octets.
+
 `decodeToneMessage` takes a whole recording. `createToneListener(appId, plan, rate)` takes the microphone's
 buffers as they come, keeps only the unanalysed tail and a capped list of symbols, and returns the first
 message whose check holds; the app stops listening then (a second copy would be found again).
@@ -133,8 +136,10 @@ the connection** (`closeReason()` is `protocol` or `overflow`). Text messages on
 Receiving starts the moment the channel exists, and what arrives before anybody calls `receive` waits in the
 bounded inbox: in an earlier implementation a ping that came while the other side still read its statistics
 was lost. Sending is queued (two `send` calls never interleave their chunks), waits while the channel's buffer
-is above the high-water mark, and `drain()` waits until everything left the device: closing earlier drops what
-still waits there.
+is above the high-water mark, and `drain()` first waits for the sends queued before it, then until everything left the device (the buffer is
+at 0): closing earlier drops what still waits there. Sends and `drain` share the channel's one low-water
+threshold: it is kept at the lowest target waited for and every wake-up (the event, or a poll each second)
+re-reads the buffer. A clock that throws is an unusable reading (`bad-time`), never a rejected promise.
 
 ## What an observer sees, and what is not protected
 

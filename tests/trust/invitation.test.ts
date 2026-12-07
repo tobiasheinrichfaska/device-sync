@@ -20,6 +20,7 @@ import {
   type Reply,
 } from '../../src/trust/index.ts';
 import { APP, dev, type Dev } from './helpers.ts';
+import { REFUSING, unhandled } from '../hook-matrix.ts';
 
 const NOW = 1_800_000_000_000;
 const PAGE = 'https://example.org/app/index.html';
@@ -222,7 +223,7 @@ describe('reading the invitation', () => {
     // a non-canonical spelling of the same code bytes is refused (last character carries unused bits)
     const code = o.code as string;
     const sibling = code.slice(0, -1) + 'B'; // low bits of the last character are unused
-    expect(base64url(fromBase64url(sibling))).not.toBe(sibling);
+    expect(() => fromBase64url(sibling)).toThrow();
     expect(parseInvitation(P, linkOf({ ...o, code: sibling }))).toBeUndefined();
   });
 
@@ -493,6 +494,30 @@ describe('checkReply: the inviter and the ledger are not optional', () => {
     if (!other.ok) throw new Error(other.reason);
     expect(await invitationId(other.open)).not.toBe(await invitationId(open));
     expect(await invitationId(open)).not.toContain(open.code);
+  });
+
+  it('a ledger whose has() throws, rejects or answers no boolean refuses (fail closed, nothing unhandled)', async () => {
+    const inviter = entryOf(a, 'admin');
+    const answers: readonly (() => unknown)[] = [
+      ...REFUSING.filter(([n]) => n !== 'sync false').map(([, f]) => f),
+      () => Promise.resolve(false),
+      () => 0,
+      () => undefined,
+    ];
+    const seen = await unhandled(async () => {
+      for (const has of answers) {
+        const ledger = { has } as unknown as InvitationLedger;
+        expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter, ledger)).toEqual({
+          ok: false,
+          reason: 'already-used',
+        });
+      }
+      const fine: InvitationLedger = { has: () => false };
+      expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter, fine)).toEqual({
+        ok: true,
+      });
+    });
+    expect(seen).toEqual([]);
   });
 });
 

@@ -154,12 +154,18 @@ describe('openChannel hooks', () => {
     const s = await setup();
     expect((await s.open({})).taken.length).toBe(1);
   });
-  it('a bad or throwing judge hook never rejects openChannel and grants nothing', async () => {
+  it('a bad or throwing judge hook never rejects openChannel and takes nothing (fail closed)', async () => {
     const s = await setup();
     for (const [name, hook] of BAD_SPECIAL) {
+      if (name === 'object') continue; // a plain object: no extra hooks
       const seen = await unhandled(async () => {
         const out = await s.open({ judge: hook });
-        expect(out.rejected.length + out.taken.length + out.waiting.length, name).toBe(1);
+        expect(out.taken, name).toEqual([]);
+        expect(out.rejected, name).toEqual([]);
+        expect(
+          out.waiting.map((w) => w.code),
+          name,
+        ).toEqual(['judge-failed']);
       });
       expect(seen, name).toEqual([]);
     }

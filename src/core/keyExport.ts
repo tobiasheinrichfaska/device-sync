@@ -6,7 +6,7 @@
 // wrapping it (a passphrase, the archive's own key) is the app's job, because only the app knows what
 // the store around it protects, and a second, weaker wrapper here would be a false comfort. Whoever reads
 // the text owns the identity: treat it like a password. The import makes non-extractable keys again.
-import { base64url, fromBase64url } from './encoding.ts';
+import { fromBase64url } from './encoding.ts';
 import { hasDuplicateKeys } from './json.ts';
 import { publicKeys, type DeviceKeys, type PublicKeys } from './keys.ts';
 import { hasMembers, isPlain, parseJson } from './secure.ts';
@@ -79,23 +79,52 @@ const readJwk = (value: unknown): KeyJwk | undefined => {
   if (kty !== 'EC' || crv !== 'P-256') return undefined;
   for (const part of [x, y, d]) {
     if (typeof part !== 'string' || !COORDINATE.test(part)) return undefined;
-    // one spelling: the spare bits of the last character are zero
-    if (base64url(fromBase64url(part)) !== part) return undefined;
+    // one spelling: the spare bits of the last character are zero (the decoder throws otherwise)
+    try {
+      fromBase64url(part);
+    } catch {
+      return undefined;
+    }
   }
   return { kty, crv, x: x as string, y: y as string, d: d as string };
 };
 
 /**
- * Keys from the text `exportDeviceKeys` made (strictly: one spelling, no member too many, duplicate
- * keys refused), as NON-extractable keys. The private and public halves must belong together (checked
- * by a signature and by a key agreement; a mismatch is `inconsistent`). `expect` (the public keys the
- * identity is known by, for example from the device list) must match, else `wrong-keys`. Never throws.
+ * Keys from the text `exportDeviceKeys` made, as NON-extractable keys. The text must be EXACTLY what
+ * `exportDeviceKeys` writes (the compact canonical form, members in order, no whitespace, `"v":1`);
+ * anything else that merely parses as JSON (pretty printing, `1.0`, `1e0`, a trailing newline, another
+ * member order, a duplicate key) is `unreadable`. A private half that does not belong to its public
+ * half (`d` against `x`, `y`) is refused by the platform's key import as `bad-key`; the signature and
+ * key-agreement probe afterwards is a second guard (`inconsistent`, not reachable with a conforming
+ * platform). The import does NOT tell the signing slot from the agreement slot: a text with the two
+ * keys swapped imports fine (each is an ordinary P-256 key made usable for its slot), so `expect` is
+ * the check that the right identity came back. `expect` (the public keys the identity is known by, for
+ * example from the device list) must match, else `wrong-keys`; an `expect` that is passed but is not a
+ * pair of strings (`null`, `undefined`, a wrong shape) fails closed as `wrong-keys` instead of
+ * skipping the check. Never throws.
  */
 export async function importDeviceKeys(
   text: unknown,
   options: { readonly expect?: PublicKeys } = {},
 ): Promise<ImportKeysResult> {
   const fail = (reason: ImportKeysFailure): ImportKeysResult => ({ ok: false, reason });
+  let expect: PublicKeys | undefined;
+  try {
+    if (typeof options !== 'object' || options === null) return fail('wrong-keys');
+    if (Object.hasOwn(options, 'expect')) {
+      const e: unknown = options.expect;
+      if (
+        typeof e !== 'object' ||
+        e === null ||
+        typeof (e as PublicKeys).sig !== 'string' ||
+        typeof (e as PublicKeys).dh !== 'string'
+      )
+        return fail('wrong-keys');
+      expect = e as PublicKeys;
+    }
+  } catch {
+    return fail('wrong-keys');
+  }
   if (typeof text !== 'string' || text.length > 4000) return fail('unreadable');
   // read first: the duplicate-key scan assumes well-formed JSON and may throw on anything else
   const raw = parseJson(text);
@@ -113,6 +142,8 @@ export async function importDeviceKeys(
   const sig = readJwk(raw.sig);
   const dh = readJwk(raw.dh);
   if (!sig || !dh) return fail('unreadable');
+  // exactly the text the writer makes: no other spelling of the same keys
+  if (text !== JSON.stringify({ v: 1, sig, dh })) return fail('unreadable');
   try {
     const publicOf = ({ kty, crv, x, y }: KeyJwk): JsonWebKey => ({ kty, crv, x, y });
     const signing: CryptoKeyPair = {
@@ -156,7 +187,7 @@ export async function importDeviceKeys(
     }
     const keys: DeviceKeys = { signing, agreement };
     const pub = await publicKeys(keys);
-    if (options.expect && (options.expect.sig !== pub.sig || options.expect.dh !== pub.dh)) {
+    if (expect && (expect.sig !== pub.sig || expect.dh !== pub.dh)) {
       return fail('wrong-keys');
     }
     return { ok: true, keys, public: pub };

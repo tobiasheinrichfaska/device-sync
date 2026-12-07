@@ -54,10 +54,11 @@ import {
   deviceKeySource,
   deviceNeverErase,
   resolveValidators,
+  type KnownDevice,
   type Trust,
 } from '../trust/index.ts';
 import { FORBIDDEN_NAMES } from '../log/validate.ts';
-import { allowsOnly } from '../core/hook.ts';
+import { allowsOnly, swallowThenable } from '../core/hook.ts';
 import { resolveSyncLimits, type SyncCode } from './limits.ts';
 import type { SyncHeld } from './sets.ts';
 import type { SyncConfig } from './step.ts';
@@ -296,10 +297,42 @@ export type MakeFileResult =
     }
   | { readonly ok: false; readonly reason: ExchangeFileRefusal; readonly detail?: string };
 
-const directOf = (
-  cfg: ExchangeFileConfig,
-): ReturnType<typeof computeTrust> extends never ? never : Parameters<typeof computeTrust>[1] =>
-  typeof cfg.direct === 'function' ? cfg.direct() : cfg.direct;
+/**
+ * The devices met in person, copied once: `cfg.direct` (a list or a function that gives one) may throw,
+ * give no list or give a thenable (its rejection is swallowed). Undefined then: the caller refuses with
+ * `bad-input` (an empty list would silently distrust everybody).
+ */
+export function readDirect(
+  cfg: Pick<ExchangeFileConfig, 'direct'>,
+): readonly KnownDevice[] | undefined {
+  try {
+    const v: unknown = typeof cfg.direct === 'function' ? cfg.direct() : cfg.direct;
+    if (
+      typeof v !== 'object' ||
+      v === null ||
+      typeof (v as Iterable<unknown>)[Symbol.iterator] !== 'function'
+    ) {
+      swallowThenable(v);
+      return undefined;
+    }
+    return Array.from(v as Iterable<KnownDevice>);
+  } catch {
+    return undefined;
+  }
+}
+
+/** `n` bytes from the app's `random`, or undefined when it throws or gives too little (`bad-input`). */
+function nonceOf(cfg: Pick<ExchangeFileConfig, 'random'>, n: number): Uint8Array | undefined {
+  try {
+    const out: unknown = cfg.random(n);
+    if (!ArrayBuffer.isView(out) || Object.prototype.toString.call(out) !== '[object Uint8Array]')
+      return undefined;
+    const view = out as Uint8Array;
+    return view.length >= n ? Uint8Array.from(view.subarray(0, n)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The file for the trusted device `to`: per data set (the main one and every registered one that
@@ -347,21 +380,25 @@ export async function makeExchangeFile(
       await signOwnChanges(appId, own.keys.signing.privateKey, replica, set),
     );
   const main = await signed(params.replica, dataSet);
-  const trust = await computeTrust(main, directOf(cfg), cfg.trust);
+  const direct = readDirect(cfg);
+  if (direct === undefined) return refuse('bad-input');
+  const trust = await computeTrust(main, direct, cfg.trust);
   if (trust.selfRemoved) return refuse('self-removed');
   const peer = trust.trusted.find((d) => d.device === params.to && d.device !== own.device);
   if (!peer) {
     // A device whose removal counts gets nothing but the removal notice (the proof that it was removed).
     const gone = trust.checkableById.get(params.to);
     if (!gone || !trust.removed.includes(params.to)) return refuse('recipient-not-trusted');
-    const made = removalNotice(main, params.to, { ...cfg.trust, direct: directOf(cfg) });
+    const made = removalNotice(main, params.to, { ...cfg.trust, direct });
     if (!made.ok) return refuse('recipient-not-trusted', made.reason);
+    const noticeNonce = nonceOf(cfg, 12);
+    if (!noticeNonce) return refuse('bad-input');
     const sealed = await sealFile({
       appId,
       own: { device: own.device, agreement: own.keys.agreement },
       to: { device: gone.device, dh: gone.dh },
       payload: writeRemovalNotice(appId, made.changes),
-      random: cfg.random(12),
+      random: noticeNonce,
     });
     if (!sealed.ok) return refuse('seal-failed', sealed.reason);
     // The notice carries no set content, but the returned replicas are this device's own state: keep them
@@ -445,12 +482,14 @@ export async function makeExchangeFile(
     }
     const payload = writePayload(appId, parts, envelopes, params.notice ?? null);
     if (payload.length <= lim.maxExchangeFileBytes) {
+      const nonce = nonceOf(cfg, 12);
+      if (!nonce) return refuse('bad-input');
       const sealed = await sealFile({
         appId,
         own: { device: own.device, agreement: own.keys.agreement },
         to: { device: peer.device, dh: peer.dh },
         payload,
-        random: cfg.random(12),
+        random: nonce,
       });
       if (!sealed.ok) return refuse('seal-failed', sealed.reason);
       const sets: Record<string, Replica> = {};
@@ -575,7 +614,8 @@ export async function takeExchangeFile(
   const header = readFileHeader(appId, params.file);
   if (!header) return refuse('not-a-file');
   if (header.to !== own.device) return refuse('wrong-recipient');
-  const direct = directOf(cfg);
+  const direct = readDirect(cfg);
+  if (direct === undefined) return refuse('bad-input');
   let main = params.replica;
   let trust: Trust = await computeTrust(main, direct, cfg.trust);
   if (trust.selfRemoved) return refuse('self-removed');

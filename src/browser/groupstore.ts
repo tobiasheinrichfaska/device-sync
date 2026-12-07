@@ -87,9 +87,9 @@ async function loadOrCreateOnce(
   return store.putWrapKeyIfAbsent(name, made.value);
 }
 
-/** The record name of the sealed state of one data set (a hash: any data set name is a valid record name). */
+/** The record name of the sealed state of one data set (a hash: any data set name is a valid record name; the hash input is length-prefixed so no two pairs share one). */
 export const groupStateRecordName = (appId: string, dataSet: string): string =>
-  `group-state:${base64url(sha256Text(`${appId}\n${dataSet}`)).slice(0, 32)}`;
+  `group-state:${base64url(sha256Text(`${appId.length}:${appId}:${dataSet}`)).slice(0, 32)}`;
 
 export interface StoreStateOptions {
   readonly appId: string;

@@ -97,7 +97,7 @@ its text as plain text: `loadOrCreateWrapKey(store)` returns a non-extractable A
 (`generateKey` with `extractable: false`, usages `encrypt` and `decrypt`; record `group-wrap-key`, kind
 `wrapkey`, structured-cloned like the device keys) and `putGroupState`/`getGroupState` seal and open the state
 with it. The sealed text is a record of kind `sealed` (`{ v: 1, kind: 'sealed', text }`, up to `sealedMax`
-characters), named `group-state:<hash of app and data set>`, one per data set. The reader of the key store is
+characters), named `group-state:<hash of app and data set>` (the hash input is length-prefixed, so no two pairs of app id and data set name share a record), one per data set. The reader of the key store is
 as strict as for the other kinds: an extractable key, another algorithm, an extra member, a record of another
 kind are `corrupt` or `wrong-kind`; `putWrapKey` refuses an extractable key (`extractable-private-key`) or
 another key (`bad-value`). Records of the new kinds are unknown to an older version of this layer (it calls
@@ -161,7 +161,9 @@ the app can see it.
 
 Only one tab of an app should poll the relay (and later hold a connection). `createSingleListener` answers
 that with `onGain`, `onLose` (each `onLose` follows exactly one `onGain`, also on `release`) and a handle:
-`release()` and `isLeader()`.
+`release()` and `isLeader()`. Every app callback (`onGain`, `onLose`, `onError`) and the `clock` is called inside a
+try: a throw is reported as `callback-threw` (a failing `onError` is ignored), a rejected Promise is swallowed, and a
+clock that throws is an unusable clock (`isLeader()` is false).
 
 ### With Web Locks (preferred)
 

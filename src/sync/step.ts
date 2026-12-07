@@ -78,7 +78,7 @@ import {
 } from '../relay/index.ts';
 import type { RelayClient } from '../relay/index.ts';
 import { resolveSyncLimits, type SyncCode, type SyncLimits } from './limits.ts';
-import { isDivergenceRefusal, type Divergence } from './file.ts';
+import { isDivergenceRefusal, readDirect, type Divergence } from './file.ts';
 
 /** A peer and set whose rounds are refused as `forged:own-history` (this device was restored from an old state). */
 const OWN_HISTORY = 'forged:own-history';
@@ -294,7 +294,7 @@ export async function syncOnce(
 
 class RandomFailure extends Error {}
 
-/** `cfg.random` that either gives exactly `n` bytes or fails with `RandomFailure` (caught by `syncOnce`). */
+/** `cfg.random` that either gives `n` bytes (the first `n` of a longer answer) or fails with `RandomFailure` (caught by `syncOnce`). */
 function checkedRandom(random: (n: number) => Uint8Array): (n: number) => Uint8Array {
   return (n) => {
     let out: unknown;
@@ -303,8 +303,12 @@ function checkedRandom(random: (n: number) => Uint8Array): (n: number) => Uint8A
     } catch {
       throw new RandomFailure();
     }
-    if (!(out instanceof Uint8Array) || out.length !== n) throw new RandomFailure();
-    return out;
+    // Any byte view (also one from another realm) with at least `n` bytes: the first `n` are copied.
+    if (!ArrayBuffer.isView(out) || Object.prototype.toString.call(out) !== '[object Uint8Array]')
+      throw new RandomFailure();
+    const view = out as Uint8Array;
+    if (view.length < n) throw new RandomFailure();
+    return Uint8Array.from(view.subarray(0, n));
   };
 }
 
@@ -454,27 +458,6 @@ function shapeDropped(count: number): (value: unknown) => DropValue | undefined 
   };
 }
 
-/**
- * The devices met in person, copied once: `cfg.direct` (a list or a function that gives one) may throw
- * or give no list. Undefined then: the step is refused as `bad-input` (an empty list would silently
- * distrust everybody).
- */
-function readDirect(cfg: Pick<SyncConfig, 'direct'>): readonly KnownDevice[] | undefined {
-  try {
-    const v: unknown = typeof cfg.direct === 'function' ? cfg.direct() : cfg.direct;
-    if (
-      typeof v !== 'object' ||
-      v === null ||
-      typeof (v as Iterable<unknown>)[Symbol.iterator] !== 'function'
-    ) {
-      return undefined;
-    }
-    return Array.from(v as Iterable<KnownDevice>);
-  } catch {
-    return undefined;
-  }
-}
-
 /** The registry is well-formed: names of one spelling, not the main set, at most `maxSets`; held replicas are this device's. */
 function registryOk(cfg: SyncConfig, held: SyncHeld): boolean {
   const names = Object.keys(cfg.sets ?? {});
@@ -512,6 +495,7 @@ async function run(
   const valid = resolveValidators(cfg.trust.valid);
   const first = readDirect(cfg);
   if (first === undefined) return { ok: false, reason: 'bad-input' };
+  // `direct` is read ONCE per step: a per-step snapshot (a device met in person during a step counts from the next).
   const directNow = (): readonly KnownDevice[] => first;
 
   const dropped: Record<string, number> = Object.create(null) as Record<string, number>;
@@ -805,7 +789,9 @@ async function run(
         maxMessages: lim.maxMessagesPerStep,
         maxBytes: lim.maxCollectBytes,
       }),
-    shapeCollected(lim.maxMessagesPerStep),
+    // `maxMessagesPerStep` only stops further collect calls: the relay has already deleted what a call
+    // returned, so everything returned is processed (at most one relay mailbox of 100 per call).
+    shapeCollected(Math.max(lim.maxMessagesPerStep, lim.maxCollectCalls * 100)),
   );
   if (got.ok) {
     state.failures = 0;
@@ -1592,10 +1578,16 @@ export async function currentRoster(
   cfg: SyncConfig,
   replica: Replica,
   ownRelayId: string,
-): Promise<{ readonly trust: Trust; readonly roster: Roster }> {
-  const direct = readDirect(cfg) ?? [];
+): Promise<
+  | { readonly ok: true; readonly trust: Trust; readonly roster: Roster }
+  | { readonly ok: false; readonly reason: 'bad-input' }
+> {
+  // A throwing or invalid `direct` is refused like a step does (`bad-input`): an empty list would
+  // show every device as distrusted.
+  const direct = readDirect(cfg);
+  if (direct === undefined) return { ok: false, reason: 'bad-input' };
   const trust = await computeTrust(replica, direct, cfg.trust);
-  return { trust, roster: buildRoster(trust, cfg.own.device, ownRelayId) };
+  return { ok: true, trust, roster: buildRoster(trust, cfg.own.device, ownRelayId) };
 }
 
 /**

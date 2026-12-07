@@ -117,7 +117,7 @@ const c = await makeDevice('Tablet');
 The inviter makes an invitation: a link (sent to the new device by any channel) and an `open` value
 that stays on the inviter. The new device answers with a proof. `checkReply` keeps no state of its own,
 so you pass the inviter's **current** entry and a ledger of used invitations; without the ledger a
-second device that has the code would pass too. Only after `checkReply` says yes is the device entered
+second device that has the code would pass too. A ledger whose `has` throws, rejects or answers anything but `false` refuses (`already-used`). Only after `checkReply` says yes is the device entered
 with `addDevice`, and the invitation marked as used in the same step.
 
 ```ts
