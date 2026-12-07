@@ -58,6 +58,8 @@ const ring = await buildRingRequest({
 // ring.ok ? ring.value : ring.reason; hand ring.value to RelayClient.ring
 ```
 
+An endpoint whose host is so long that the VAPID header (audience = the host) would pass `ringVapidMax` is refused by `buildRingRequest` as `endpoint`; `internal` is kept for a package bug.
+
 The endpoint must be one the relay hands a ring to: `https`, no port, no login, at most 900 characters, the
 host exactly `fcm.googleapis.com` or `updates.push.services.mozilla.com`, or ending with `.push.apple.com`
 or `.notify.windows.com` with at least one more label before the ending (case-sensitive, as in the

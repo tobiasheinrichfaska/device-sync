@@ -177,7 +177,9 @@ export async function buildRingRequest(
       urgency: p.urgency,
       content: content.value,
     };
-    return isRingRequest(request) ? pass(request) : fail('internal');
+    if (isRingRequest(request)) return pass(request);
+    // A header over the relay's limit comes from the endpoint (its host is the audience): input, not a bug.
+    return fail(vapid.value.header.length > PUSH_LIMITS.ringVapidMax ? 'endpoint' : 'internal');
   } catch {
     return fail('crypto');
   }

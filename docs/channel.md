@@ -34,7 +34,7 @@ agreement keys of the devices that may read it, as the trust layer verified them
 | `no-reader`        | there is something to send but the list of readers is empty: said, not silent |
 | `too-many-readers` | more readers than the envelope's fan holds (`maxFans`, 64)                    |
 | `bad-reader`       | a reader that is no agreement key                                             |
-| `bad-author`       | the signing key is no ECDSA private key                                       |
+| `bad-author`       | the signing key is no ECDSA private key (checked before anything is signed)   |
 | `bad-channel`      | the channel is empty or not a device-like text                                |
 | `bad-day`          | the day is not `YYYY-MM-DD`                                                   |
 | `bad-input`        | readers is not a list                                                         |

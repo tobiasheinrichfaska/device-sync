@@ -361,3 +361,17 @@ describe('readSubscription: strict', () => {
     }
   });
 });
+
+describe('buildRingRequest with an over-long audience', () => {
+  it('answers `endpoint`, not `internal`, when the VAPID header would exceed ringVapidMax', async () => {
+    const { params } = await setup();
+    const host = `${Array.from({ length: 13 }, () => 'a'.repeat(60)).join('.')}.push.apple.com`;
+    const subscription = {
+      ...(params.subscription as object),
+      endpoint: `https://${host}/x`,
+    } as never;
+    expect(isRingEndpoint(`https://${host}/x`)).toBe(true);
+    const r = await buildRingRequest({ ...params, subscription });
+    expect(r).toEqual({ ok: false, reason: 'endpoint' });
+  });
+});

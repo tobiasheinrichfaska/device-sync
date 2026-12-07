@@ -84,10 +84,25 @@ export async function sealChannel(params: SealChannelParams): Promise<SealChanne
   if (replica.device !== author.device) return refuse('wrong-device', replica);
   if (typeof channel !== 'string' || channel.length === 0) return refuse('bad-channel', replica);
   if (!Array.isArray(readers)) return refuse('bad-input', replica);
-  replica = insertSignatures(
-    replica,
-    await signOwnChanges(appId, author.signing, replica, channel),
-  );
+  // Same test as `sealEnvelope`, made before anything is signed: WebCrypto would throw on a wrong key.
+  const key = author.signing as CryptoKey | null | undefined;
+  if (
+    typeof key !== 'object' ||
+    key === null ||
+    key.type !== 'private' ||
+    key.algorithm?.name !== 'ECDSA' ||
+    !key.usages?.includes('sign')
+  ) {
+    return refuse('bad-author', replica);
+  }
+  try {
+    replica = insertSignatures(
+      replica,
+      await signOwnChanges(appId, author.signing, replica, channel),
+    );
+  } catch {
+    return refuse('crypto-failure', replica);
+  }
   // Signed changes only, and each device's run stops at its first unsigned one (the numbering stays gapless).
   const stopped = new Set<string>();
   const lacking: Change[] = [];
