@@ -117,7 +117,15 @@ make the authors and the producer known.
 | `inconsistent`           | an empty replica does not end with the data the producer signed                                                                              |
 | `held-change`            | the replica holds a change back (`Replica.approval`) that the stand would cover                                                              |
 | `clock-jump`             | the snapshot's clock is more than `MAX_CLOCK_JUMP` (10 000 000) past the larger of the replica's clock and the highest retained change clock |
+| `counter-limit`          | a vector entry or a retained change's number is above `SNAPSHOT_COUNTER_MAX` (2^40)                                                          |
 | `not-approved`           | the app's `approval` hook did not answer `apply` for a retained change                                                                       |
+
+**Absolute ceiling.** Besides the relative clock check, `SNAPSHOT_COUNTER_MAX` (2^40, exported from
+`snapshot.ts`) bounds the snapshot's clock and every retained change's clock (`clock-jump`) and every vector
+entry and retained change number (`counter-limit`); a condensed snapshot may legitimately raise vectors far
+above what the replica holds, so no relative bound applies to them. Within the ceiling a trusted producer is
+still believed on its word (it can claim a high vector for its own device and block that device's later
+changes); this belongs to the limitation "the condensed part is believed on the producer's word".
 
 **Hold-back.** A change held by the approval layer (`docs/approval.md`) lives outside `vector`. A snapshot
 raises the stand over what it condenses, so a held change under that stand would be dropped silently at the

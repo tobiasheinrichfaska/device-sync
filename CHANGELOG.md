@@ -2,6 +2,7 @@
 
 ## 0.0.0 (unreleased)
 
+- log/snapshot: `catchUp` also applies an absolute ceiling `SNAPSHOT_COUNTER_MAX` (2^40) to the snapshot clock, retained change clocks (`clock-jump`) and vector entries and retained change numbers (new code `counter-limit`); tests: `tests/log/snapshot-ceiling.test.ts`
 - log/snapshot: `catchUp` refuses a snapshot whose clock is more than `MAX_CLOCK_JUMP` past the replica's clock and the highest retained change clock (`clock-jump`); a trusted producer could claim `MAX_SAFE_INTEGER` and make every later local write fail `clock-overflow`; `tests/log/snapshot-clock.test.ts`
 - sync: registered data set names that are `Object.prototype` members (`constructor`, `toString`, `valueOf`, ...) no longer find an inherited function as a held replica or set rule (`takeExchangeFile` threw a `TypeError`); registry reads go through `ownEntry`; `tests/sync/proto-setnames.test.ts`
 - lock: a contact from another source than the configured one now also runs the clock guard (`lockObserve`), so a set-back clock is recorded in the returned state (`tests/lock/audit7.test.ts`)

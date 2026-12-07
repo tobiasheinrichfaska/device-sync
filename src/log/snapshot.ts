@@ -12,6 +12,13 @@ import type { ApprovalHook, Change, DeviceId, Replica, VersionVector } from './t
 import { allowsOnly, dict, isPlain, label, own, swallowThenable } from './validate.ts';
 import { MAX_CLOCK_JUMP, seen } from './vector.ts';
 
+/**
+ * Absolute ceiling (2^40) for every counter a snapshot carries: its clock, the clock and number of
+ * each retained change and each entry of its vector. Far above any honest history and far below
+ * `Number.MAX_SAFE_INTEGER`, so later local writes always have room.
+ */
+export const SNAPSHOT_COUNTER_MAX = 2 ** 40;
+
 /** Version of the snapshot format (part of the signed text). */
 export const SNAPSHOT_VERSION = 1;
 
@@ -341,6 +348,8 @@ export type CatchUpFailure =
   | 'held-change'
   /** The snapshot's clock lies more than `MAX_CLOCK_JUMP` past what this replica and the retained changes show. */
   | 'clock-jump'
+  /** A number in the snapshot's vector or a retained change's number is above `SNAPSHOT_COUNTER_MAX`. */
+  | 'counter-limit'
   /** The hook (`CatchUpOptions.approval`) did not apply a retained change. */
   | 'not-approved';
 
@@ -397,6 +406,15 @@ export async function catchUp(
   if (!trusted) return { ok: false, reason: 'untrusted-producer' };
   // The normal merge path refuses a clock more than MAX_CLOCK_JUMP ahead; a snapshot may not raise
   // the replica's clock past that either (a huge clock would make every later local write overflow).
+  // Absolute ceiling as well: a relative bound alone passes a producer that raises everything at once.
+  if (snap.clock > SNAPSHOT_COUNTER_MAX) return { ok: false, reason: 'clock-jump' };
+  for (const c of snap.changes) {
+    if (c.clock > SNAPSHOT_COUNTER_MAX) return { ok: false, reason: 'clock-jump' };
+    if (c.seq > SNAPSHOT_COUNTER_MAX) return { ok: false, reason: 'counter-limit' };
+  }
+  for (const n of Object.values(snap.vector)) {
+    if (n > SNAPSHOT_COUNTER_MAX) return { ok: false, reason: 'counter-limit' };
+  }
   let clockBase = replica.clock;
   for (const c of snap.changes) if (c.clock > clockBase) clockBase = c.clock;
   if (snap.clock > clockBase + MAX_CLOCK_JUMP) return { ok: false, reason: 'clock-jump' };
