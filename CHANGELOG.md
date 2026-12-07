@@ -30,6 +30,23 @@ Anything built against an earlier checkout must be checked against these.
   refuses; `readChanges` of a non-array reads nothing; `recordLockContact` of an unusable state is
   `not-a-state` and a malformed `info` is `bad-input`; camera polling and direct-connection timers clamp their
   delays to 1 ms up to 2^31-1 ms.
+- **Gating hooks answer exactly `true`:** `quota` and the `deviceId` predicate (parsers and packet reader) now
+  refuse a truthy non-boolean answer such as a `RegExp` match result or a string; return a boolean
+  (`=== true`, or `re.test(id)`). The same rule now holds for `roleCounts`, `ApproveAllOptions.select`, the
+  function form of the channel selector `channels` and the packet reader's `expectSnapshot`; a throw or a
+  Promise from any of them refuses (before, a throwing `roleCounts`, `select` or `channels` threw out of
+  the call and a throwing `expectSnapshot` made `readPacket` return `undefined` for the whole packet).
+- **Numeric options are clamped:** the relay client's `timeoutMs`, `maxAttempts`, `backoffBaseMs`,
+  `backoffCapMs` and `poll` cadence take the default for NaN or an infinite value (`maxAttempts: NaN` used to
+  retry without bound) and are clamped to their ranges (timers at most 2^31-1 ms). `resolveFramingLimits`
+  takes only safe positive integers (a fractional `partBytes` made frames no assembler took) and
+  `resolveLimits` (log) takes only own, safe, non-negative integers like the other layers (a fraction, a
+  negative or an inherited member used to be taken).
+- **Mailbox cut by day:** when `maxSend` cuts what a peer lacks, the newest days go first (was: the last
+  arrived envelopes).
+- **`syncOnce` and a hostile relay object:** a throwing or rejecting `collectAll`/`drop`/`deviceId`, a
+  non-result or a success of the wrong shape is the failure kind `malformed` in `report.relay` (or
+  `not-enrolled` for `deviceId`) instead of a rejection.
 - **Invitations:** `checkReply` now requires the inviter's current entry and a voucher (`no-inviter`) and
   takes an `InvitationLedger` of used invitations (`already-used`, `invitationId`); it keeps no state.
 - **Hash chain:** the link behind `prev` and the `stand` tips is a hash of the whole signed head (was the

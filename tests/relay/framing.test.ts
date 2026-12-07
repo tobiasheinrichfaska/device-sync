@@ -30,6 +30,35 @@ function frames(bytes: Uint8Array, id = ID, limits: FramingLimits = FRAMING_LIMI
 
 const small: FramingLimits = { ...FRAMING_LIMITS, partBytes: 10 };
 
+describe('framing: integer-only limits', () => {
+  it('a fractional or unsafe limit is ignored like a missing one, so the frames assemble', () => {
+    const data = payload(100_000, 7);
+    for (const bad of [
+      10.5,
+      0.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      2 ** 60,
+      -3,
+      '10' as never,
+    ]) {
+      const fs = frames(data, ID, { ...FRAMING_LIMITS, partBytes: bad as number });
+      expect(fs.length, String(bad)).toBe(Math.ceil(data.length / FRAMING_LIMITS.partBytes));
+      const a = new FrameAssembler('alpha');
+      let done: unknown;
+      for (const f of fs) done = a.accept(SENDER, f, 1_000);
+      expect(done, String(bad)).toMatchObject({ kind: 'complete' });
+    }
+  });
+  it('a part size no relay message can hold is bad-limits, not unassemblable frames', () => {
+    const r = splitPayload('alpha', payload(200_000), ID, {
+      ...FRAMING_LIMITS,
+      partBytes: 2 ** 40,
+    });
+    expect(r).toEqual({ ok: false, reason: 'bad-limits' });
+  });
+});
+
 describe('framing: split and read', () => {
   it('round trip of payloads from 1 byte to several parts, in any order', () => {
     for (const n of [1, 9, 10, 11, 25, 100, 40_000, 40_001, 120_000]) {

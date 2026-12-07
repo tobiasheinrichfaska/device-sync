@@ -279,11 +279,50 @@ through one `createWriteQueue()` and read the state inside the job; two tabs nee
 of them modifies the state.
 
 ```ts
+import {
+  acceptGrant,
+  createWriteQueue,
+  emptyGroupState,
+  getGroupState,
+  putGroupState,
+  type GroupOwn,
+  type GroupTrust,
+  type KeyStore,
+} from 'device-sync';
+
 const queue = createWriteQueue();
-await queue.enqueue(async () => {
-  const state = await getGroupState();
-  await putGroupState(acceptGrant(state, grant));
-});
+
+/** Takes one grant file into the stored state; the answer is `'stored'` or the refusal's code. */
+export function takeGrant(p: {
+  store: KeyStore;
+  wrapKey: CryptoKey;
+  appId: string;
+  dataSet: string;
+  own: GroupOwn;
+  trust: GroupTrust;
+  random: (n: number) => Uint8Array;
+  file: Uint8Array;
+}): Promise<string> {
+  return queue.enqueue(async () => {
+    // read inside the job, so it sees what the job before it wrote
+    const got = await getGroupState(p.store, p.wrapKey, p.dataSet, { appId: p.appId });
+    if (!got.ok) return got.reason;
+    const state = got.value ?? emptyGroupState(p.dataSet);
+    const accepted = await acceptGrant({
+      appId: p.appId,
+      own: p.own,
+      trust: p.trust,
+      state,
+      file: p.file,
+    });
+    if (!accepted.ok) return accepted.reason;
+    const put = await putGroupState(p.store, p.wrapKey, accepted.state, {
+      appId: p.appId,
+      random: p.random,
+    });
+    return put.ok ? 'stored' : put.reason;
+  });
+}
 ```
 
 ## Limits

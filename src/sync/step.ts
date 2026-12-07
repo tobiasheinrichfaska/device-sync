@@ -287,6 +287,44 @@ export async function syncOnce(
   }
 }
 
+/** `call()`, or `fallback` when it throws or rejects. */
+async function guarded<T, F>(call: () => Promise<T> | T, fallback: F): Promise<T | F> {
+  try {
+    return await call();
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * A relay call whose answer is not trusted: a throw or rejection, a result that is no result, or a successful
+ * value of the wrong shape becomes the failure `malformed` (class `fatal`), never an exception.
+ */
+async function hostileRelay<T>(
+  call: () => Promise<RelayResult<T>> | RelayResult<T>,
+  shaped: (value: T) => boolean,
+): Promise<RelayResult<T>> {
+  const bad: RelayResult<T> = {
+    ok: false,
+    kind: 'malformed',
+    token: null,
+    status: null,
+    class: 'fatal',
+    retryAfterMs: null,
+    attempts: 1,
+  };
+  try {
+    const r = await call();
+    if (typeof r !== 'object' || r === null) return bad;
+    if (r.ok === true)
+      return typeof r.value === 'object' && r.value !== null && shaped(r.value) ? r : bad;
+    if (r.ok === false && typeof r.kind === 'string' && typeof r.class === 'string') return r;
+    return bad;
+  } catch {
+    return bad;
+  }
+}
+
 /** The registry is well-formed: names of one spelling, not the main set, at most `maxSets`; held replicas are this device's. */
 function registryOk(cfg: SyncConfig, held: SyncHeld): boolean {
   const names = Object.keys(cfg.sets ?? {});
@@ -318,8 +356,8 @@ async function run(
   // how long an asker waits for a snapshot: the longest one it takes (frames over steps at the cadence) plus a round
   const snapWaitMs =
     Math.ceil(lim.maxSnapshotFrames / bulkFramesPerStep(lim)) * lim.snapshotCadenceMs + lim.roundMs;
-  const ownRelay = await cfg.relay.deviceId();
-  if (ownRelay === undefined) return { ok: false, reason: 'not-enrolled' };
+  const ownRelay = await guarded(() => cfg.relay.deviceId(), undefined);
+  if (typeof ownRelay !== 'string') return { ok: false, reason: 'not-enrolled' };
   const own = cfg.own;
   const valid = resolveValidators(cfg.trust.valid);
   const directNow = (): readonly KnownDevice[] =>
@@ -608,12 +646,26 @@ async function run(
     ...[...state.noticeTargets.values()].map((t) => t.relayId),
     ...[...state.noticeWatch.values()].map((t) => t.relayId),
   ].slice(0, 200);
-  const got: RelayResult<CollectAllValue> = await cfg.relay.collectAll({
-    ask,
-    maxCalls: lim.maxCollectCalls,
-    maxMessages: lim.maxMessagesPerStep,
-    maxBytes: lim.maxCollectBytes,
-  });
+  const got = await hostileRelay<CollectAllValue>(
+    () =>
+      cfg.relay.collectAll({
+        ask,
+        maxCalls: lim.maxCollectCalls,
+        maxMessages: lim.maxMessagesPerStep,
+        maxBytes: lim.maxCollectBytes,
+      }),
+    (v) =>
+      Array.isArray(v.messages) &&
+      Array.isArray(v.present) &&
+      v.messages.every(
+        (m) =>
+          typeof m === 'object' &&
+          m !== null &&
+          typeof m.from === 'string' &&
+          m.content instanceof Uint8Array,
+      ) &&
+      v.present.every((p) => typeof p === 'string'),
+  );
   if (got.ok) {
     state.failures = 0;
     collected = got.value.messages;
@@ -1301,11 +1353,16 @@ async function run(
         if (batch.length >= 50) break;
       }
       if (batch.length === 0) return;
-      const result: RelayResult<DropValue> = await cfg.relay.drop(
-        batch.map((b) => ({
-          device: (roster.peers.get(b.device) ?? state.noticeTargets.get(b.device))?.relayId ?? '',
-          content: b.content,
-        })),
+      const result: RelayResult<DropValue> = await hostileRelay<DropValue>(
+        () =>
+          cfg.relay.drop(
+            batch.map((b) => ({
+              device:
+                (roster.peers.get(b.device) ?? state.noticeTargets.get(b.device))?.relayId ?? '',
+              content: b.content,
+            })),
+          ),
+        (v) => Array.isArray(v.results),
       );
       if (!result.ok) {
         relayFailure = { kind: result.kind, class: result.class };

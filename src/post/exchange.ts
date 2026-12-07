@@ -247,8 +247,12 @@ export function postStep(params: {
     let lacking = mailbox.items.filter((e) => session.differing?.has(e.day) && !theirs.has(e.id));
     const cap = params.maxSend;
     if (cap !== undefined && Number.isSafeInteger(cap) && cap >= 0 && lacking.length > cap) {
-      // the mailbox is ordered oldest to newest: keep the newest `cap`
-      lacking = cap === 0 ? [] : lacking.slice(-cap);
+      // the mailbox is in arrival order, not day order: order by day (ISO days sort as text; the sort is
+      // stable, so arrival order decides within a day) and keep the newest `cap` days' envelopes
+      lacking =
+        cap === 0
+          ? []
+          : [...lacking].sort((x, y) => (x.day < y.day ? -1 : x.day > y.day ? 1 : 0)).slice(-cap);
     }
     const pieces = cut(lacking, (e) => e.text.length, lim);
     return {

@@ -741,7 +741,7 @@ export function approveAll(
   >();
   let skipped = 0;
   for (const r of requests) {
-    if (options.select && !options.select(r)) continue;
+    if (options.select && !allowsOnly(() => options.select?.(r))) continue;
     if (contested.has(fieldKey(r))) {
       skipped += 1;
       continue;

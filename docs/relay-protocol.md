@@ -639,6 +639,10 @@ and an enrolment that was on its way when `forget()` ran is not stored (`superse
 that arrives after that is thrown away. An answer counts only when its content type is `application/json` (parameters
 ignored): a success body of another type is `malformed`, and an error body of another type is read like a gateway's
 (no protocol body).
+The client's numeric options (`timeoutMs`, `maxAttempts`, `backoffBaseMs`, `backoffCapMs`, `poll.busyMs`, `poll.idleMs`)
+never switch a bound off: NaN, an infinite value or a non-number gives the default, any other value is clamped (timeouts
+and delays to 1 .. 2^31-1 ms, which is the longest a timer takes; `maxAttempts` to an integer from 1 to 10; a poll never
+faster than the recommended minimum, idle never faster than busy).
 
 **Credentials the store would not take.** When an enrolment succeeded at the relay but the credential store refused the
 write, the proof or invitation is used up. `enrol` then answers the local kind `store-failed` (class `fatal`) and the
@@ -921,8 +925,10 @@ repeat is ignored; a repeat of the same part with other bytes is refused and the
 `n` differs from the first is refused; a refusal never changes the state. Time is a parameter: an incomplete
 payload is dropped `holdMs` after its first part. A fifth incomplete payload from one sender pushes out the
 oldest. All limits below are `FRAMING_LIMITS` (checked by `tests/relay/docs.test.ts`). Limits a caller passes are
-laid over these defaults (`resolveFramingLimits`): a member that is missing, not finite or not above zero keeps its
-default, so a cap is never switched off by leaving it out.
+laid over these defaults (`resolveFramingLimits`): a member that is missing, not a safe integer or not above zero (a
+fraction, `NaN`, an infinite value) keeps its default, so a cap is never switched off by leaving it out and no
+fractional `partBytes` makes frames that no assembler takes. A `partBytes` whose frame does not fit one relay
+message is `bad-limits`.
 
 The per-sender cap is half the buffer, so one device cannot starve the others. Beyond that the buffer is shared
 fairly: when it is full and a NEW payload arrives, the oldest incomplete payload of the sender holding the most

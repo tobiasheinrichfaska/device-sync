@@ -56,8 +56,8 @@ export const FRAMING_LIMITS: FramingLimits = {
 };
 
 /**
- * The limits a caller gave laid over `FRAMING_LIMITS`: a member that is missing, not a finite number or
- * not above zero keeps its default, so a cap can never be switched off by leaving it out (a `NaN` or
+ * The limits a caller gave laid over `FRAMING_LIMITS`: a member that is missing, not a safe integer above
+ * zero (a fraction, `NaN`, an infinite or unsafe number, a non-number) keeps its default, so a cap can never be switched off by leaving it out (a `NaN` or
  * `undefined` makes every comparison false).
  */
 export function resolveFramingLimits(given?: Partial<FramingLimits>): FramingLimits {
@@ -65,7 +65,7 @@ export function resolveFramingLimits(given?: Partial<FramingLimits>): FramingLim
   if (typeof given !== 'object' || given === null) return out;
   for (const k of Object.keys(FRAMING_LIMITS) as Array<keyof FramingLimits>) {
     const v = (given as Record<string, unknown>)[k];
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+    if (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) out[k] = v;
   }
   return out;
 }

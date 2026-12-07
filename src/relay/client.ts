@@ -106,6 +106,15 @@ export interface BlockedInfo {
   readonly day: string;
 }
 
+/** The longest delay a timer takes (2^31 - 1 ms): a larger one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** A numeric option: not a finite number gives `def`, anything else is clamped into [min, max]. */
+function numberOption(value: unknown, def: number, min: number, max: number): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : def;
+  return Math.min(max, Math.max(min, n));
+}
+
 export interface RelayClientOptions {
   /** `https://host` (plain `http` only for localhost); no path, no query. */
   readonly baseUrl: string;
@@ -116,11 +125,16 @@ export interface RelayClientOptions {
   readonly clock: () => number;
   /** Sent as the `Origin` header. Browsers set it themselves and ignore this. */
   readonly origin?: string;
-  /** Per attempt. Default 15 000. */
+  /**
+   * Every number below: NaN, `Infinity` or a non-number gives the default; any other value is clamped into
+   * its range, so no option can switch a bound off. Per attempt, 1 to 2^31-1 ms. Default 15 000.
+   */
   readonly timeoutMs?: number;
-  /** Attempts per call including the first. Default 3. */
+  /** Attempts per call including the first; an integer from 1 to 10 (fractions floor). Default 3. */
   readonly maxAttempts?: number;
+  /** First backoff, 0 to 2^31-1 ms. Default 1000. */
   readonly backoffBaseMs?: number;
+  /** Longest backoff, 0 to 2^31-1 ms. Default 30 000. */
   readonly backoffCapMs?: number;
   /** Waits; rejects when the signal aborts. Default: a timer. */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -128,6 +142,7 @@ export interface RelayClientOptions {
   readonly random?: () => number;
   /** Called when the access is of no use any more; a returned enrolment makes the client enrol again once and retry. */
   readonly reenrol?: () => Promise<Enrolment | undefined> | Enrolment | undefined;
+  /** Poll cadence: busy not below `RECOMMENDED_POLL.minMs`, idle not below busy, both at most 2^31-1 ms. */
   readonly poll?: { readonly busyMs: number; readonly idleMs: number };
   /**
    * Revision 2: signs for this device (its key is certified by the relay). Without it the client
@@ -402,14 +417,24 @@ export class RelayClient {
     }
     this.headerNames = names;
     this.base = url.origin;
-    this.timeoutMs = o.timeoutMs ?? 15_000;
-    this.maxAttempts = Math.max(1, Math.min(10, o.maxAttempts ?? 3));
-    this.backoffBaseMs = o.backoffBaseMs ?? 1_000;
-    this.backoffCapMs = o.backoffCapMs ?? 30_000;
+    this.timeoutMs = numberOption(o.timeoutMs, 15_000, 1, MAX_TIMER_MS);
+    this.maxAttempts = Math.floor(numberOption(o.maxAttempts, 3, 1, 10));
+    this.backoffBaseMs = numberOption(o.backoffBaseMs, 1_000, 0, MAX_TIMER_MS);
+    this.backoffCapMs = numberOption(o.backoffCapMs, 30_000, 0, MAX_TIMER_MS);
     this.sleep = o.sleep ?? defaultSleep;
     this.random = o.random ?? Math.random;
-    this.pollBusyMs = Math.max(RECOMMENDED_POLL.minMs, o.poll?.busyMs ?? RECOMMENDED_POLL.busyMs);
-    this.pollIdleMs = Math.max(this.pollBusyMs, o.poll?.idleMs ?? RECOMMENDED_POLL.idleMs);
+    this.pollBusyMs = numberOption(
+      o.poll?.busyMs,
+      RECOMMENDED_POLL.busyMs,
+      RECOMMENDED_POLL.minMs,
+      MAX_TIMER_MS,
+    );
+    this.pollIdleMs = numberOption(
+      o.poll?.idleMs,
+      Math.max(this.pollBusyMs, RECOMMENDED_POLL.idleMs),
+      this.pollBusyMs,
+      MAX_TIMER_MS,
+    );
   }
 
   // ── credentials ─────────────────────────────────────────────────────────────────────────────────
@@ -585,7 +610,8 @@ export class RelayClient {
   // ── transport ───────────────────────────────────────────────────────────────────────────────────
 
   private delayFor(attempt: number, hint: number | null): number {
-    const backoff = this.backoffBaseMs * 2 ** (attempt - 1) * (0.5 + this.random() / 2);
+    const raw = this.backoffBaseMs * 2 ** (attempt - 1) * (0.5 + this.random() / 2);
+    const backoff = Number.isFinite(raw) ? raw : this.backoffCapMs; // a random() that is not a number
     return Math.max(
       RECOMMENDED_POLL.minMs,
       Math.min(this.backoffCapMs, Math.max(backoff, hint ?? 0)),

@@ -123,7 +123,9 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
   let appliedTotal = 0;
   const wanted = (channel: string): boolean => {
     const c = params.channels;
-    return c === undefined || (typeof c === 'function' ? c(channel) : c.has(channel));
+    return (
+      c === undefined || (typeof c === 'function' ? allowsOnly(() => c(channel)) : c.has(channel))
+    );
   };
   const may = (device: string, channel: string): boolean => {
     return allowsOnly(() => params.mayWrite(device, channel));

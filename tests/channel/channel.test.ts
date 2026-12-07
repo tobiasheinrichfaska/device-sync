@@ -4,6 +4,7 @@
 // author nobody vouched for waits, another channel and a wrong role are refused, many entries cut
 // into several envelopes, no reader is said, one bad envelope does not cost the others.
 import { describe, expect, it } from 'vitest';
+import { REFUSING, unhandled } from '../hook-matrix.ts';
 import {
   exportDeviceKeys,
   generateExportableDeviceKeys,
@@ -318,6 +319,20 @@ describe('opening a channel', () => {
       openParams(s, sealed.envelopes, { channels: (c) => c.startsWith('times:') }),
     );
     expect(fn.taken.length).toBe(1);
+  });
+
+  it('a channels predicate takes a channel only on exactly true', async () => {
+    const s = await setup();
+    const sealed = await seal(s, times(s.archive.id, 1), [s.c.intro.dh]);
+    if (!sealed.ok) throw new Error(sealed.reason);
+    for (const [name, hook] of REFUSING) {
+      const seen = await unhandled(async () => {
+        const out = await openChannel(openParams(s, sealed.envelopes, { channels: hook as never }));
+        expect(out.taken, name).toEqual([]);
+        expect(out.skipped, name).toBe(1);
+      });
+      expect(seen, name).toEqual([]);
+    }
   });
 
   it('an envelope already taken is skipped without opening', async () => {

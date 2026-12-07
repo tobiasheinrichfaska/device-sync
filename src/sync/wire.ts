@@ -11,6 +11,7 @@
 //   "behind":[<device>,...]   answerer to asker, in the asked round: your stand is below my base
 //   "want":<version vector>   asker to answerer, a new round: send me a snapshot (my stand is this)
 //   "snap":<snapshot>         answerer to asker, in the round of `want`
+import { allowsOnly } from '../core/hook.ts';
 import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
@@ -195,7 +196,7 @@ function readPacketUnguarded(
     if (devices.length === 0 || devices.length > resolveLimits(options.limits).maxStandDevices) {
       return undefined;
     }
-    if (!devices.every((d) => typeof d === 'string' && ok(d))) return undefined;
+    if (!devices.every((d) => typeof d === 'string' && allowsOnly(() => ok(d)))) return undefined;
     return { kind: 'behind', round: raw.r, set: raw.s, devices: devices as string[] };
   }
   if (hasMembers(raw, ['m', 'r', 's', 'want'])) {
@@ -205,7 +206,7 @@ function readPacketUnguarded(
   }
   if (hasMembers(raw, ['m', 'r', 's', 'snap'])) {
     if (!isSetName(raw.s)) return undefined;
-    if (expectSnapshot && !expectSnapshot(raw.s, raw.r)) {
+    if (expectSnapshot && !allowsOnly(() => expectSnapshot(raw.s as string, raw.r as string))) {
       return { kind: 'stale-snapshot', round: raw.r, set: raw.s };
     }
     const snapshot = parseSnapshot(raw.snap, options);

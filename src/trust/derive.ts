@@ -221,7 +221,9 @@ function learnedEntry(ctx: Ctx, b: KnownDevice): TrustedDevice {
   const { role: _role, ...rest } = b;
   return {
     ...rest,
-    ...(roleOk && ctx.roleCounts(b.role as string, ctx.replica) ? { role: b.role as string } : {}),
+    ...(roleOk && allowsOnly(() => ctx.roleCounts(b.role as string, ctx.replica))
+      ? { role: b.role as string }
+      : {}),
     ...(roleOk ? { roleVouched: b.role as string } : {}),
     removed: false,
     private: false,
@@ -265,7 +267,7 @@ function* evaluate(ctx: Ctx, members: Members, t: string): Gen<Found | undefined
     const roleOk = typeof role === 'string';
     logEntry = {
       ...intro,
-      ...(roleOk && ctx.roleCounts(role, ctx.replica) ? { role } : {}),
+      ...(roleOk && allowsOnly(() => ctx.roleCounts(role, ctx.replica)) ? { role } : {}),
       ...(roleOk ? { roleVouched: role } : {}),
       ...(typeof relay === 'string' ? { relayId: relay } : {}),
       removed: false,

@@ -73,7 +73,7 @@ const rights: RightsOptions<TrustView> = {
 All app hooks that gate a decision fail closed: `quota`, `mayWrite`, `allowFinalDelete`, `mayInvite`,
 `canVouch`, the hold-back hook (`approval`, `apply`/`true` allows), `isApprover` (and `reviewed`),
 `mayAcknowledge`, `mayExchange`, `mayCarry`, `trustProducer`, the channel `mayWrite`, `mayOperate`, `usable`,
-`roleCounts`, the `deviceId` and other validator predicates. They must be **synchronous** and return exactly
+`roleCounts`, the channel selector `channels` (function form), `ApproveAllOptions.select`, the packet reader's `expectSnapshot` and `deviceId` predicate, and the validator predicates (`deviceId`, `name`, `role`, `relayId`, `privateRoles`, `relayInvitation`). A refused `channels`/`select`/`expectSnapshot` answer skips the channel or request, or reads the snapshot packet as stale; a refused `deviceId` refuses the packet. The rights-stage hooks (`rights`, `fieldRules`) answer `true`, `false` or a code and refuse on a throw or Promise too. Plain progress or cadence callbacks (`ask`, `busy`) are not gates. They must be **synchronous** and return exactly
 `true` to allow. `false`, any other value (a truthy number or string counts as a refusal), a throw, and a
 Promise or any other thenable all refuse; the package never waits for or trusts a Promise, and swallows its
 rejection (also a thenable whose `then` rejects, returns a rejected Promise or throws), so a refusing hook

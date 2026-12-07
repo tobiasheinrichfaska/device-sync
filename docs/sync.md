@@ -558,7 +558,7 @@ went, slow (`idleMs`) otherwise, and after a failed collect 2, 4, 8 ... seconds 
 | `no-relay-id`           | roster   | a trusted device whose entry has no usable relay id: it cannot be reached                                                                  |
 | `relay-id-clash`        | roster   | two trusted devices name one relay id: both are left out                                                                                   |
 | `self-removed`          | step     | this device's own removal counts, or a notice proved it: the step does nothing else                                                        |
-| `collect-failed`        | step     | the collect failed (detail: kind)                                                                                                          |
+| `collect-failed`        | step     | the collect failed (detail: kind; `malformed` when the relay object threw or answered with a wrong shape)                                  |
 | `collect-interrupted`   | step     | a later collect call failed; what was collected is used                                                                                    |
 | `bad-notice`            | inbound  | a removal notice that does not read exactly as the format above                                                                            |
 | `notice-refused`        | inbound  | a notice with a change that failed judgement (detail: the log's reason) or that is malformed                                               |

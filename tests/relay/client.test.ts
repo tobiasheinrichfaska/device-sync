@@ -1279,3 +1279,56 @@ describe('health', () => {
     expect(await h.client.forget()).toEqual({ ok: true, value: null });
   });
 });
+
+describe('numeric options never switch a bound off', () => {
+  async function busyClient(over: Partial<RelayClientOptions>) {
+    let n = 0;
+    const h = harness(over, serverFor(), () => () => {
+      n += 1;
+      return errorFetch(503, 'beschaeftigt')('', {});
+    });
+    const s = harness();
+    await enrolled(s);
+    h.store.value = s.store.value as string;
+    return { h, count: () => n };
+  }
+
+  it('NaN and Infinity give the defaults: three attempts, finite waits', async () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const { h, count } = await busyClient({
+        maxAttempts: bad,
+        backoffBaseMs: bad,
+        backoffCapMs: bad,
+        poll: { busyMs: bad, idleMs: bad },
+      });
+      const r = fail(await h.client.ping());
+      expect(r.attempts, String(bad)).toBe(3);
+      expect(count(), String(bad)).toBe(3);
+      for (const s of h.sleeps) expect(Number.isFinite(s) && s <= 30_000, String(bad)).toBe(true);
+    }
+  });
+
+  it('maxAttempts is an integer from 1 to 10', async () => {
+    expect(fail(await (await busyClient({ maxAttempts: 1e9 })).h.client.ping()).attempts).toBe(10);
+    expect(fail(await (await busyClient({ maxAttempts: -5 })).h.client.ping()).attempts).toBe(1);
+    expect(fail(await (await busyClient({ maxAttempts: 2.9 })).h.client.ping()).attempts).toBe(2);
+  });
+
+  it('a random() that is no number still gives finite waits', async () => {
+    const { h } = await busyClient({ random: () => Number.NaN });
+    fail(await h.client.ping());
+    for (const s of h.sleeps) expect(Number.isFinite(s)).toBe(true);
+  });
+
+  it('a timeout above the timer range does not fire at once', async () => {
+    const server = serverFor();
+    const h = harness(
+      { timeoutMs: 1e12 },
+      server,
+      (inner) => (url, init) => new Promise((r) => setTimeout(() => r(inner(url, init)), 30)),
+    );
+    expect((await h.client.health()).ok).toBe(true);
+    const nan = harness({ timeoutMs: Number.NaN }, server);
+    expect((await nan.client.health()).ok).toBe(true);
+  });
+});

@@ -1,3 +1,5 @@
+import { overrideNumbers } from '../core/secure.ts';
+
 /**
  * Every limit of the exchange in one place. The parsers and the session take an optional partial
  * override (`ParseOptions.limits`); anything not named keeps its default. Documented in
@@ -95,13 +97,12 @@ export const LIMITS: Limits = Object.freeze({
 /** The default piece size, as a name of its own. */
 export const PIECE_BYTES = LIMITS.pieceBytes;
 
-/** The defaults with a partial override on top; members that are not numbers are ignored. */
+/**
+ * The defaults with a partial override on top: only own members that are safe, non-negative integers count
+ * (the same rule as the other layers' resolvers). An inherited member, a fraction, a negative or unsafe
+ * number, `NaN`, an infinite value or a non-number is ignored and keeps its default.
+ */
 export function resolveLimits(override?: Partial<Limits>): Limits {
   if (!override) return LIMITS;
-  const out: Record<string, number> = { ...LIMITS };
-  for (const key of Object.keys(LIMITS)) {
-    const value = (override as Record<string, unknown>)[key];
-    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
-  }
-  return out as unknown as Limits;
+  return overrideNumbers({ ...LIMITS }, override);
 }
