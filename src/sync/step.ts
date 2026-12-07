@@ -924,6 +924,16 @@ async function run(
         noteDiverged(peer.device, ctx.name, failure, step.session.subjectDevice);
         return note('diverged', peer.device, step.session.subjectDevice ?? failure);
       }
+      if (failure.startsWith('forged:') && failure !== OWN_HISTORY) {
+        const strikes = Math.min((ps.refusedBack?.strikes ?? 0) + 1, 32);
+        const over = strikes - lim.refusedFreeRounds;
+        if (over > 0) {
+          const delay = Math.min(lim.refusedBackoffMs * 2 ** (over - 1), lim.refusedBackoffMaxMs);
+          ps.refusedBack = { strikes, sinceMs: now, untilMs: now + delay };
+        } else {
+          ps.refusedBack = { strikes, sinceMs: now, untilMs: now };
+        }
+      }
       if (failure === OWN_HISTORY) {
         const strikes = Math.min((ps.selfRefused?.strikes ?? 0) + 1, 32);
         const delay = Math.min(
@@ -941,6 +951,7 @@ async function run(
     if (!last) return;
     applied += step.session.taken;
     ps.selfRefused = undefined;
+    ps.refusedBack = undefined;
     ps.round = undefined;
     ps.endedMs = now;
     ps.again =
@@ -1390,6 +1401,13 @@ async function run(
         if (
           ps.selfRefused &&
           !elapsed(now, ps.selfRefused.sinceMs, ps.selfRefused.untilMs - ps.selfRefused.sinceMs)
+        ) {
+          continue;
+        }
+        // the peer's answers were refused as forged again and again: every round costs signature checks
+        if (
+          ps.refusedBack &&
+          !elapsed(now, ps.refusedBack.sinceMs, ps.refusedBack.untilMs - ps.refusedBack.sinceMs)
         ) {
           continue;
         }

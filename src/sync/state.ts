@@ -44,6 +44,12 @@ export interface SetPeerState {
    */
   selfRefused?:
     { readonly strikes: number; readonly sinceMs: number; readonly untilMs: number } | undefined;
+  /**
+   * Rounds with this peer were refused as `forged` (other than `forged:own-history`) in a row: after the free
+   * rounds the next ask waits `untilMs` (doubling). Cleared by a round that ends without refusal.
+   */
+  refusedBack?:
+    { readonly strikes: number; readonly sinceMs: number; readonly untilMs: number } | undefined;
   /** The peer said our stand is below its base: ask it for a snapshot when the window allows. */
   wantSnapshot: boolean;
   /** A snapshot asked for and not yet taken (or timed out). */

@@ -129,8 +129,16 @@ With `SyncConfig.post` the mailbox (`docs/wire-format.md`, "Mailbox") travels wi
   receiver's quota `maxPerSupplier` of 400 a day from one device still applies, so a backlog of one day beyond
   that moves over several days unless the app raises it). The ids announced are bounded by `maxTheirIds`
   (4000) and `maxEnvelopes` (2000).
-- The quota of the mailbox applies to whoever brings an envelope (400 a day from one device, 256 devices a
-  day): a flooding peer fills its own quota only.
+- The quota of the mailbox applies to whoever DELIVERS an envelope to this device (400 a day from one device,
+  256 devices a day), not to whoever wrote it. A flooding peer fills its own quota, and a hostile trusted device M
+  can also fill the quota of an honest carrier A at the next hop: M floods A, A (honestly) forwards the junk to B
+  and uses up A's 400 a day at B, so genuine envelopes that A brings B later the same day are refused until the
+  next day (the junk lives 30 days, and M can repeat it every day). The "newest days first" choice does not help:
+  an author chooses the day of its envelope up to `FUTURE_DAYS` (2) ahead. The quota cannot tell junk from a
+  genuine envelope (the content is sealed), so there is no cheap sound fix in the package. Mitigations that are the
+  app's: `PostConfig.mayCarry` with a policy per origin (carry only for devices that may send at all, and keep
+  such devices out of the carried roles), `mayWrite`/`rights` and removal of the flooding device (a removed device
+  is no longer carried for), and a larger `maxPerSupplier` where the carrier is the one real path.
 - `PostConfig.mayCarry(peer, trust)` limits who this device carries for (default every peer). Without
   `cfg.post` a mailbox packet is dropped (`post-disabled`) and the mailbox is untouched.
 - **Receipts clear envelopes.** `PostConfig.receipts(sets)` returns the receipts the app's data holds
@@ -391,6 +399,32 @@ ends without refusal clears the backoff. Asks FROM the peer are still answered. 
 `SyncReport.restored` (`{ peer, set, strikes }`, every step while the backoff stands) tells the app to ask
 the user to re-enrol.
 
+## A relay that replays old messages
+
+A relay can hand a device old messages again (and relabel `from`). Each replayed file is opened (decryption and
+parsing) before the driver can see that its round is over, so a step costs work in proportion to the BYTES the
+relay makes the device read, up to the bounds of the collect (`maxMessagesPerStep`, `maxCollectBytes`); a pool of
+ever larger old messages makes steps slower in that proportion and nothing else. The memory does not grow with
+what is replayed: ids of answered asks are capped (`rememberedAsks`), replays of asks hit the ask rate limit,
+pieces of an ended round are `stale-round`, and the frame buffer is bounded. Measured: 600 steps of a relay
+replaying a fixed pool of 30 messages keep the step time flat (ratio of the medians of the last and first 100
+steps under 2) and the number of entries in the state constant (`tests/sync/replay-cost.test.ts`); a growing
+slowdown seen with a pool that collected EVERY message was the pool's average message size growing about
+7-fold with the log (25 KB to 4.4 MB for 27 to 582 messages), not state in the driver.
+
+## Peer whose answers are refused
+
+A peer whose answers are refused as `forged` (a bad signature, a change the rules refuse; anything but
+`forged:own-history` and `diverged`) used to be asked again at every step, which costs the signature checks of
+its answer each time (about 290 per honest step in a measured case). After `refusedFreeRounds` (2) such refusals
+in a row with one peer and set, the next ask waits `refusedBackoffMs`, doubling per further refusal up to
+`refusedBackoffMaxMs`. A round that ends without refusal clears it, so an honest peer that was refused once
+(for example after a rule changed) is back at full cadence with its first good round; the asks FROM that peer
+are still answered, and nothing in the checks is relaxed. A hostile peer therefore costs a bounded, falling
+amount of work, and it cannot slow the rounds with any other peer (the memory is per peer and set).
+Honest disagreement (two devices with different `mayWrite` answers) backs off the same way and ends only with a
+round that ends without refusal.
+
 ## Diverged
 
 When two honest devices hold different versions of one change number of a third device (for example a
@@ -472,6 +506,9 @@ prefix is refused again and again (stop exchanging with it, raise the receiver's
 | `snapshotBackoffMaxMs`   | 3_600_000 | longest wait before a snapshot refused for approval is asked for again (`snapshot-blocked`)                                            |
 | `ownHistoryBackoffMs`    | 60_000    | wait before a peer and set are asked again after a round was refused as `forged:own-history`; doubles per refusal in a row             |
 | `ownHistoryBackoffMaxMs` | 3_600_000 | longest of those waits                                                                                                                 |
+| `refusedFreeRounds`      | 2         | rounds with one peer and set refused as `forged` (any reason but `own-history`) in a row before the asks back off                      |
+| `refusedBackoffMs`       | 10_000    | after more such refusals in a row the next ask of that peer and set waits this long, doubling per refusal                              |
+| `refusedBackoffMaxMs`    | 600_000   | longest of those waits                                                                                                                 |
 | `maxSnapshotsPerStep`    | 1         | snapshots judged per step over all peers (each costs a signature check per retained change)                                            |
 | `maxEvents`              | 50        | events listed in one report                                                                                                            |
 | `busyHoldMs`             | 30_000    | after a frame came or went the step stays "busy" (fast cadence) this long                                                              |

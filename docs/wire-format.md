@@ -1251,7 +1251,13 @@ Hidden from a carrier (a device that holds the text and no reader key):
 
 Not hidden:
 
-- **Size** (content length plus fixed overhead plus the number of slot groups), **the day**, **the id**,
+- **Size** (content length plus fixed overhead plus the number of slot groups; measured: the length of the wire
+  text follows the body length at the granularity of base64 (3 octets), and the author's id and the channel
+  name are inside the content, so a longer author id adds its own length to the size (a 40-character id adds
+  about 58 characters, measured against a short one) and a longer channel name likewise (about 52 characters for
+  the name tested): an observer who knows the app's id lengths can read the body length to within a few
+  octets, and ids or names of different lengths tell authors or channels apart by size; an app that must hide
+  that makes its ids and channel names one length), **the day**, **the id**,
   **when and from whom a carrier got it**, and which carriers hold it. Two envelopes of the same author
   have unrelated ephemeral keys, nonces and slots, so nothing repeats that links them.
 - **A reader's identity to the other readers** is not hidden from them: the author's id is inside the

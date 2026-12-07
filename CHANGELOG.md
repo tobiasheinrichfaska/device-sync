@@ -29,6 +29,23 @@ Anything built against an earlier checkout must be checked against these.
   `timeoutMs` so later writes are not blocked for ever (the abandoned call may still complete later). A
   `signal` option that is not an abort signal (`'x'`, `{}`, `5`, `{ aborted: false }`) is `bad-argument`
   for every call including `poll`, no longer a `TypeError`.
+- **Relay client, late store writes:** a store write that the client gave up on (`timeout`/`aborted`) and
+  that lands later, after a newer write (a `forget()` that answered `ok`, or a newer enrolment), is now
+  reconciled: the client makes one compensating write of what it means the store to hold, never for the late
+  landing of a compensation, failures swallowed. The guarantee is eventual (`docs/relay-protocol.md`); a store
+  that never settles a write cannot be reconciled. Test `tests/relay/client-late-write.test.ts` (150 seeded
+  schedules).
+- **Sync driver, refused peers:** a peer and set whose rounds are refused as `forged` (anything but
+  `forged:own-history`) twice in a row are asked again only after a doubling wait (`refusedFreeRounds` 2,
+  `refusedBackoffMs` 10 s, `refusedBackoffMaxMs` 10 min); a round without refusal clears it. New limits.
+- **Sync driver, replay cost:** investigated a step time that rose under a relay replaying old messages: no
+  state grows (bounded `answered`, ask rate limit, bounded buffer); the cost follows the bytes of the replayed
+  messages. Documented in `docs/sync.md` and guarded by `tests/sync/replay-cost.test.ts` (600 steps, flat
+  cost, bounded state). No code change.
+- **Docs:** the mailbox quota is per delivering device, so a hostile trusted device can fill an honest
+  carrier's quota at the next hop (residual risk and app mitigations in `docs/sync.md`,
+  `docs/threat-model.md`); passive-observer size leaks of envelopes and sync packets named
+  (`docs/wire-format.md`, `docs/threat-model.md`).
 - **Trust:** `checkable` for a device whose only vouching writer was removed no longer treats a signing
   key written by a removed voucher as an ambiguity: the entry is ambiguous (not checkable) only when the
   vouching writes of potential trust as it ends name more than one signing key (found by the differential

@@ -61,6 +61,11 @@ export interface SyncLimits {
   /** After a round was refused as `forged:own-history` (this device was restored from an old state) the next ask of that peer and set waits this long, then twice, four times ... at most `ownHistoryBackoffMaxMs`. */
   readonly ownHistoryBackoffMs: number;
   readonly ownHistoryBackoffMaxMs: number;
+  /** Rounds with one peer and set that may be refused as forged (any reason but `own-history`) in a row before the asks back off. */
+  readonly refusedFreeRounds: number;
+  /** After more such refusals in a row the next ask of that peer and set waits this long, then twice, four times ... at most `refusedBackoffMaxMs`. */
+  readonly refusedBackoffMs: number;
+  readonly refusedBackoffMaxMs: number;
   /** Snapshots judged per step over all peers together (each costs one signature check per retained change); more are dropped. */
   readonly maxSnapshotsPerStep: number;
   /** Events listed in one report. */
@@ -114,6 +119,9 @@ export const SYNC_LIMITS: SyncLimits = Object.freeze({
   snapshotBackoffMaxMs: 3_600_000,
   ownHistoryBackoffMs: 60_000,
   ownHistoryBackoffMaxMs: 3_600_000,
+  refusedFreeRounds: 2,
+  refusedBackoffMs: 10_000,
+  refusedBackoffMaxMs: 600_000,
   maxSnapshotsPerStep: 1,
   maxEvents: 50,
   busyHoldMs: 30_000,
