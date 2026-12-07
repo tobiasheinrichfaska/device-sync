@@ -29,6 +29,11 @@ import { domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
 
 /** A timer delay a runtime can honour: a number clamped to 1 ms up to 2^31-1 ms (`Infinity` is the maximum, `-Infinity` 1 ms); a non-number or NaN is `fallback`. */
+/** The default wait for candidates: 5 s, but always below the setup deadline so a short `setupMs` stays usable. */
+function defaultGatherWait(setupMs: number): number {
+  return Number.isFinite(setupMs) ? Math.min(5_000, Math.max(1, Math.floor(setupMs) - 1)) : 5_000;
+}
+
 function timerDelay(n: unknown, fallback: number): number {
   if (typeof n !== 'number' || Number.isNaN(n)) return fallback;
   return Math.min(2_147_483_647, Math.max(1, n));
@@ -299,7 +304,10 @@ export class DirectConnection {
         if (this.peer.iceGatheringState === 'complete') done();
       };
       this.peer.addEventListener('icegatheringstatechange', check);
-      handle = this.o.timers.set(done, timerDelay(this.o.gatherWaitMs, 5_000));
+      handle = this.o.timers.set(
+        done,
+        timerDelay(this.o.gatherWaitMs, defaultGatherWait(this.cfg.setupMs)),
+      );
       this.stopGather = done;
       check();
     });
@@ -581,7 +589,7 @@ export function createDirect(
   if (stun.length > 4 || !stun.every((u) => typeof u === 'string' && STUN.test(u)))
     return fail('bad-stun');
   const cfg: HandshakeConfig = { ...HANDSHAKE_DEFAULTS, ...o.handshake };
-  const gatherWait = o.gatherWaitMs ?? 5_000;
+  const gatherWait = o.gatherWaitMs ?? defaultGatherWait(cfg.setupMs);
   if (
     handshakeConfigProblem(cfg) ||
     !Number.isInteger(gatherWait) ||

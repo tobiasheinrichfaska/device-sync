@@ -426,7 +426,7 @@ in a row with one peer and set, the next ask waits `refusedBackoffMs`, doubling 
 (for example after a rule changed) is back at full cadence with its first good round; the asks FROM that peer
 are still answered, and nothing in the checks is relaxed. A hostile peer therefore costs a bounded, falling
 amount of work, and it cannot slow the rounds with any other peer (the memory is per peer and set).
-A strike is counted for every integrity refusal (`bad-check`, `bad-signature`, `bad-prev`, `unsigned`, `unknown-member`)
+A strike is counted for every integrity refusal (`bad-check`, `bad-signature`, `bad-prev`, `bad-clock`, `unsigned`, `unknown-member`)
 whoever the change claims to be from, because the named device is only the CLAIMED author: a hostile
 peer that alters a genuine change of a third device (signature kept) is refused with that device as culprit and is
 still struck. A refusal that is a divergence (`forged:equivocation`, `diverged`) is reported as `diverged` and gets no

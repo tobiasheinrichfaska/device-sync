@@ -165,6 +165,12 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
   }
   const clock = raw.clock as number;
   if (clock < maxClock) return fail('bad-clock');
+  // A device's clock rises with its number.
+  const clockAt = new Map(log.map((c) => [`${c.device}\u0000${c.seq}`, c.clock]));
+  for (const change of log) {
+    const before = clockAt.get(`${change.device}\u0000${change.seq - 1}`);
+    if (before !== undefined && change.clock <= before) return fail('bad-clock');
+  }
 
   // Numbers above the condensed part (all of them without a base) are 1..n or base+1..n, no gap, and
   // the vector names the highest.

@@ -358,12 +358,12 @@ export function recordContact(
   state: LockState,
   source: string,
   at: number,
-  local: number = at,
+  localReading?: number,
   info: ContactInfo = {},
 ): ContactResult {
   if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   at = whole(at) as number;
-  local = whole(local) as number;
+  const local = whole(localReading === undefined ? at : localReading) as number;
   if (typeof info !== 'object' || info === null) return { ok: false, reason: 'bad-input' };
   if (info.created !== undefined) info = { ...info, created: whole(info.created) as number };
   if (!isSourceName(source) || !isTime(at) || !isTime(local)) {
@@ -383,7 +383,9 @@ export function recordContact(
       ok: true,
       counted: false,
       why: 'other-source',
-      state: { ...lockObserve(state, local), others },
+      // Without an explicit device-clock reading `at` is only what the other source claims: it is no
+      // clock reading and does not move the clock guard.
+      state: { ...(localReading === undefined ? state : lockObserve(state, local)), others },
     };
   }
   if (state.kind === 'device' && at !== local) return { ok: false, reason: 'bad-input' };

@@ -1,6 +1,6 @@
 import { allowsOnly } from '../core/hook.ts';
 import { servableTo } from './chain.ts';
-import { changeLink } from './check.ts';
+import { changeCheckValue, changeLink } from './check.ts';
 import { byDeviceThenSeq, merge, originOf } from './merge.ts';
 import type {
   Change,
@@ -381,8 +381,14 @@ function commit(
     const answer = ruleAnswer(options.fieldRules, change, replica);
     if (answer !== undefined) return { ok: false, reason: 'field-rules', detail: answer };
   }
-  // What a receiver reads must fit its message limit.
-  if (JSON.stringify(change).length > limits.maxMessageChars) {
+  // What a receiver reads must fit its message limit: measured as it will be signed (the check value and
+  // a signature of 86 characters are added when the change is signed).
+  const signedSize = JSON.stringify({
+    ...change,
+    check: changeCheckValue(change),
+    sig: 'x'.repeat(86),
+  });
+  if (signedSize.length > limits.maxMessageChars) {
     return { ok: false, reason: 'too-large' };
   }
   return { ok: true, replica: merge(replica, [change]).replica };

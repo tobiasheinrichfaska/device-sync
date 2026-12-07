@@ -73,6 +73,7 @@ export type GroupRefusal =
   | 'author-removed'
   | 'not-in-audience'
   | 'bad-recipient'
+  | 'too-large'
   | 'no-key'
   | 'prune-first'
   | AddRefusal;
@@ -112,7 +113,8 @@ async function sealPayload(
   if (reason === 'bad-recipient' || reason === 'same-key' || reason === 'same-device') {
     return { ok: false, reason: 'bad-recipient' };
   }
-  return { ok: false, reason: reason === 'bad-random' ? 'bad-random' : 'bad-own' };
+  if (reason === 'bad-random' || reason === 'too-large') return { ok: false, reason };
+  return { ok: false, reason: 'bad-own' };
 }
 
 /** Opens a file for this device from a device the trust layer trusts; the payload is bytes. */
@@ -243,11 +245,10 @@ export async function rotateGroup(
   // planted high epochs neither shadow it nor push the rotation towards the epoch cap.
   const epoch = (preferredKeyFor(state, trust)?.epoch ?? highestEpoch(state)) + 1;
   if (epoch > MAX_EPOCH) return { ok: false, reason: 'epoch-exhausted' };
-  const recipients = trust.trusted.filter(
+  let active = trust.trusted.filter(
     (d) => d.device !== own.device && !trust.removed.includes(d.device),
   );
-  const audience = sortedIds([own.device, ...recipients.map((d) => d.device)]);
-  if (audience.length > lim.maxAudience) return { ok: false, reason: 'too-many-devices' };
+  if (active.length + 1 > lim.maxAudience) return { ok: false, reason: 'too-many-devices' };
   let key: Uint8Array;
   try {
     key = random(KEY_BYTES);
@@ -257,14 +258,37 @@ export async function rotateGroup(
   if (!(key instanceof Uint8Array) || key.length !== KEY_BYTES) {
     return { ok: false, reason: 'bad-random' };
   }
-  const record: GroupKey = {
-    epoch,
-    author: own.device,
-    kid: await deriveKeyId(appId, state.dataSet, epoch, key),
-    key: base64url(key),
-    audience,
-    signers: [own.device],
-  };
+  const kid = await deriveKeyId(appId, state.dataSet, epoch, key);
+  // A recipient whose grant cannot be sealed (an unusable key of its own) is skipped and NOT named in the
+  // audience (`needsRotation` keeps listing it as missing); the grants are then made again for the audience
+  // of the remaining recipients. An unusable key of THIS device (`bad-own`) or a grant over the size bound
+  // (`too-large`) refuses the whole call: no recipient is to blame.
+  const skipped: string[] = [];
+  let record: GroupKey;
+  let grants: IssuedGrant[];
+  for (;;) {
+    record = {
+      epoch,
+      author: own.device,
+      kid,
+      key: base64url(key),
+      audience: sortedIds([own.device, ...active.map((d) => d.device)]),
+      signers: [own.device],
+    };
+    grants = [];
+    const failed = new Set<string>();
+    for (const to of active) {
+      const text = await signedGrant(appId, own, to.device, { ...record, set: state.dataSet });
+      if (text === undefined) return { ok: false, reason: 'bad-own' };
+      const sealed = await sealPayload(appId, own, to, text, random, lim);
+      if (sealed.ok) grants.push({ to: to.device, file: sealed.file });
+      else if (sealed.reason === 'bad-recipient') failed.add(to.device);
+      else return { ok: false, reason: sealed.reason };
+    }
+    if (failed.size === 0) break;
+    skipped.push(...[...failed].sort());
+    active = active.filter((d) => !failed.has(d.device));
+  }
   let added = addKey(state, record, lim);
   if (!added.ok && FULL.includes(added.reason)) {
     // Last resort: a full state drops the keys that only removed devices delivered, nothing else.
@@ -277,17 +301,7 @@ export async function rotateGroup(
     }
     return added;
   }
-  const grants: IssuedGrant[] = [];
-  const skipped: string[] = [];
-  for (const to of recipients) {
-    const text = await signedGrant(appId, own, to.device, { ...record, set: state.dataSet });
-    if (text === undefined) return { ok: false, reason: 'bad-own' };
-    const sealed = await sealPayload(appId, own, to, text, random, lim);
-    if (sealed.ok) grants.push({ to: to.device, file: sealed.file });
-    else if (sealed.reason === 'bad-random') return { ok: false, reason: 'bad-random' };
-    else skipped.push(to.device);
-  }
-  return { ok: true, state: added.state, grants, skipped, rotated: { epoch, kid: record.kid } };
+  return { ok: true, state: added.state, grants, skipped, rotated: { epoch, kid } };
 }
 
 export interface IssueParams extends Omit<RotateParams, 'state'> {
@@ -354,7 +368,7 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
         if (text === undefined) return { ok: false, reason: 'bad-own' };
         const sealed = await sealPayload(appId, own, to, text, random, lim);
         if (!sealed.ok) {
-          if (sealed.reason === 'bad-random') return { ok: false, reason: 'bad-random' };
+          if (sealed.reason !== 'bad-recipient') return { ok: false, reason: sealed.reason };
           failed.add(to.device);
           break;
         }
@@ -417,6 +431,9 @@ export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
   if (!isDeviceText(own?.device) || !isSetText(params.state?.dataSet) || !appIdOk(appId))
     return { ok: false, reason: 'bad-input' };
   let state = params.state;
+  if (trust.selfRemoved === true || trust.removed.includes(own.device)) {
+    return { ok: false, reason: 'self-removed' };
+  }
   const opened = await openPayload(appId, own, trust, file, lim, 'not-a-grant');
   if (!opened.ok) return opened;
   const grant = parseGrant(appId, opened.text, lim);

@@ -84,7 +84,7 @@ low 16 bits of CRC-32 over the domain marker `<appId>-tone:1`, the length and th
 `ultrasonic` (17.5 to 19.4 kHz, needs a sampling rate of at least 43045 Hz, so in practice 44.1 kHz or more; below that `bad-rate`) and `audible` (1.5 to 3.4 kHz). A message of
 16 octets takes about 5.1 s per copy.
 
-A plan is usable when `repeats` is an integer from 1 to `TONE_REPEATS_MAX` (1000, far above any realistic value; it only bounds the render loop), `toneMs`, `stepHz` and `baseHz` are positive finite numbers, `gapMs` and `fadeMs` are finite and not negative (0 is valid: no gap; a fade of 0 still keeps one sample) and `amplitude` is finite and greater than 0 and at most 1 (zero or negative is silence or an inverted tone that no reader would find; samples must stay in [-1, 1]) and `minSnr` and `minPower` are finite and not negative. A positive amplitude so small that its power is below the plan's `minPower` (about 1e-4 for the shipped plans) is still accepted by the encoder and not found by the decoder: `minPower` is part of the plan, so choose the two together. Anything else is answered `bad-rate`, which therefore also covers an unusable tone plan.
+A plan is usable when `repeats` is an integer from 1 to an internal cap of 1000 (far above any realistic value; it only bounds the render loop), `toneMs`, `stepHz` and `baseHz` are positive finite numbers, `gapMs` and `fadeMs` are finite and not negative (0 is valid: no gap; a fade of 0 still keeps one sample) and `amplitude` is finite and greater than 0 and at most 1 (zero or negative is silence or an inverted tone that no reader would find; samples must stay in [-1, 1]) and `minSnr` and `minPower` are finite and not negative. A positive amplitude so small that its power is below the plan's `minPower` (about 1e-4 for the shipped plans) is still accepted by the encoder and not found by the decoder: `minPower` is part of the plan, so choose the two together. Anything else is answered `bad-rate`, which therefore also covers an unusable tone plan.
 
 The decoder (and the browser layer's `readSamples`) takes at most `BROWSER_LIMITS.samplesMax` (1_048_576)
 samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` and
@@ -112,7 +112,7 @@ Two devices open a WebRTC data channel by exchanging two texts. The caller makes
 takes it and makes an **answer text**, the caller takes that: `<appId>-direct:1.<role>.<session>.<base64url
 of the SDP>`. The session is 16 hex characters the caller draws; the answer repeats it, and an answer of another
 session is refused. All ICE candidates are inside (no trickle), so each side waits until its candidates are
-gathered (`gatherWaitMs`, 5 s) and then takes the description as it is; a description with no candidate at all
+gathered (`gatherWaitMs`, 5 s; when the caller does not set it and `handshake.setupMs` is 5 s or less, the default is one millisecond below `setupMs`; a `gatherWaitMs` set explicitly must stay below `setupMs`) and then takes the description as it is; a description with no candidate at all
 is a failure. The texts travel by any means (QR codes, a relay, a message).
 
 `readSdp` accepts a description only if it is printable ASCII with CRLF line ends, within the limits, starts

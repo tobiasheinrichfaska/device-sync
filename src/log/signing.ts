@@ -30,6 +30,9 @@ export type Verdict = 'checked' | 'pending' | 'false';
  *   without a culprit (see `proveEquivocation`).
  * - `bad-prev`: the hash chain is not spelled right: no `prev` after the first change, or one on
  *   the first.
+ * - `bad-clock`: the change's clock is not above the clock of the same device's previous number
+ *   (an honest device takes `max seen + 1`, so its clocks rise with its numbers; a pair that does not
+ *   would make the replica's winners depend on how much of the log is kept).
  * - the others name the rule that failed: `unsigned`, `bad-check`, `bad-signature`,
  *   `unknown-member` (a member of the change that the signature does not cover; an erased change
  *   may only have device, seq, clock, collection, id, kind, check, prev and sig), `not-allowed`
@@ -41,6 +44,7 @@ export type Reason =
   | 'bad-check'
   | 'bad-signature'
   | 'bad-prev'
+  | 'bad-clock'
   | 'unknown-member'
   | 'not-allowed'
   | 'delete-not-allowed'
@@ -321,6 +325,8 @@ export interface SeenChange {
   /** Its link (`changeLink`): what its successor's `prev` must name. */
   readonly link: string;
   readonly prev: string | undefined;
+  /** Its clock: a device's clock rises with its number (`bad-clock`). */
+  readonly clock?: number;
 }
 
 interface Judged extends Judgement {
@@ -420,6 +426,7 @@ async function judgeOne(
   const before = change.seq > 1 ? held.get(`${change.device}#${change.seq - 1}`) : undefined;
   const beforeLink = before && changeLink(before);
   if (beforeLink !== undefined && beforeLink !== change.prev) return no('equivocation');
+  if (before !== undefined && change.clock <= before.clock) return no('bad-clock');
   if (
     change.kind === 'delete' &&
     (context.allowFinalDelete
@@ -494,7 +501,9 @@ async function judgeEach(
     if (lower !== undefined && lower.link !== change.prev) return no('equivocation');
     const upper = seen.get(`${change.device}#${change.seq + 1}`);
     if (upper?.prev !== undefined && upper.prev !== link) return no('equivocation');
-    seen.set(idOf(change), { text: j.text, link, prev: change.prev });
+    if (lower?.clock !== undefined && change.clock <= lower.clock) return no('bad-clock');
+    if (upper?.clock !== undefined && upper.clock <= change.clock) return no('bad-clock');
+    seen.set(idOf(change), { text: j.text, link, prev: change.prev, clock: change.clock });
     return j;
   });
 }

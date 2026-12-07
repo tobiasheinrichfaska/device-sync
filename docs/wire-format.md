@@ -238,7 +238,13 @@ for that change), the first rule that applies decides. Every `false` carries a r
     different signed text (head or check value): `false`, `equivocation` (two changes of one author
     are in hand and both verified under its key: this is a proof); the same when its `prev` is not
     the link of the predecessor (`device#seq-1`) the log or the batch holds, or the batch holds a
-    successor whose `prev` names another change;
+    successor whose `prev` names another change; and a change whose `clock` is not above the clock of
+    its predecessor (`device#seq-1`, held or earlier in the batch, or a successor already in the batch
+    whose clock is not above its own) is `false`, `bad-clock` (an honest device takes `max seen + 1`, so
+    its clocks rise with its numbers; without the rule the winner of a field would depend on how much
+    of the log a replica keeps, and a caught-up replica could end with another value than a full one;
+    a snapshot with retained changes of one device whose clocks do not rise is unreadable, and a stored
+    replica of that kind is not read, `bad-clock`);
 11. a `delete` and the app's `allowFinalDelete(author, change, state)` does not say yes (it is
     **missing by default**, so a final deletion is judged `false`, `delete-not-allowed`: it is
     irreversible, the id is dead for ever, and every member's signature makes one valid);
@@ -316,6 +322,8 @@ app's `mayWrite`.
   honest devices removed and an attacker could block all synchronisation with a forged tip.
 - `bad-prev`: a change that is not spelled right (no chain link after the first change); a sender that
   follows the format never produces it.
+- `bad-clock`: the change's clock is not above the clock of the same device's previous number; a sender
+  that follows the format never produces it.
 - `delete-not-allowed`: pass `allowFinalDelete` if the app has final deletions at all.
 - the others name the rule that failed.
 

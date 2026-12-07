@@ -234,6 +234,8 @@ export interface MicrophoneSourceOptions {
   readonly mediaDevices: MediaDevicesLike | undefined;
   /** Connects the stream to an audio graph; `emit` takes buffers of samples; returns the undo. */
   readonly attach: Attach<{ samples: Float32Array; sampleRate: number }>;
+  /** Told when the `onSamples` handler threw (`handler-failed`); the throw never reaches the audio graph. The callback itself is also contained. */
+  readonly onProblem?: (code: 'handler-failed') => void;
 }
 
 export function microphoneSource(o: MicrophoneSourceOptions): AudioSource {
@@ -246,7 +248,16 @@ export function microphoneSource(o: MicrophoneSourceOptions): AudioSource {
     start: (onSamples) =>
       inner.start((b) => {
         const s = readSamples(b?.samples, b?.sampleRate);
-        if (s) onSamples(s, b.sampleRate);
+        if (!s) return;
+        try {
+          onSamples(s, b.sampleRate);
+        } catch {
+          try {
+            o.onProblem?.('handler-failed');
+          } catch {
+            // a throwing report is contained as well
+          }
+        }
       }),
     stop: inner.stop,
   };

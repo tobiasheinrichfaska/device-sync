@@ -260,11 +260,21 @@ describe('removal and rotation', () => {
     const forC = await acceptGrant({
       appId: APP,
       own: w.own(c!),
-      trust: await w.trustOf(c!),
+      trust: await w.trustOf(c!, 0),
       state: stateC,
       file: r.grants[0]!.file,
     });
     expect(forC).toEqual({ ok: false, reason: 'wrong-recipient' });
+    // a device that knows of its own removal takes no grant at all
+    expect(
+      await acceptGrant({
+        appId: APP,
+        own: w.own(c!),
+        trust: await w.trustOf(c!),
+        state: stateC,
+        file: r.grants[0]!.file,
+      }),
+    ).toEqual({ ok: false, reason: 'self-removed' });
     // B, who knows the removal, refuses a grant C makes later
     const evil = await rotateGroup({
       appId: APP,

@@ -24,7 +24,8 @@ Functions (names as exported from the package; the internal module `lock/state` 
 
 The state names the one `source` whose contacts move the deadline. A contact from another source is only
 noted (`others`, at most 7 names, information only), so a server lock is never advanced by a time a peer
-claims. For kind `remote` the state keeps the server's time `at` next to the device clock reading `local` of
+claims: a contact from another source without an explicit device-clock reading `local` (which then defaults to the
+claimed time) takes no clock reading at all, only with `local` given is the device clock guard (`lockObserve`) run. For kind `remote` the state keeps the server's time `at` next to the device clock reading `local` of
 that contact; elapsed time is always measured on the device clock from `local` (offline there is nothing
 else), and a server time lower than the last one is refused (`time-went-back`: an old answer replayed). An
 answer whose server time EQUALS the last counted one is the same answer again: it is not refused but does not

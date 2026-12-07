@@ -37,6 +37,7 @@ const REFUSALS: Record<GroupRefusal, true> = {
   'author-removed': true,
   'not-in-audience': true,
   'bad-recipient': true,
+  'too-large': true,
   'no-key': true,
   'below-floor': true,
   'epoch-jump': true,

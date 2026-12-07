@@ -16,7 +16,7 @@ const CASES: readonly { docFile: string; srcFile: string; codes: readonly string
   {
     docFile: 'wire-format.md',
     srcFile: 'log/signing.ts',
-    codes: ['session-changes', 'session-chars'],
+    codes: ['session-changes', 'session-chars', 'bad-clock'],
   },
   {
     docFile: 'wire-format.md',

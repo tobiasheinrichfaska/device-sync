@@ -292,6 +292,12 @@ function readSnapshot(raw: unknown, options: ParseOptions): Snapshot | undefined
     const before = at.get(`${change.device}#${change.seq - 1}`);
     if (before && changeLink(before) !== change.prev) return undefined;
   }
+  // A device's clock rises with its number: retained changes of one device (sorted by number) too.
+  for (let i = 1; i < changes.length; i++) {
+    const a = changes[i - 1] as Change;
+    const b = changes[i] as Change;
+    if (a.device === b.device && b.clock <= a.clock) return undefined;
+  }
   // The tail of every device is there: its link is what the next change of that device chains to.
   for (const [device, seq] of Object.entries(vector)) {
     if (seq >= 1 && !at.has(`${device}#${seq}`)) return undefined;
