@@ -674,5 +674,8 @@ Reasons that appear as the detail of a code above or as a result of a helper, no
 | `conflicting-duplicate` | `FrameAssembler` refusal                   | a part that was already held arrives again with other bytes (an identical repeat is only a duplicate)             |
 | `too-many-senders`      | `FrameAssembler` refusal                   | a new sender while `maxSenders` senders are already held                                                          |
 | `bad-app`               | `splitPayload`                             | the app id gives no frame marker                                                                                  |
+| `bad-id`                | `splitPayload`                             | the transfer id is not 16 lower-case hex digits                                                                   |
+| `empty`                 | `splitPayload`                             | the payload is empty or not a `Uint8Array`                                                                        |
+| `too-large`             | `splitPayload`                             | the payload is over `maxPayloadBytes`, or would need more than `maxParts` parts                                   |
 | `not-removed`           | `removalNotice`                            | the removal of the target does not count in this replica (or the target is this device): no notice can be made    |
 | `stale-snapshot`        | wire packet kind, noted as `stale-round`   | a snapshot message for a round or set this device is no longer waiting for; dropped before the snapshot is parsed |
