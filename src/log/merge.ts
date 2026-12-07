@@ -43,6 +43,8 @@ interface Queue {
  * `set` or `delete`) blocks only its own author's later changes.
  */
 export function merge(replica: Replica, incoming: readonly Change[]): MergeResult {
+  // not a list: no changes (never a throw)
+  if (!isList(incoming)) return { replica, applied: 0, held: [] };
   const vector = copyDict(replica.vector);
   const log: Change[] = [...replica.log];
   let notices: Notice[] = [...replica.notices];
@@ -317,15 +319,38 @@ export function redacted(change: Change): Change {
   };
 }
 
+function isList(v: unknown): boolean {
+  try {
+    return Array.isArray(v);
+  } catch {
+    return false; // a revoked proxy
+  }
+}
+
 const keyOf = (change: Change): string => `${change.device}#${change.seq}`;
 
 function unique(changes: readonly Change[]): Change[] {
   const byKey = new Map<string, Change>();
-  for (const change of changes) {
-    const key = keyOf(change);
-    if (!byKey.has(key)) byKey.set(key, change);
+  try {
+    collect(changes, byKey);
+  } catch {
+    return []; // a list that throws while it is read (a hostile proxy)
   }
   return [...byKey.values()];
+}
+
+function collect(changes: readonly Change[], byKey: Map<string, Change>): void {
+  for (const change of changes) {
+    // an entry that is no change (or a hostile object) is skipped, in the same pass
+    if (typeof change !== 'object' || change === null) continue;
+    let key: string;
+    try {
+      key = keyOf(change);
+    } catch {
+      continue;
+    }
+    if (!byKey.has(key)) byKey.set(key, change);
+  }
 }
 
 export function byDeviceThenSeq(a: Change, b: Change): number {

@@ -13,7 +13,7 @@ import {
   addKey,
   dropRemovedSigners,
   highestEpoch,
-  preferredKey,
+  preferredKeyFor,
   type AddRefusal,
 } from './state.ts';
 import {
@@ -203,6 +203,8 @@ export interface RotateParams {
   readonly limits?: Partial<GroupLimits>;
 }
 
+const FULL: readonly string[] = ['too-many-keys', 'epoch-full', 'epoch-jump'];
+
 export interface RotateResult {
   readonly epoch: number;
   readonly kid: string;
@@ -226,10 +228,9 @@ export async function rotateGroup(
   if (trust.selfRemoved === true || trust.removed.includes(own.device)) {
     return { ok: false, reason: 'self-removed' };
   }
-  // A full state is not blocked by keys that only removed devices delivered (a compromised signer's planted
-  // epochs): they go first. Nothing else is dropped, so data under an honest removed device's key stays readable.
-  if (state.keys.length >= lim.maxKeys) state = dropRemovedSigners(state, trust);
-  const epoch = highestEpoch(state) + 1;
+  // The next epoch continues from the preferred key (keys only removed devices delivered do not count), so
+  // planted high epochs neither shadow it nor push the rotation towards the epoch cap.
+  const epoch = (preferredKeyFor(state, trust)?.epoch ?? highestEpoch(state)) + 1;
   if (epoch > MAX_EPOCH) return { ok: false, reason: 'epoch-exhausted' };
   const recipients = trust.trusted.filter(
     (d) => d.device !== own.device && !trust.removed.includes(d.device),
@@ -253,7 +254,11 @@ export async function rotateGroup(
     audience,
     signers: [own.device],
   };
-  const added = addKey(state, record, lim);
+  let added = addKey(state, record, lim);
+  if (!added.ok && FULL.includes(added.reason)) {
+    // Last resort: a full state drops the keys that only removed devices delivered, nothing else.
+    added = addKey(dropRemovedSigners(state, trust), record, lim);
+  }
   if (!added.ok) {
     // The state is full: a rotation never evicts. The app must `pruneGroup` and try again.
     if (added.reason === 'too-many-keys' || added.reason === 'epoch-full') {
@@ -295,7 +300,7 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
   if (trust.selfRemoved === true || trust.removed.includes(own.device)) {
     return { ok: false, reason: 'self-removed' };
   }
-  const current = preferredKey(state);
+  const current = preferredKeyFor(state, trust);
   if (!current) return { ok: false, reason: 'no-key' };
   const targets = sortedIds(params.to);
   const recipients = targets.map((id) => trust.trusted.find((d) => d.device === id));
@@ -396,22 +401,12 @@ export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
     // The one authenticated identity of this grant: the signer (= the file's sender).
     signers: [opened.from],
   };
-  // A key that only removed devices delivered and that is above the incoming epoch would shadow a grant a
-  // trusted device made after dropping it (see `rotateGroup`); a full state drops them all to make room.
-  // A grant of a key already held changes nothing and must never evict anything (a replayed genuine
-  // old grant would otherwise delete held higher-epoch keys whose signers were removed later, and with
-  // them the data under those keys). Only a key that is new to this state may drop the planted ones above it.
-  const probe = addKey(state, key, lim);
-  const replay = probe.ok && probe.change === 'same';
-  if (!replay && !trust.removed.includes(own.device)) {
-    state = dropRemovedSigners(state, trust, grant.epoch + 1);
-  }
+  // Nothing held is deleted to make room unless the add would fail otherwise (full state, full epoch, epoch
+  // jump past planted keys): then, as the last resort, the keys only removed devices delivered go. Planted
+  // keys of a removed signer never shadow an honest key because the preferred key ignores them
+  // (`preferredKeyFor`); an honest device removed later keeps its keys readable. A replay changes nothing.
   let added = addKey(state, key, lim);
-  if (
-    !added.ok &&
-    (added.reason === 'too-many-keys' || added.reason === 'epoch-full') &&
-    !trust.removed.includes(own.device)
-  ) {
+  if (!added.ok && FULL.includes(added.reason) && !trust.removed.includes(own.device)) {
     added = addKey(dropRemovedSigners(state, trust), key, lim);
   }
   if (!added.ok) return added;
@@ -433,7 +428,7 @@ export interface RotationNeed {
  * the key to in secret.
  */
 export function needsRotation(state: GroupState, trust: GroupTrust): RotationNeed {
-  const current = preferredKey(state);
+  const current = preferredKeyFor(state, trust);
   if (!current) return { needed: true, missing: [], removedHolders: [] };
   const removedHolders = sortedIds(current.audience.filter((id) => trust.removed.includes(id)));
   const missing = sortedIds(
@@ -450,7 +445,7 @@ export function needsRotation(state: GroupState, trust: GroupTrust): RotationNee
  * at once; if that device is offline another may rotate anyway (concurrent rotations converge).
  */
 export function isRotationLead(state: GroupState, trust: GroupTrust, own: string): boolean {
-  const current = preferredKey(state);
+  const current = preferredKeyFor(state, trust);
   if (!current || trust.removed.includes(own)) return false;
   const holders = current.audience.filter(
     (id) =>

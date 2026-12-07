@@ -101,8 +101,12 @@ export function write(
   origin: Origin = {},
   options: ParseOptions = {},
 ): WriteResult {
-  if (typeof fields === 'object' && fields !== null && Object.keys(fields).length === 0) {
-    return { ok: false, reason: 'no-fields' };
+  try {
+    if (typeof fields === 'object' && fields !== null && Object.keys(fields).length === 0) {
+      return { ok: false, reason: 'no-fields' };
+    }
+  } catch {
+    return { ok: false, reason: 'invalid-value' }; // a proxy whose trap throws
   }
   const refused = precheck(replica, collection, id, origin, options);
   if (refused) return { ok: false, reason: refused };
@@ -277,6 +281,8 @@ export function undo(
 
 /** The changes a device with this stand lacks, in an order it can apply directly. */
 export function missingFor(replica: Replica, vector: VersionVector): Change[] {
+  // a stand that is no object is no stand (a peer that holds nothing is not assumed)
+  if (typeof vector !== 'object' || vector === null) return [];
   const servable = servableTo(replica, vector);
   return replica.log
     .filter((c) => c.seq > seen(vector, c.device) && servable(c))

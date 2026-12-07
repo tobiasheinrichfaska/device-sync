@@ -83,7 +83,9 @@ Per envelope, in this order:
    One false change drops the whole envelope: `bad-change` with the log's reason in `detail`. A refusal
    `not-allowed` may depend on the state another envelope of the same call brings (a right granted in it), so
    it waits first (`pending`, detail `not-allowed`) and is retried at the end of the call after the others are
-   merged; only if it is still refused it becomes `bad-change:not-allowed`. The same envelope twice in one call
+   merged. The retry repeats while it makes progress (state-refused envelopes are judged one by one against the
+   growing state, so a chain of grants taken in any order works; at most one pass per envelope in the call); only
+   an envelope still refused when a pass takes nothing becomes `bad-change:not-allowed`. The same envelope twice in one call
    is taken once (the second is `skipped`). A change that
    cannot be checked yet (`pending`) or a gap makes the envelope wait (`pending`, `held`);
 8. merged; the envelope is **taken** (`ChannelEntry`: id, day, channel, author, the author's stand, changes

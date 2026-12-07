@@ -373,6 +373,34 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
         rest = rest.filter((w) => w.stateRefused);
         continue;
       }
+      if (stateless.length === 0 && rest.length > 1) {
+        // Only state-refused envelopes are left: a right may be granted by one that is itself waiting on
+        // another (a chain). Judge them one by one against the growing state and merge what is accepted,
+        // until a whole pass makes no progress. At most one pass per envelope, so the work is bounded by
+        // (envelopes in the call) squared judgements of one envelope each.
+        let progress = true;
+        while (progress && rest.length > 0) {
+          progress = false;
+          for (const w of [...rest]) {
+            const cur = Object.hasOwn(replicas, channel)
+              ? (replicas[channel] as Replica)
+              : emptyReplica(own.device);
+            const news = w.changes.filter((c) => c.seq > seen(cur.vector, c.device));
+            const one = await judgeBatch(channel, cur, news);
+            if (one === undefined || one.rejected > 0 || one.pending.length > 0) continue;
+            const m = merge(cur, one.accepted);
+            if (m.held.length > 0) continue;
+            if (m.applied > 0) replicas[channel] = m.replica;
+            appliedTotal += m.applied;
+            const at = waiting.indexOf(w.problem);
+            if (at >= 0) waiting.splice(at, 1);
+            taken.push({ ...w.entry, applied: m.applied });
+            rest = rest.filter((x) => x !== w);
+            progress = true;
+          }
+        }
+        if (rest.length === 0) break;
+      }
       const replica = Object.hasOwn(replicas, channel)
         ? (replicas[channel] as Replica)
         : emptyReplica(own.device);

@@ -6,7 +6,7 @@ import { fromBase64url } from '../core/encoding.ts';
 import { marker } from '../core/markers.ts';
 import { SALT_BYTES, ZERO_IV, dataAad, dataInfo, messageKey } from './derive.ts';
 import { MAX_CONTEXT_CHARS, resolveGroupLimits, type GroupLimits } from './limits.ts';
-import { findKey, preferredKey } from './state.ts';
+import { findKey, preferredKey, preferredKeyFor } from './state.ts';
 import { dataText, parseData, type GroupKey, type GroupState } from './wire.ts';
 import type { RandomBytes } from './grant.ts';
 
@@ -26,6 +26,8 @@ export interface EncryptParams {
   readonly limits?: Partial<GroupLimits>;
   /** Which keys may encrypt new data (e.g. `k => !removed(k.author)`); default all. Decryption is unaffected. */
   readonly usable?: (key: GroupKey) => boolean;
+  /** With a trust view, keys that only removed devices delivered are never chosen (`preferredKeyFor`). */
+  readonly trust?: { readonly removed: readonly string[] };
 }
 
 /** An app id the marker accepts; checked first so the three functions below answer a code, never throw. */
@@ -57,7 +59,9 @@ export async function encryptGroup(params: EncryptParams): Promise<Encrypted> {
   if (plaintext.length > lim.maxPlaintextBytes) return { ok: false, reason: 'too-large' };
   let key: GroupKey | undefined;
   try {
-    key = preferredKey(state, params.usable);
+    key = params.trust
+      ? preferredKeyFor(state, params.trust, params.usable)
+      : preferredKey(state, params.usable);
   } catch {
     return { ok: false, reason: 'bad-input' };
   }

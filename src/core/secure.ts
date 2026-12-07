@@ -52,9 +52,13 @@ export function readBytes(text: unknown, min: number, max: number): Uint8Array |
 
 /** A plain data object (from JSON.parse): no array, no class instance. */
 export function isPlain(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value) as unknown;
-  return proto === Object.prototype || proto === null;
+  try {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value) as unknown;
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false; // a proxy whose trap throws
+  }
 }
 
 /** Exactly these members, in this order (own members only: `__proto__` is just an unknown key). */

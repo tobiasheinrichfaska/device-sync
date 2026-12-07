@@ -139,16 +139,7 @@ raises the `floor` and never drops the highest epoch. A grant below the floor is
 (`below-floor`), so a replayed old grant cannot bring a pruned key back. The package does not prune by
 itself: only the app knows when everything it keeps was re-encrypted under a newer epoch (the usual
 moment) or may be lost. `maxKeys` (64) bounds the state; a full state refuses new keys
-(`too-many-keys`) until the app prunes. A rotation into a full state first drops the keys that
-only removed devices delivered (`dropRemovedSigners(state, trust)`: every recorded signer of the key is
-removed; the claimed author is not asked; it may drop the highest epoch and keeps the floor), so one
-compromised signer that planted keys at high epochs (two per epoch, each up to `maxEpochJump` above the last)
-cannot make a full state block the rotation after its removal; only when that frees nothing does it answer
-`prune-first`: the app must `pruneGroup` and rotate again. `acceptGrant` does the same when the state is full,
-and drops such keys that sit above the incoming epoch (they would shadow a grant a trusted device made
-after dropping them) only for a key that is new to the state: a replayed grant of a key already held changes nothing and drops nothing. Nothing else is dropped without being asked, so data under an honest removed device's
-key stays readable; data readable only under a dropped planted key is lost (whoever planted it could read it
-anyway). An app may call `dropRemovedSigners` itself after a removal. A key (epoch, key id) is held
+(`too-many-keys`) until the app prunes. Retaining and preferring are separate: `acceptGrant` and `rotateGroup` never delete a held key unless the add would otherwise fail (`too-many-keys`, `epoch-full`, `epoch-jump`); only then, as the last resort, they drop the keys that only removed devices delivered (`dropRemovedSigners(state, trust)`: every recorded signer of the key is removed; the claimed author is not asked; it may drop the highest epoch and keeps the floor). The key new data goes under is chosen with a trust view (`preferredKeyFor(state, trust)`; `encryptGroup` takes `trust`; `needsRotation`, `isRotationLead`, `issueGrants` and the epoch `rotateGroup` continues from use it): the highest epoch among the keys that have at least one recorded signer who is not removed (all keys if none). A compromised signer that planted keys at high epochs (two per epoch, each up to `maxEpochJump` above the last) therefore neither shadows an honest key nor blocks a rotation after its removal, and a key an honest device delivered and that was removed later stays held and readable. The choice depends only on the keys held and the removed set, not on arrival order. Without `trust`, `encryptGroup` and `preferredKey` still take the highest epoch. A replayed grant changes nothing. Data readable only under a dropped planted key is lost (whoever planted it could read it anyway). An app may call `dropRemovedSigners` itself after a removal. A key (epoch, key id) is held
 as one entry only: a copy under another author (the author is the forwarder's claim) is merged into it, the
 author label becomes the lowest in UTF-8 order and the audiences and signers are united, so a
 forwarder cannot fill an epoch with invented authors (see rule 2 for what holds under attack).

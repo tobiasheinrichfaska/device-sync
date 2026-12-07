@@ -27,6 +27,18 @@ function swallowReturned(returned: unknown): void {
 }
 
 /**
+ * Runs a strict reader so that it never throws on a hostile in-process input (a Proxy whose trap
+ * throws, a throwing getter, a revoked proxy): the answer is `fallback` (default `undefined`).
+ */
+export function guarded<T, F = undefined>(run: () => T, fallback?: F): T | F {
+  try {
+    return run();
+  } catch {
+    return fallback as F;
+  }
+}
+
+/**
  * Fail-closed answer of an app hook that gates a decision: only exactly `true` allows. A throw, a
  * Promise or other thenable (its rejection is swallowed) and any other value refuse.
  */

@@ -100,13 +100,16 @@ function newestFirst<T>(items: readonly T[], dayOf: (item: T) => string): T[] {
 }
 
 /**
- * Trimming order: items dated today or earlier, newest first; then items dated after today, nearest
- * first. An item from a clock that ran ahead never evicts an item that is current.
+ * Trimming order: items dated up to `FUTURE_DAYS` after today (a peer in a timezone ahead) count as
+ * current and go with the older ones, newest first; only items dated further ahead come last, nearest
+ * first. A clock far ahead never evicts an item that is current.
  */
 function trimOrder(items: readonly Envelope[], today: string): Envelope[] {
+  const dn = dayNumbers();
+  const limit = dn(today) + FUTURE_DAYS;
   const current: Envelope[] = [];
   const ahead: Envelope[] = [];
-  for (const e of items) (e.day > today ? ahead : current).push(e);
+  for (const e of items) (dn(e.day) > limit ? ahead : current).push(e);
   return [...newestFirst(current, (e) => e.day), ...newestFirst(ahead, (e) => e.day).reverse()];
 }
 

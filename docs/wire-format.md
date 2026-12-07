@@ -1081,7 +1081,7 @@ text with `node:crypto` (`tests/core/envelope-reference.ts`). The common rules o
 (primitives, length-prefixed fields, device ids, points, one spelling, refusals are codes) hold here too.
 
 The envelope's own markers (`envelope`, `envid`, `envsig`, the header, slot and commitment texts) carry the
-version `:3` since the key commitment `kc` was added (`ENVELOPE_VERSION`; the content's additional data was widened by the slot digest while the version stayed `:3`, at 0.0.0 before any release: an envelope made with the header alone as additional data is `damaged`); the markers of the mailbox and the
+version `:3` since the key commitment `kc` was added (`ENVELOPE_VERSION`; the content's additional data was widened by the slot digest while the version stayed `:3`, at 0.0.0 before any release: an envelope sealed before that change, with the header alone as additional data, is unreadable and answers `damaged` although its marker says `:3`; nothing was released, so there is no migration); the markers of the mailbox and the
 exchange (`post`, `postday`, `postbox`, `poststand`) stay at `:2`. An envelope of version 2 is not an envelope.
 
 ## Envelope

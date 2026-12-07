@@ -242,3 +242,44 @@ describe('audit: blockAndNote with a today that is no day', () => {
     expect(planFromReports([], [{ device: dev, since: '2026-01-01' }], '')).toEqual([]);
   });
 });
+
+describe('wave 36: signer-failed counts per call; ask is copied and strict', () => {
+  it('retried attempts of one call count once: four calls of 3 attempts stay retry, the fifth is fatal', async () => {
+    const base = await newSigner();
+    let fail = true;
+    const signer = {
+      publicKey: base.signer.publicKey,
+      sign: (d: Uint8Array): unknown =>
+        fail ? Promise.reject(new Error('lost')) : base.signer.sign(d),
+    };
+    const h = await enrolled({ signer, maxAttempts: 3, sleep: () => Promise.resolve() });
+    for (let i = 0; i < 4; i++) {
+      expect(await h.client.ping()).toMatchObject({ kind: 'signer-failed', class: 'retry' });
+    }
+    expect(await h.client.ping()).toMatchObject({ kind: 'signer-failed', class: 'fatal' });
+    fail = false;
+    expect((await h.client.ping()).ok).toBe(true);
+    fail = true;
+    expect(await h.client.ping()).toMatchObject({ class: 'retry' });
+  });
+
+  it('a sparse ask and a hostile ask are bad-argument, never a throw', async () => {
+    const h = await enrolled({});
+    const sparse = new Array(1) as string[];
+    const hostile = [0].map(() => 'x');
+    Object.defineProperty(hostile, 0, {
+      get() {
+        throw new Error('boom');
+      },
+    });
+    const proxied = new Proxy(['geraet-' + '1'.repeat(32)], {
+      get() {
+        throw new Error('boom');
+      },
+    });
+    for (const ask of [sparse, hostile, proxied, [null as never]]) {
+      expect(await h.client.collect({ ask })).toMatchObject({ ok: false, kind: 'bad-argument' });
+      expect(await h.client.collectAll({ ask })).toMatchObject({ ok: false, kind: 'bad-argument' });
+    }
+  });
+});

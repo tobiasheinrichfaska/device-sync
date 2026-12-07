@@ -1,3 +1,4 @@
+import { guarded } from '../core/hook.ts';
 import { resolveValidators } from './ids.ts';
 import type { Introduction, KnownDevice, Validators } from './types.ts';
 import { isPlain, parseIntroduction } from './wire.ts';
@@ -83,24 +84,33 @@ export function noteRelayId(
 
 /** The stored list, strictly read: a damaged entry is dropped, never trusted. */
 export function parseKnownList(raw: unknown, validators?: Partial<Validators>): KnownDevice[] {
+  return guarded(() => knownListOf(raw, validators), []);
+}
+
+function knownListOf(raw: unknown, validators?: Partial<Validators>): KnownDevice[] {
   if (!Array.isArray(raw)) return [];
   const valid = resolveValidators(validators);
-  return raw.flatMap((entry: unknown): KnownDevice[] => {
-    const intro = parseIntroduction(entry, valid);
-    if (!intro || !isPlain(entry)) return [];
-    const { role, since, checkCode, relayId } = entry;
-    if (role !== undefined && !(typeof role === 'string' && valid.role(role))) return [];
-    if (typeof since !== 'string' || !DATE.test(since)) return [];
-    if (typeof checkCode !== 'string' || !CHECK_CODE.test(checkCode)) return [];
-    // a broken relay id is left out alone (the entry stays)
-    return [
-      {
-        ...intro,
-        ...(typeof role === 'string' ? { role } : {}),
-        since,
-        checkCode,
-        ...(typeof relayId === 'string' && valid.relayId(relayId) ? { relayId } : {}),
-      },
-    ];
-  });
+  // an entry that throws is dropped alone
+  return raw.flatMap((entry: unknown): KnownDevice[] =>
+    guarded(() => knownEntryOf(entry, valid), []),
+  );
+}
+
+function knownEntryOf(entry: unknown, valid: Validators): KnownDevice[] {
+  const intro = parseIntroduction(entry, valid);
+  if (!intro || !isPlain(entry)) return [];
+  const { role, since, checkCode, relayId } = entry;
+  if (role !== undefined && !(typeof role === 'string' && valid.role(role))) return [];
+  if (typeof since !== 'string' || !DATE.test(since)) return [];
+  if (typeof checkCode !== 'string' || !CHECK_CODE.test(checkCode)) return [];
+  // a broken relay id is left out alone (the entry stays)
+  return [
+    {
+      ...intro,
+      ...(typeof role === 'string' ? { role } : {}),
+      since,
+      checkCode,
+      ...(typeof relayId === 'string' && valid.relayId(relayId) ? { relayId } : {}),
+    },
+  ];
 }

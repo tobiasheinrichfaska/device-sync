@@ -97,7 +97,7 @@ to the code (`tests/docs.test.ts`, `tests/core/docs-session.test.ts`, `tests/pos
   authentication is implicit (only the holders of both static secrets derive the keys); forward secrecy
   against a later leak of both static keys; key-compromise-impersonation resistance through the crossed
   terms; reflection impossible (different keys per direction); one ephemeral pair opens one session.
-- **Code.** `src/core/session.ts` (`openSession`, `createHello`, `nonceFor`, `usedEphemerals`), shared
+- **Code.** `src/core/session.ts` (`openSession`, `createHello`, `nonceFor`, `claimEphemeral`/`releaseEphemeral`/`forgetUsedEphemerals` in `src/core/ephemerals.ts`), shared
   primitives and strict readers in `src/core/secure.ts`, keys and point checks in `src/core/keys.ts`.
 - **Docs.** `docs/wire-format.md`, "Wire format: end-to-end layer", sections "Key derivation" and
   "What the session protects, and what it does not".

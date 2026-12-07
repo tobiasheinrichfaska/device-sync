@@ -68,6 +68,8 @@ export function toneHz(plan: TonePlan, tone: number): number {
 
 /** The rate must be an integer in 8000..192000 Hz and the top tone below 0.45 of it (room for the filter). */
 export function rateFits(plan: TonePlan, sampleRate: unknown): sampleRate is number {
+  // a plan that is not an object (a hostile or missing argument) fits no rate: `bad-rate`, never a throw
+  if (typeof plan !== 'object' || plan === null) return false;
   return (
     Number.isInteger(sampleRate) &&
     (sampleRate as number) >= 8_000 &&

@@ -48,6 +48,27 @@ export function preferredKey(
   return best;
 }
 
+/**
+ * The key new data is encrypted under, seen through a trust view: `preferredKey` over the keys that have at
+ * least one recorded signer who is not removed (or no recorded signer at all); when there is none, over all
+ * keys. Keys that only removed devices delivered stay held (old data under them stays readable) but are
+ * never preferred, so a compromised signer's planted high-epoch keys cannot shadow an honest key. Depends
+ * only on the keys held and the removed set, never on arrival order.
+ */
+export function preferredKeyFor(
+  state: GroupState,
+  trust: { readonly removed: readonly string[] },
+  usable?: (key: GroupKey) => boolean,
+): GroupKey | undefined {
+  const gone = new Set<string>(Array.isArray(trust?.removed) ? trust.removed : []);
+  const kept = state.keys.filter((k) => {
+    const sg = k.signers ?? [];
+    return sg.length === 0 || sg.some((id) => !gone.has(id));
+  });
+  const pool = kept.length > 0 ? { ...state, keys: kept } : state;
+  return preferredKey(pool, usable);
+}
+
 /** The key with this epoch and key id, or undefined. */
 export const findKey = (state: GroupState, epoch: number, kid: string): GroupKey | undefined =>
   state.keys.find((k) => k.epoch === epoch && k.kid === kid);

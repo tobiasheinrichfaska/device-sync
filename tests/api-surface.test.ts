@@ -321,6 +321,7 @@ const ENTRY = [
   'postStart',
   'postStep',
   'preferredKey',
+  'preferredKeyFor',
   'proofText',
   'proveEquivocation',
   'pruneGroup',

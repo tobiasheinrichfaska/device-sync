@@ -9,6 +9,7 @@ const CHUNK = 0x6000; // multiple of 3 and of 4, well below the argument limit o
 
 /** Unpadded base64url (RFC 4648 section 5). Table driven, linear, no `btoa`: fast for tens of megabytes. */
 export function base64url(bytes: Uint8Array): string {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('base64url: a Uint8Array is required');
   const parts: string[] = [];
   const codes = new Array<number>(Math.min(bytes.length, CHUNK) * 2);
   for (let start = 0; start < bytes.length; start += CHUNK) {

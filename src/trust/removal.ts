@@ -11,6 +11,7 @@
 // by the log's parser, only signed `set` writes to the device list, ascending by device and number, no
 // repeat, at most `REMOVAL_LIMITS.maxChanges`, at most `maxBytes` bytes; the text is exactly what
 // `JSON.stringify` writes. Errors are codes, never sentences.
+import { guarded } from '../core/hook.ts';
 import { hasDuplicateKeys } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
@@ -136,6 +137,14 @@ export function readRemovalNotice(
   appId: string,
   bytes: unknown,
   options: RemovalReadOptions = {},
+): readonly Change[] | undefined {
+  return guarded(() => removalNoticeOf(appId, bytes, options));
+}
+
+function removalNoticeOf(
+  appId: string,
+  bytes: unknown,
+  options: RemovalReadOptions,
 ): readonly Change[] | undefined {
   if (!(bytes instanceof Uint8Array) || bytes.length > REMOVAL_LIMITS.maxBytes) return undefined;
   if (!looksLikeRemovalNotice(appId, bytes)) return undefined;

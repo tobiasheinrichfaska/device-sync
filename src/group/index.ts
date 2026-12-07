@@ -7,6 +7,7 @@ export {
   findKey as findGroupKey,
   highestEpoch,
   preferredKey,
+  preferredKeyFor,
   pruneGroup,
   readGroupState,
   storeGroupState,

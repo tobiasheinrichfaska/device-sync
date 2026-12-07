@@ -12,6 +12,7 @@ import {
   issueGrants,
   needsRotation,
   preferredKey,
+  preferredKeyFor,
   rotateGroup,
   type GroupState,
   type IssuedGrant,
@@ -89,7 +90,9 @@ async function run(seed: number): Promise<{ epochs: number; concurrent: number }
         seen.set(d.id, Math.max(seen.get(d.id)!, Math.floor(next() * w.versions.length)));
     }
     const rotators = new Set<string>();
-    const holders = w.devs.filter((d) => preferredKey(states.get(d.id)!));
+    const tv = new Map<string, any>();
+    for (const d of w.devs) tv.set(d.id, await trust(d.id));
+    const holders = w.devs.filter((d) => preferredKeyFor(states.get(d.id)!, tv.get(d.id)));
     for (let i = Math.floor(next() * 3); i > 0 && holders.length > 0; i -= 1)
       rotators.add(pick(holders).id);
     if (rotators.size > 1) concurrent += 1;
@@ -98,7 +101,13 @@ async function run(seed: number): Promise<{ epochs: number; concurrent: number }
     const writer = pick(holders);
     const state = states.get(writer.id)!;
     const plain = `m${round}-${writer.id.slice(-3)}`;
-    const enc = await encryptGroup({ appId: APP, state, plaintext: text(plain), random: rnd });
+    const enc = await encryptGroup({
+      appId: APP,
+      state,
+      plaintext: text(plain),
+      random: rnd,
+      trust: tv.get(writer.id),
+    });
     if (enc.ok)
       messages.push({ text: enc.text, by: writer.id, epoch: enc.epoch, kid: enc.kid, plain });
   }
@@ -114,7 +123,9 @@ async function run(seed: number): Promise<{ epochs: number; concurrent: number }
     await deliverSome(1, true);
     const members = await active();
     let acted = false;
-    const preferred = members.map((d) => ({ d, k: preferredKey(states.get(d.id)!) }));
+    const preferred: { d: (typeof members)[number]; k: ReturnType<typeof preferredKey> }[] = [];
+    for (const d of members)
+      preferred.push({ d, k: preferredKeyFor(states.get(d.id)!, await trust(d.id)) });
     const best = preferred
       .map((p) => p.k)
       .filter((k) => k !== undefined)
@@ -156,9 +167,10 @@ async function run(seed: number): Promise<{ epochs: number; concurrent: number }
   // the properties
   const members = await active();
   const finalTrust = await trust(w.admin.id);
-  const kids = new Set(members.map((d) => preferredKey(states.get(d.id)!)?.kid));
+  const kids = new Set<string | undefined>();
+  for (const d of members) kids.add(preferredKeyFor(states.get(d.id)!, await trust(d.id))?.kid);
   expect(kids.size, `seed ${seed}: one key chosen`).toBe(1);
-  const best = preferredKey(states.get(members[0]!.id)!)!;
+  const best = preferredKeyFor(states.get(members[0]!.id)!, await trust(members[0]!.id))!;
   for (const d of members) {
     const need = needsRotation(states.get(d.id)!, await trust(d.id));
     expect(need.removedHolders, `seed ${seed}: nobody removed holds the key`).toEqual([]);
@@ -170,6 +182,7 @@ async function run(seed: number): Promise<{ epochs: number; concurrent: number }
     state: states.get(members[0]!.id)!,
     plaintext: text('final'),
     random: rnd,
+    trust: await trust(members[0]!.id),
   });
   if (!after.ok) throw new Error();
   for (const d of w.devs) {

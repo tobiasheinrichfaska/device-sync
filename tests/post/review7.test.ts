@@ -54,4 +54,27 @@ describe('held items dated ahead', () => {
     const r = ok(addEnvelopes(APP, m, [fake(day(0))], day(0), { from: A, limits: lim }));
     expect(r.mailbox.items.map((e) => e.day).sort()).toEqual([day(0), day(10), day(20)]);
   });
+
+  it('items up to FUTURE_DAYS ahead (a peer in a timezone ahead) are current and beat old mail', () => {
+    const lim = { maxEnvelopes: 10 };
+    const old = Array.from({ length: 10 }, () => fake(day(-20)));
+    const m = ok(addEnvelopes(APP, EMPTY_MAILBOX, old, day(-20), { limits: lim })).mailbox;
+    const r = ok(
+      addEnvelopes(APP, m, [fake(day(1)), fake(day(1))], day(0), { from: A, limits: lim }),
+    );
+    expect(r.added).toHaveLength(2);
+    expect(r.mailbox.items.filter((e) => e.day === day(1))).toHaveLength(2);
+    expect(r.mailbox.items).toHaveLength(10);
+  });
+
+  it('items beyond FUTURE_DAYS still sort last', () => {
+    const lim = { maxEnvelopes: 3 };
+    const m = ok(
+      addEnvelopes(APP, EMPTY_MAILBOX, [fake(day(10)), fake(day(10)), fake(day(10))], day(10), {
+        limits: lim,
+      }),
+    ).mailbox;
+    const r = ok(addEnvelopes(APP, m, [fake(day(0))], day(0), { from: A, limits: lim }));
+    expect(r.mailbox.items.map((e) => e.day).sort()).toEqual([day(0), day(10), day(10)]);
+  });
 });

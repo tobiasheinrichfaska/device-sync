@@ -255,6 +255,32 @@ interface Spec<T> {
 const PROOF = /^n1\.[A-Za-z0-9_-]{1,400}\.[A-Za-z0-9_-]{86}$/;
 const INVITATION =
   /^e1\.[a-z][a-z0-9]{1,15}\.[1-9][0-9]{0,11}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
+/**
+ * Copies the `ask` list once: undefined for anything that is not a plain list of distinct device ids
+ * (sparse holes, non-strings, hostile getters or proxies included). An absent `ask` is the empty list.
+ */
+function copyAsk(opts: unknown): readonly string[] | undefined {
+  try {
+    if (opts === null || typeof opts !== 'object') return undefined;
+    const given: unknown = (opts as { ask?: unknown }).ask;
+    if (given === undefined) return [];
+    if (!Array.isArray(given)) return undefined;
+    const n = given.length;
+    if (n > RELAY_LIMITS.maxPresenceAsk) return undefined;
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < n; i++) {
+      const id: unknown = given[i];
+      if (typeof id !== 'string' || !RELAY_DEVICE_ID.test(id) || seen.has(id)) return undefined;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
 /** After this many `signer-failed` results in a row the kind becomes class `fatal` (a success resets the count). */
 const SIGNER_FAILURES_MAX = 5;
 /** The protocol revision this client speaks and announces. */
@@ -554,13 +580,12 @@ export class RelayClient {
   }
 
   /**
-   * `signer-failed` (class `retry`); after `SIGNER_FAILURES_MAX` in a row the same kind with class `fatal`
+   * `signer-failed` (class `retry`). Counting happens once per CALL in `call` (after its retry loop);
+   * after `SIGNER_FAILURES_MAX` failed calls in a row the same kind has class `fatal`
    * (a signer that never works is lost: callers and `poll` stop). The re-enrolment hook is never run for it.
    */
   private signerFailed(attempts: number): RelayFailure {
-    this.signerFailures += 1;
-    const f = local('signer-failed', attempts);
-    return this.signerFailures >= SIGNER_FAILURES_MAX ? { ...f, class: 'fatal' } : f;
+    return local('signer-failed', attempts);
   }
 
   /** The failure of a step that did not end well: what cut the call, or `otherwise`. */
@@ -966,6 +991,16 @@ export class RelayClient {
 
   /** The call with bounded retries, and one re-enrolment when the access is no use any more. */
   private async call<T>(spec: Spec<T>): Promise<RelayResult<T>> {
+    const r = await this.callOnce(spec);
+    // One failure per call, counted after the retry loop (a success of the signature resets it).
+    if (!r.ok && r.kind === 'signer-failed') {
+      this.signerFailures += 1;
+      if (this.signerFailures >= SIGNER_FAILURES_MAX) return { ...r, class: 'fatal' };
+    }
+    return r;
+  }
+
+  private async callOnce<T>(spec: Spec<T>): Promise<RelayResult<T>> {
     if (badSignal(spec)) return local('bad-argument');
     // One scope per public call: the awaited steps outside the request share one time budget.
     const scope = spec.scope ?? newScope(spec.signal);
@@ -1725,22 +1760,8 @@ export class RelayClient {
 
   /** `abholen`: collects once. Messages come in the order of dropping and are gone from the relay. */
   collect(opts: CollectOptions = {}): Promise<RelayResult<CollectAnswer>> {
-    const given: unknown = opts === null || typeof opts !== 'object' ? undefined : opts.ask;
-    if (
-      opts === null ||
-      typeof opts !== 'object' ||
-      (given !== undefined && !Array.isArray(given))
-    ) {
-      return Promise.resolve(local('bad-argument'));
-    }
-    const ask: readonly string[] = (given as readonly string[] | undefined) ?? [];
-    if (
-      ask.length > RELAY_LIMITS.maxPresenceAsk ||
-      new Set(ask).size !== ask.length ||
-      !ask.every((id) => typeof id === 'string' && RELAY_DEVICE_ID.test(id))
-    ) {
-      return Promise.resolve(local('bad-argument'));
-    }
+    const ask = copyAsk(opts);
+    if (ask === undefined) return Promise.resolve(local('bad-argument'));
     return this.call({
       endpoint: `v1/${ENDPOINTS.collect}`,
       method: 'POST',
@@ -1761,6 +1782,8 @@ export class RelayClient {
    */
   async collectAll(opts: CollectAllOptions = {}): Promise<RelayResult<CollectAllValue>> {
     if (opts === null || typeof opts !== 'object' || badSignal(opts)) return local('bad-argument');
+    const ask = copyAsk(opts);
+    if (ask === undefined) return local('bad-argument');
     const maxCalls = Math.floor(numberOption(opts.maxCalls, 10, 1, 1_000));
     const maxMessages = numberOption(opts.maxMessages, 500, 1, Number.MAX_SAFE_INTEGER);
     const maxBytes = numberOption(opts.maxBytes, 8 * 1_048_576, 1, Number.MAX_SAFE_INTEGER);
@@ -1771,7 +1794,9 @@ export class RelayClient {
     const note = <V extends object>(v: V): V | (V & { retried: true }) =>
       retried ? { ...v, retried: true as const } : v;
     for (let call = 1; call <= maxCalls; call += 1) {
-      const r = await this.collect(opts);
+      const r = await this.collect(
+        opts.signal === undefined ? { ask } : { ask, signal: opts.signal },
+      );
       if (!r.ok) {
         if (call === 1) return r;
         return { ok: true, value: note({ messages, present, more: true, interrupted: r }) };

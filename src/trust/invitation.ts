@@ -1,4 +1,4 @@
-import { allowsOnly, swallowThenable } from '../core/hook.ts';
+import { allowsOnly, guarded, swallowThenable } from '../core/hook.ts';
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
 import { resolveValidators } from './ids.ts';
 import type { DeviceEntry, Introduction, ProtocolOptions, Voucher } from './types.ts';
@@ -235,6 +235,14 @@ export function parseInvitation(o: ProtocolOptions, text: string): Invitation | 
 
 /** What the inviter keeps, strictly read and still valid at `now` (it ends at `until`). */
 export function parseOpenInvitation(
+  o: ProtocolOptions,
+  raw: unknown,
+  now: number,
+): OpenInvitation | undefined {
+  return guarded(() => openInvitationOf(o, raw, now));
+}
+
+function openInvitationOf(
   o: ProtocolOptions,
   raw: unknown,
   now: number,

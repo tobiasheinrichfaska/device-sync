@@ -342,3 +342,16 @@ describe('encoder output against the decoder limit (grid)', () => {
       }
   });
 });
+
+describe('tone: a plan that is not an object', () => {
+  it('is bad-rate, never a throw', () => {
+    for (const bad of [undefined, null, 5, 'x'] as unknown[]) {
+      const d = decodeToneMessage('app', new Float32Array(100), bad as never, 44100);
+      expect(d).toEqual({ ok: false, reason: 'bad-rate' });
+      expect(createToneListener('app', bad as never, 44100)).toEqual({
+        ok: false,
+        reason: 'bad-rate',
+      });
+    }
+  });
+});

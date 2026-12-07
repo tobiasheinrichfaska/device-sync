@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { base64url, fromBase64url, sha256Text } from '../../src/core/encoding.ts';
 
 describe('base64url', () => {
+  it('refuses anything that is not a Uint8Array', () => {
+    for (const bad of [[300], new Uint16Array(2), new Int8Array(2), 'abc', null, undefined, {}])
+      expect(() => base64url(bad as never)).toThrow(TypeError);
+    expect(base64url(Buffer.from([1, 2, 3]))).toBe('AQID');
+  });
+
   it('round-trips all 256 byte values and random lengths', () => {
     const all = Uint8Array.from({ length: 256 }, (_, i) => i);
     expect(fromBase64url(base64url(all))).toEqual(all);
