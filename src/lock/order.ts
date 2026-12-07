@@ -149,6 +149,10 @@ export async function applyLockOrder(
     ) {
       return { ok: false, reason: 'bad-input' };
     }
+    // A clock that is given but not a finite number would skip the `counter-ahead` check: refuse (fail closed).
+    if (p.now !== undefined && (typeof p.now !== 'number' || !Number.isFinite(p.now))) {
+      return { ok: false, reason: 'bad-input' };
+    }
     const o = readLockOrder(text, p.appId);
     if (o === undefined) return { ok: false, reason: 'not-an-order' };
     if (o.to !== p.self) return { ok: false, reason: 'wrong-device' };

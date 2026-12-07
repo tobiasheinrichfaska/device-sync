@@ -972,12 +972,16 @@ export class RelayClient {
     // window after the failure must not become the baseline that `saveCredentials()` overwrites.
     const before = await this.loadState();
     // A `forget()` that returned (or began) while the baseline was read: nothing is stored. No await
-    // lies between this check and the start of the write (`writeStore` calls `set` at once).
+    // lies between this check and the call of `writeStore` (which may itself wait for an earlier write
+    // in the queue); a `forget()` during the write is checked again in the catch below.
     if (this.forgets !== forgotten) return local('superseded', 1);
     try {
       await this.writeStore(() => this.o.store.set(writeStoredCredentials(r.value.creds)));
       this.unsaved = undefined;
     } catch {
+      // `forget()` ran while the write was pending: the person chose to forget, so the credentials
+      // are not kept in memory either (`hasUnsavedCredentials()` stays false).
+      if (this.forgets !== forgotten) return local('superseded', 1);
       // The relay has issued credentials (a proof or an invitation works once): keep them in memory
       // so the app can save them again (`saveCredentials()`); the device is not lost.
       const shown = before;

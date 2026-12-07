@@ -149,7 +149,9 @@ forwarder cannot fill an epoch with invented authors (see rule 2 for what holds 
 
 All texts are compact JSON, members in this order, strings as `JSON.stringify` writes them. A reader
 accepts exactly this spelling (it re-encodes what it read and compares), canonical unpadded base64url,
-and refuses everything else, never throws.
+and refuses everything else. Only the text or value argument is guarded this way (a refusal is a
+result, not an exception); the `appId` argument must be valid, and a wrong one throws `invalid appId`
+(`parseGrant`, `parseRequest`, `readGroupState`, `storeGroupState`, `readMailbox`).
 
 Grant payload (the plaintext of the encrypted file for one device; format version 3, signed):
 

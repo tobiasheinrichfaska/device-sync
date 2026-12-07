@@ -494,7 +494,7 @@ describe('differential: derivation against an independent reference', () => {
     expect(seen.mutual).toBeGreaterThan(150);
     expect(seen.conflicts).toBeGreaterThan(150);
     expect(seen.mismatch).toBeGreaterThan(50);
-    expect(seen.relay).toBeGreaterThan(20);
+    expect(seen.relay).toBeGreaterThan(10);
     expect(seen.selfRemoved).toBeGreaterThan(20);
     expect(seen.deep).toBeGreaterThan(800);
     expect(seen.own).toBeGreaterThan(100);

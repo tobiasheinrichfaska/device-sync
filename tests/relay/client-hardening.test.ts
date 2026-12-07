@@ -176,6 +176,35 @@ describe('nothing comes back after forget()', () => {
     expect(store.value).toBeUndefined();
     expect(client.hasUnsavedCredentials()).toBe(false);
   });
+
+  it('a store write that fails after forget() is superseded and keeps nothing in memory', async () => {
+    const server = serverFor();
+    let rejectSet: (e: Error) => void = () => undefined;
+    let setStarted = false;
+    let text: string | undefined;
+    const store: CredentialStore = {
+      get: () => text,
+      set: () => {
+        setStarted = true;
+        return new Promise<void>((_ok, no) => {
+          rejectSet = no;
+        });
+      },
+      remove: () => {
+        text = undefined;
+      },
+    };
+    const client = newClient(server, store, server.fetch);
+    const enrolment = client.enrol({ proof: await mintProof('alpha', server.now()) });
+    for (let i = 0; i < 200 && !setStarted; i += 1) await new Promise((r) => setTimeout(r, 1));
+    expect(setStarted).toBe(true);
+    const forgetting = client.forget();
+    rejectSet(new Error('quota'));
+    await forgetting;
+    expect(fail(await enrolment).kind).toBe('superseded');
+    expect(client.hasUnsavedCredentials()).toBe(false);
+    expect(await client.state()).toBe('none');
+  });
 });
 
 describe('the time limit does not depend on the fetch listening to its signal', () => {

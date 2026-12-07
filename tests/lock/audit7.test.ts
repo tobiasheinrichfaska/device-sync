@@ -85,4 +85,26 @@ describe('orders: the counter is bounded', () => {
     });
     expect(a).toMatchObject({ ok: false, reason: 'counter-ahead' });
   });
+  it('a clock that is not a finite number fails closed instead of skipping the ahead check', async () => {
+    const k = await operatorKeys();
+    const r = await signLockOrder({
+      appId: APP,
+      from: OP,
+      to: SELF,
+      op: 'lock',
+      n: 70_000_000_000_000, // below the hard ceiling 2^47, far ahead of any real clock
+      privateKey: k.signing.privateKey,
+    });
+    if (!r.ok) throw new Error(r.reason);
+    for (const now of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const a = await applyLockOrder(start(PEER), r.text, {
+        appId: APP,
+        self: SELF,
+        keys: () => k.signing.publicKey,
+        mayOperate: () => true,
+        now,
+      });
+      expect(a).toMatchObject({ ok: false, reason: 'bad-input' });
+    }
+  });
 });
