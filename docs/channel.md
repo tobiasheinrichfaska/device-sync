@@ -54,7 +54,9 @@ never rejected, and at the end of a call the waiting envelopes of one channel ar
 is taken in one call when all its envelopes are in hand (in any order); an envelope the joint judgement refuses
 stays waiting and is left out of the next try, so one forged envelope cannot hold back honest ones. A forged
 erased change with no deletion anywhere therefore waits until the mailbox drops it. Both stay in the mailbox
-and are tried again, so nothing is lost, but the app should not rely on final deletions in a channel.
+and are tried again, so nothing is lost, but the app should not rely on final deletions in a channel. A forged
+envelope that waits for ever costs up to 4 judging attempts per round (signatures are not cached across the
+attempts); the cost is bounded by the mailbox limits.
 
 ### `openChannel`
 

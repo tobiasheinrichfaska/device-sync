@@ -115,6 +115,11 @@ not work. Use one of:
   files and this repository's top-level documents.
 - **Git checkout:** `npm install github:tobiasheinrichfaska/device-sync` (or a local path) builds it on install.
 
+**Consuming the package:** it is ESM-only and resolves through `exports` (no CommonJS `require`, no `node10`
+module resolution: use `moduleResolution` `node16`, `nodenext` or `bundler`). The shipped `.d.ts` files use DOM
+types (`CryptoKey`, `SubtleCrypto`, ...): add `"dom"` to `lib` in your `tsconfig.json` (or an equivalent
+types package), or set `skipLibCheck`.
+
 The tarball does not contain the tests, so `tests/relay/reference-server.ts` (the in-memory relay the tests and the
 getting-started example stand in for) is in the repository checkout only. `device-sync/conformance` ships the runner
 and the case files to test your own relay server.

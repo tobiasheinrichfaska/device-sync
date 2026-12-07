@@ -28,6 +28,13 @@ import {
 import { domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
 
+/** A timer delay a runtime can honour: a finite number of 1 ms up to 2^31-1 ms, anything else is `fallback`. */
+function timerDelay(n: unknown, fallback: number): number {
+  return typeof n === 'number' && Number.isFinite(n)
+    ? Math.min(2_147_483_647, Math.max(1, n))
+    : fallback;
+}
+
 export interface EventTargetLike {
   addEventListener(type: string, listener: (event: unknown) => void): void;
   removeEventListener(type: string, listener: (event: unknown) => void): void;
@@ -184,7 +191,7 @@ export class DirectConnection {
     if (s.deadline !== undefined) {
       const clock = this.o.clock();
       // An unusable reading cannot say how long is left: look again in a second instead of spinning.
-      const ms = Number.isFinite(clock) ? Math.max(0, s.deadline - clock) : 1000;
+      const ms = Number.isFinite(clock) ? timerDelay(s.deadline - clock, 1000) : 1000;
       this.deadlineHandle = this.o.timers.set(
         () => this.step({ t: 'tick', now: this.o.clock() }),
         ms,
@@ -406,10 +413,13 @@ export class DirectConnection {
       return Promise.resolve(fail('closed'));
     return new Promise((resolve) => {
       const reader: Reader = { resolve, handle: undefined };
-      reader.handle = this.o.timers.set(() => {
-        this.readers = this.readers.filter((r) => r !== reader);
-        resolve(fail('timeout'));
-      }, ms);
+      reader.handle = this.o.timers.set(
+        () => {
+          this.readers = this.readers.filter((r) => r !== reader);
+          resolve(fail('timeout'));
+        },
+        timerDelay(ms, 1000),
+      );
       this.readers.push(reader);
     });
   }

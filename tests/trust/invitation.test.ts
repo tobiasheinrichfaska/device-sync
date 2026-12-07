@@ -596,3 +596,25 @@ describe('tamper sweep over the texts', () => {
     expect(taken).toBe(0);
   });
 });
+
+describe('checkReply own argument and readChanges input guards', () => {
+  it('an untyped caller passing a DeviceStatus as `own` is refused, not silently unchecked', async () => {
+    const { checkReply } = await import('../../src/trust/index.ts');
+    const r = await checkReply(
+      { voucher: {} } as never,
+      {} as never,
+      'a',
+      {} as never,
+      0,
+      {} as never,
+      undefined,
+      { trusted: true } as never,
+    );
+    expect(r).toEqual({ ok: false, reason: 'inviter-not-trusted' });
+  });
+  it('readChanges of a non-array reads nothing and does not throw', async () => {
+    const { readChanges, emptyReplica } = await import('../../src/log/index.ts');
+    const r = await readChanges(emptyReplica('n'), 'x' as never, {} as never);
+    expect(r).toMatchObject({ accepted: [], pending: [], rejected: 0, truncated: false });
+  });
+});

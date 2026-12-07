@@ -162,9 +162,21 @@ export function validOrigin(origin: Origin, limits: Limits): boolean {
  * answers anything but undefined or a short text refuses (fail closed): an unreadable answer is
  * the code `invalid-rule-answer`.
  */
+/** A hook that answered with a Promise (or other thenable) must not leave an unhandled rejection behind. */
+export function swallowThenable(answer: unknown): void {
+  try {
+    if (typeof (answer as { then?: unknown } | null)?.then === 'function') {
+      (answer as Promise<unknown>).then(undefined, () => undefined);
+    }
+  } catch {
+    // a hostile thenable: nothing more to do
+  }
+}
+
 export function ruleAnswer(rules: FieldRules, change: Change, state: Replica): string | undefined {
   try {
     const answer: unknown = rules(change, state);
+    swallowThenable(answer);
     if (answer === undefined) return undefined;
     return typeof answer === 'string' && answer.length >= 1 && answer.length <= 120
       ? answer

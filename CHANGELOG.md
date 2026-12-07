@@ -22,6 +22,14 @@ device-to-device sync technology. Layers:
 
 Anything built against an earlier checkout must be checked against these.
 
+- **`checkReply` last parameter:** it was the inviter's `status` (a `DeviceStatus`), it is now
+  `own: { selfRemoved: boolean }`. A TypeScript caller gets a compile error; an untyped JavaScript caller that
+  still passes a `DeviceStatus` is refused as `inviter-not-trusted` (it used to be silently not checked).
+- **Hooks and guards:** a rejected Promise from `allowFinalDelete`, `fieldRules` or a rights hook is
+  swallowed and refused as `invalid-rule-answer` (no unhandled rejection); `allowFinalDelete` that throws
+  refuses; `readChanges` of a non-array reads nothing; `recordLockContact` of an unusable state is
+  `not-a-state` and a malformed `info` is `bad-input`; camera polling and direct-connection timers clamp their
+  delays to 1 ms up to 2^31-1 ms.
 - **Invitations:** `checkReply` now requires the inviter's current entry and a voucher (`no-inviter`) and
   takes an `InvitationLedger` of used invitations (`already-used`, `invitationId`); it keeps no state.
 - **Hash chain:** the link behind `prev` and the `stand` tips is a hash of the whole signed head (was the

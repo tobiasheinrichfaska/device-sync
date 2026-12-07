@@ -226,6 +226,9 @@ console.log(titleOf(a), titleOf(b)); // both: Hello from the tablet
 console.log(listDevices(b.replica, TRUST).map((d) => d.name)); // the device list B holds
 ```
 
+Consumer setup: the package is ESM-only with `exports` (`moduleResolution` `node16`, `nodenext` or `bundler`),
+and its `.d.ts` files use DOM types (`CryptoKey`, `SubtleCrypto`): include `"dom"` in `lib` or set `skipLibCheck`.
+
 ## What to do next
 
 - Replace the stand-in relay by a `RelayClient` (`docs/relay-protocol.md`) and keep keys in the
@@ -234,7 +237,7 @@ console.log(listDevices(b.replica, TRUST).map((d) => d.name)); // the device lis
   A removing B leaves A with no peers, C and D never see the removal and the group key is rotated for
   nobody. First `addDevice` the downstream devices on the removing device (or remove from the lowest
   rank side) and check `Trust.removed` and the peers (`docs/sync.md`, "Removal notice").
-- `checkReply` takes the inviter's entry from `listDevices`, which is the RAW record. Pass the derived
-  `deviceStatus` of the inviter as the last argument, or a removed inviter is accepted.
+- `checkReply` takes the inviter's entry from `listDevices`, which is the RAW record. Pass `own`
+  (the derived `Trust`, or anything with a boolean `selfRemoved`) as the last argument, or a removed inviter is accepted.
 - Read `docs/sync.md` for the round, the report, removal and the mailbox exchange, and
   `docs/threat-model.md` for what is and is not protected.

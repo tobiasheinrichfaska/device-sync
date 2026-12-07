@@ -20,7 +20,7 @@
 //     copied once, when first touched): linear in the batch.
 import type { Change, Collection, DeviceId, Replica, StoredRecord } from './types.ts';
 import { apply, merge, mergeSparse } from './merge.ts';
-import { copyDict } from './validate.ts';
+import { copyDict, swallowThenable } from './validate.ts';
 
 /** The answer of a rights hook: `true` allows, `false` refuses, a text (1 to 120 characters) refuses with that code. */
 export type RightsAnswer = boolean | string;
@@ -61,6 +61,7 @@ const INVALID = 'invalid-rule-answer';
 function answerOf(call: () => unknown): { readonly ok: true } | { readonly detail?: string } {
   try {
     const answer = call();
+    swallowThenable(answer);
     if (answer === true) return { ok: true };
     if (answer === false) return {};
     if (typeof answer === 'string' && answer.length >= 1 && answer.length <= 120) {
@@ -163,6 +164,7 @@ export function checkRights(
       const f = rights.fieldRules;
       try {
         const answer: unknown = f(change, state, view);
+        swallowThenable(answer);
         if (answer !== undefined) {
           refuse(
             'field-rules',

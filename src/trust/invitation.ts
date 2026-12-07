@@ -384,6 +384,11 @@ export async function checkReply(
 ): Promise<ReplyCheck> {
   if (!open) return { ok: false, reason: 'no-invitation' };
   if (!inviter || !o.voucher) return { ok: false, reason: 'no-inviter' };
+  // `own` given but not `{ selfRemoved: boolean }` (an untyped caller still passing the old status):
+  // the inviter's standing was not checked, so refuse instead of skipping the check.
+  if (own !== undefined && (own === null || typeof own.selfRemoved !== 'boolean')) {
+    return { ok: false, reason: 'inviter-not-trusted' };
+  }
   if (own?.selfRemoved === true) {
     return { ok: false, reason: 'inviter-not-trusted' };
   }

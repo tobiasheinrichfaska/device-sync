@@ -169,7 +169,12 @@ export interface CameraSourceOptions {
 
 /** A camera that polls a frame reader. Frames that `readCameraFrame` refuses are dropped. */
 export function cameraSource(o: CameraSourceOptions): CameraSource {
-  const interval = Math.max(BROWSER_LIMITS.frameIntervalMinMs, Math.floor(o.intervalMs ?? 100));
+  const wanted =
+    typeof o.intervalMs === 'number' && Number.isFinite(o.intervalMs) ? o.intervalMs : 100;
+  const interval = Math.min(
+    2_147_483_647,
+    Math.max(BROWSER_LIMITS.frameIntervalMinMs, Math.floor(wanted)),
+  );
   const inner = streamSource<FrameLike>({
     mediaDevices: o.mediaDevices,
     constraints: { video: { facingMode: o.facingMode ?? 'environment' }, audio: false },

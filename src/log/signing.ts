@@ -5,7 +5,7 @@ import { LogCache } from './logCache.ts';
 import { merge } from './merge.ts';
 import { checkRights, type RightsOptions } from './rights.ts';
 import type { Change, DeviceId, FieldRules, Replica } from './types.ts';
-import { own, ruleAnswer } from './validate.ts';
+import { own, ruleAnswer, swallowThenable } from './validate.ts';
 import { seen as seenIn } from './vector.ts';
 
 /**
@@ -374,7 +374,7 @@ async function judgeOne(
   if (
     change.kind === 'delete' &&
     (context.allowFinalDelete
-      ? context.allowFinalDelete(change.device, change, context.state) !== true
+      ? !allowsFinalDelete(context.allowFinalDelete, change, context.state)
       : !context.rights?.allowFinalDelete)
   ) {
     return no('delete-not-allowed');
@@ -391,14 +391,8 @@ async function judgeOne(
     }
     if (threw) return no('not-allowed', 'invalid-rule-answer');
     if (answer !== true) {
-      if (typeof (answer as { then?: unknown } | null)?.then === 'function') {
-        // a rejected Promise must not surface as an unhandled rejection
-        try {
-          (answer as Promise<unknown>).then(undefined, () => undefined);
-        } catch {
-          // a hostile thenable: nothing more to do
-        }
-      }
+      // a rejected Promise must not surface as an unhandled rejection
+      swallowThenable(answer);
       if (answer === false) return no('not-allowed');
       const code =
         typeof answer === 'string' && answer.length >= 1 && answer.length <= 120
@@ -412,6 +406,21 @@ async function judgeOne(
     if (answer !== undefined) return no('field-rules', answer);
   }
   return { verdict: 'checked', text };
+}
+
+/** Only `true` allows; a throw, a Promise (its rejection is swallowed) or anything else refuses. */
+function allowsFinalDelete(
+  hook: (author: DeviceId, change: Change, state: Replica) => boolean,
+  change: Change,
+  state: Replica,
+): boolean {
+  try {
+    const answer: unknown = hook(change.device, change, state);
+    swallowThenable(answer);
+    return answer === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1033,6 +1042,8 @@ export async function readChanges(
   options: JudgeOptions,
   limits?: AdmitLimits,
 ): Promise<ReadResult> {
+  // Not an array (untyped caller): nothing to read, nothing taken, nothing thrown.
+  if (!Array.isArray(changes)) return refusedResult([]);
   const admission = await admit(replica, emptyJudging(), changes, options, limits);
   if (!admission.ok) return refusedResult(admission.rejections);
   return settle(replica, admission.judging, options, limits ? { limits } : {});

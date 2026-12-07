@@ -326,10 +326,11 @@ export function recordContact(
   local: number = at,
   info: ContactInfo = {},
 ): ContactResult {
+  if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   at = whole(at) as number;
   local = whole(local) as number;
+  if (typeof info !== 'object' || info === null) return { ok: false, reason: 'bad-input' };
   if (info.created !== undefined) info = { ...info, created: whole(info.created) as number };
-  if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   if (!isSourceName(source) || !isTime(at) || !isTime(local)) {
     return { ok: false, reason: 'bad-input' };
   }
