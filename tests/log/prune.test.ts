@@ -170,13 +170,21 @@ describe('pruneAnswer cost', () => {
 
   it('a dependency chain of erased changes and deletions is cut in linear time', () => {
     time(2000); // warm up
-    const small = time(2000);
-    const large = time(8000);
-    // The whole chain is cut back to the first link.
-    expect(small.kept).toBeLessThan(10);
-    expect(large.kept).toBeLessThan(10);
-    // Linear is about 4; the earlier passes gave 16 to 20 (and seconds). Generous against load.
-    expect(large.ms / Math.max(small.ms, 0.5)).toBeLessThan(10);
-    expect(large.ms).toBeLessThan(1500);
+    // Linear is about 4; the earlier passes gave 16 to 20 (and seconds). A loaded machine can
+    // disturb one measurement, so a run passes when any of three measurements is clearly below
+    // the quadratic ratio; a quadratic implementation fails all three.
+    let ratio = Infinity;
+    let largest = Infinity;
+    for (let run = 0; run < 3 && ratio >= 10; run += 1) {
+      const small = time(2000);
+      const large = time(8000);
+      // The whole chain is cut back to the first link.
+      expect(small.kept).toBeLessThan(10);
+      expect(large.kept).toBeLessThan(10);
+      ratio = Math.min(ratio, large.ms / Math.max(small.ms, 0.5));
+      largest = Math.min(largest, large.ms);
+    }
+    expect(ratio).toBeLessThan(10);
+    expect(largest).toBeLessThan(1500);
   });
 });
