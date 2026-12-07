@@ -629,6 +629,10 @@ passing fault: after 5 calls in a row of one client that END with `signer-failed
 its retry loop, so the attempts of one call count once; calls running at the same time count once together: a failed call counts only if it started after the last counted failure ended, so a burst of concurrent calls in one short fault is one failure; `poll` rounds are calls; reset by a signature that worked) the result keeps the kind `signer-failed` but has class `fatal`, so a caller and `poll` stop with it.
 The `reenrol` hook is still not run (it would burn a proof); the app must replace the signer or enrol again itself.
 
+**Other local kinds.** `network` (class `retry`): the `fetch` itself failed (no connection, DNS, TLS) and no answer
+came; retried with backoff within `maxAttempts`. `no-credentials` (class `reenrol`): the store holds no credentials (never
+enrolled, or after `forget()`), nothing was sent; the app enrols (the `reenrol` hook runs for it when set).
+
 **Superseded renewal.** `renew` and `upgrade` store their answer only while the store still holds the credential the
 request used. When another enrolment, renewal, block mark or `forget()` changed it meanwhile, nothing is overwritten and the
 call answers the local kind `superseded` (class `retry`, not `reenrol`: the device is healthy; use what is stored now,

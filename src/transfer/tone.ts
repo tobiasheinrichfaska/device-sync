@@ -70,6 +70,21 @@ export function toneHz(plan: TonePlan, tone: number): number {
 export function rateFits(plan: TonePlan, sampleRate: unknown): sampleRate is number {
   // a plan that is not an object (a hostile or missing argument) fits no rate: `bad-rate`, never a throw
   if (typeof plan !== 'object' || plan === null) return false;
+  const positive = (v: unknown, integer: boolean): boolean =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 && (!integer || Number.isInteger(v));
+  // every number of the plan must be usable: a zero or negative length or repeat count would reach `render`
+  if (
+    !positive(plan.repeats, true) ||
+    plan.repeats > 16 ||
+    !positive(plan.toneMs, false) ||
+    !positive(plan.gapMs, false) ||
+    !positive(plan.fadeMs, false) ||
+    !positive(plan.stepHz, false) ||
+    !positive(plan.baseHz, false) ||
+    typeof plan.amplitude !== 'number' ||
+    !Number.isFinite(plan.amplitude)
+  )
+    return false;
   return (
     Number.isInteger(sampleRate) &&
     (sampleRate as number) >= 8_000 &&

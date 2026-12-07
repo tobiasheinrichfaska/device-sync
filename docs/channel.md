@@ -2,7 +2,7 @@
 
 Glue between the log, trust and post layers for content that travels as sealed envelopes through third
 devices, and the small pieces an app needs around it. Pure: every function takes its clock, randomness and
-keys as parameters and never throws on foreign input; refusals are codes.
+keys as parameters and never throws on foreign input; refusals are codes. Contract: writers throw on an invalid app id (a programming error); readers, drivers and predicates answer a code or `false`. `openChannel` for an invalid `appId` takes nothing and counts every envelope as `skipped` (no envelope is for this app; the result has no code for the caller's mistake), and an envelope with an empty channel name is `rejected` as `bad-body`.
 
 **Not security-reviewed by a human.** New; tested with real keys and signatures and the repository's reference
 relay, never run in a real browser.

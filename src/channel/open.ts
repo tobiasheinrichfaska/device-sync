@@ -1,3 +1,4 @@
+import { isAppId } from '../core/appid.ts';
 import { allowsOnly, swallowThenable } from '../core/hook.ts';
 // Opening a channel: the envelopes a device holds (its own mailbox) are opened with its keys, the
 // author is checked against the trust layer and the app's role rule, and every change is judged by its
@@ -110,6 +111,11 @@ export interface OpenChannelParams {
  */
 export async function openChannel(params: OpenChannelParams): Promise<OpenChannelResult> {
   const { appId, own } = params;
+  if (!isAppId(appId)) {
+    // No envelope of an invalid app id can be opened (the markers would throw): nothing is for this app.
+    const count = Array.isArray(params.envelopes) ? params.envelopes.length : 0;
+    return { replicas: {}, taken: [], rejected: [], waiting: [], skipped: count, applied: 0 };
+  }
   // Channel names come from foreign envelopes: a prototype-less dictionary and own-property reads, so
   // `constructor` or `__proto__` is a name like any other.
   const replicas = Object.create(null) as Record<string, Replica>;
@@ -235,6 +241,11 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     }
     inCall.add(opened.id);
     const channel = opened.channel;
+    if (channel.length === 0) {
+      // a channel name is never empty (`sealChannel` refuses it); judging would need it as a data set
+      rejected.push({ id: opened.id, code: 'bad-body' });
+      continue;
+    }
     if (!wanted(channel)) {
       skipped += 1;
       continue;

@@ -11,6 +11,7 @@
 //   "behind":[<device>,...]   answerer to asker, in the asked round: your stand is below my base
 //   "want":<version vector>   asker to answerer, a new round: send me a snapshot (my stand is this)
 //   "snap":<snapshot>         answerer to asker, in the round of `want`
+import { isAppId } from '../core/appid.ts';
 import { allowsOnly } from '../core/hook.ts';
 import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
@@ -137,6 +138,7 @@ export type Packet =
 
 /** Whether the bytes begin like a packet of this app (a cheap look before the strict reader). */
 export function looksLikePacket(appId: string, bytes: Uint8Array): boolean {
+  if (!isAppId(appId)) return false;
   const head = utf8.encode(`{"m":"${syncMark(appId)}","r":"`);
   return bytes.length > head.length && head.every((b, i) => bytes[i] === b);
 }
@@ -221,3 +223,10 @@ function readPacketUnguarded(
   }
   return undefined;
 }
+
+/** Whether the trust options name a valid app id and data set; the markers and signing texts throw on anything else, so drivers ask first and answer `bad-input`. */
+export const trustNamesOk = (trust: unknown): boolean => {
+  if (typeof trust !== 'object' || trust === null) return false;
+  const t = trust as { readonly appId?: unknown; readonly dataSet?: unknown };
+  return isAppId(t.appId) && isSetName(t.dataSet);
+};

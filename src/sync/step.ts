@@ -113,6 +113,7 @@ import {
 import type { PostConfig, SetConfig, SnapshotConfig, SyncHeld } from './sets.ts';
 import {
   isSetName,
+  trustNamesOk,
   looksLikePacket,
   readPacket,
   writeBehindPacket,
@@ -287,6 +288,7 @@ export async function syncOnce(
   if (
     !Number.isFinite(nowMs) ||
     !Number.isFinite(new Date(nowMs).getTime()) ||
+    !trustNamesOk(cfg.trust) ||
     replica.device !== cfg.own.device ||
     !registryOk(cfg, held)
   ) {

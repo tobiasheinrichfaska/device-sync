@@ -57,6 +57,17 @@ function generator(seed: number): () => number {
 
 /** The blocks frame `seq` mixes, as a bit set (bit i = block i); never empty. */
 export function mixOf(transferId: number, seq: number, blocks: number): Uint32Array {
+  // arguments that are no counts (NaN, Infinity, negative, fractional, huge) give the empty set, never a throw
+  if (
+    !Number.isInteger(transferId) ||
+    !Number.isInteger(seq) ||
+    !Number.isInteger(blocks) ||
+    seq < 0 ||
+    seq > 0xffffffff ||
+    blocks < 1 ||
+    blocks > 0x1000000
+  )
+    return new Uint32Array(0);
   const words = Math.ceil(blocks / 32);
   const mix = new Uint32Array(words);
   if (seq < blocks) {

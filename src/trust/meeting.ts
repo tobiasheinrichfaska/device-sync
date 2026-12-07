@@ -1,4 +1,5 @@
 import { FORMAT_VERSION, importPublicKey, marker, signText, verifyText } from '../core/index.ts';
+import { isAppId } from '../core/appid.ts';
 import { resolveValidators } from './ids.ts';
 import type { Introduction, ProtocolOptions } from './types.ts';
 import { decodeUtf8, isCount, isPlain, isSignature, parseIntroduction, parseJson } from './wire.ts';
@@ -120,6 +121,8 @@ export async function checkMeetingCode(
   if (typeof now !== 'number' || !Number.isFinite(now)) return { ok: false, reason: 'expired' };
   if (now - code.time > MEETING_VALID_MS) return { ok: false, reason: 'expired' };
   if (code.time - now > MEETING_AHEAD_MS) return { ok: false, reason: 'ahead' };
+  // An invalid app id cannot have signed this code: the nearest existing code is `changed`.
+  if (!isAppId(o.appId)) return { ok: false, reason: 'changed' };
   const key = await importPublicKey(code.introduction.sig, 'sig');
   const text = meetingSigningText(
     o.appId,

@@ -62,7 +62,7 @@ import { allowsOnly, swallowThenable } from '../core/hook.ts';
 import { resolveSyncLimits, type SyncCode } from './limits.ts';
 import type { SyncHeld } from './sets.ts';
 import type { SyncConfig } from './step.ts';
-import { isSetName, ownEntry } from './wire.ts';
+import { isSetName, ownEntry, trustNamesOk } from './wire.ts';
 
 const utf8 = new TextEncoder();
 
@@ -363,6 +363,7 @@ export async function makeExchangeFile(
   });
   const { own } = cfg;
   if (
+    !trustNamesOk(cfg.trust) ||
     params.replica.device !== own.device ||
     !Number.isFinite(params.nowMs) ||
     !Number.isFinite(new Date(params.nowMs).getTime()) ||
@@ -606,6 +607,7 @@ export async function takeExchangeFile(
   });
   const { own } = cfg;
   if (
+    !trustNamesOk(cfg.trust) ||
     params.replica.device !== own.device ||
     !(params.file instanceof Uint8Array) ||
     !Number.isFinite(params.nowMs) ||
