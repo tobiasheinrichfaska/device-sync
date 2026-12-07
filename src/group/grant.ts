@@ -307,7 +307,14 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
   if (recipients.some((r) => !r || r.device === own.device || trust.removed.includes(r.device))) {
     return { ok: false, reason: 'bad-recipient' };
   }
-  const keys = params.which === 'all' ? state.keys : [current];
+  // Only keys somebody still trusted vouched for are passed on: a key that only removed devices delivered
+  // stays held (old data readable) but is never forwarded, so it cannot gain a live signer here.
+  const gone = new Set<string>(trust.removed);
+  const live = (k: GroupKey): boolean => {
+    const sg = k.signers ?? [];
+    return sg.length === 0 || sg.some((id) => !gone.has(id));
+  };
+  const keys = params.which === 'all' ? state.keys.filter(live) : [current];
   const grants: IssuedGrant[] = [];
   const skipped: string[] = [];
   for (const to of recipients as { device: string; dh: string; sig: string }[]) {
@@ -327,7 +334,9 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
         continue;
       }
       grants.push({ to: to.device, file: sealed.file });
-      const merged = addKey(state, { ...held, audience, signers: [own.device] }, lim);
+      // A forward is not an endorsement: the held key keeps its own signers (this device is NOT added), only
+      // the audience grows. Adding the issuer revived keys planted by a removed signer.
+      const merged = addKey(state, { ...held, audience, signers: [] }, lim);
       if (merged.ok) state = merged.state;
     }
   }

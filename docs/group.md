@@ -103,7 +103,16 @@ function of the keys a device holds:
    while that signer is under its cap, and never creates an entry. **What is guaranteed.** Below the
    bounds (no newcomer refused, no signer at its cap) the state is a function of the set of accepted
    grants, whatever the arrival order (`tests/group/samekey.test.ts`, seeded shuffles): entry set,
-   lowest author claim, united audiences and signers. **What is not.** Under attack the bounds decide
+   lowest author claim, united audiences and signers. **Forwarding is not endorsement.** `issueGrants` never adds
+   the issuer to the signers of a key it passes on (only the audience grows), and `which: 'all'` skips keys that only removed
+   devices delivered, so a re-issue cannot revive a key planted by a removed signer (`tests/group/reissue.test.ts`). **Residual
+   divergence.** `preferredKeyFor` asks whether any signer of a key is not removed. Signers are authenticated deliveries, so
+   two devices that received a key by different paths can hold different signer sets: a planted key forwarded by an honest
+   device BEFORE the plant's signer was removed counts as vouched for by the forwarder at the receiver but not at devices that
+   got it only from the planter. This is inherent (the author claim is not authenticated, so it cannot replace the signers)
+   and bounded: such devices disagree on the preferred key until the next rotation, which continues from each device's own
+   preferred epoch and is resolved by the convergence rule (highest epoch, lowest author); every key stays readable. For the
+   same set of deliveries the state and the preferred key are identical in every order. **What is not.** Under attack the bounds decide
    which of several surplus keys is held, so arrival order can matter (which junk came first), and when
    a signer is at its cap the author claim carried by its repeat is still folded in, but a claim of a
    refused first delivery is lost, so the author label of one key can differ between devices. The label

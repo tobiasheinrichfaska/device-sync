@@ -9,6 +9,12 @@ round. AI review is no substitute for an independent human review. Do not use it
 [docs/review-guide.md](docs/review-guide.md) and [docs/threat-model.md](docs/threat-model.md) for what is
 claimed and what is known to be missing.
 
+## Scope
+
+Callers of the package are trusted code: typed APIs given hostile in-process objects (a `Proxy`, throwing
+getters, cyclic or exotic objects, values violating the TypeScript types) are out of scope and may throw. Wire
+and stored text is parsed by strict readers that never throw. See [docs/threat-model.md](docs/threat-model.md).
+
 ## Supported versions
 
 None yet. The package is at 0.0.0 and not published to npm. There is no release that receives security

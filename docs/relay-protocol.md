@@ -626,7 +626,7 @@ throws or rejects, answers a signature that is not 64 bytes, or a clock that is 
 is the local kind `signer-failed` (class `retry`, nothing was sent): the device is not lost, so the `reenrol` hook
 is NOT run and no one-time proof or invitation is burned for a passing fault. A signer that never works is not a
 passing fault: after 5 calls in a row of one client that END with `signer-failed` (one failure per call, counted after
-its retry loop, so the attempts of one call count once; `poll` rounds are calls; reset by a signature that worked) the result keeps the kind `signer-failed` but has class `fatal`, so a caller and `poll` stop with it.
+its retry loop, so the attempts of one call count once; calls running at the same time count once together: a failed call counts only if it started after the last counted failure ended, so a burst of concurrent calls in one short fault is one failure; `poll` rounds are calls; reset by a signature that worked) the result keeps the kind `signer-failed` but has class `fatal`, so a caller and `poll` stop with it.
 The `reenrol` hook is still not run (it would burn a proof); the app must replace the signer or enrol again itself.
 
 **Superseded renewal.** `renew` and `upgrade` store their answer only while the store still holds the credential the
@@ -641,11 +641,11 @@ and every caller races only its own signal, so one caller's abort answers `abort
 for the `onBatch` handler to settle before the next collect, so handlers never overlap (a slow handler is not cut by
 `timeoutMs` and run a second time); only the caller's abort ends the wait, so a handler that never settles does not
 hold the loop after an abort. `enrol`, `renew` with an already aborted signal answer `aborted` before any request when
-no flight runs (no one-time proof is spent); joining a running flight is unchanged. `collectAll` runs `maxCalls` (1 to 1000), `maxMessages` and `maxBytes` through the same
+no flight runs (no one-time proof is spent); joining a running flight is unchanged (a flight that began before a `forget()` is not joined: an `enrol` or `renew` after it starts its own). `collectAll` runs `maxCalls` (1 to 1000), `maxMessages` and `maxBytes` through the same
 number validation as the other options (not a finite number gives the default). `invite` with a non-object option or a
 non-string role is `bad-argument`. `takeInviteReplies` never throws: a stored inbox of a wrong shape is read as far as it
 fits, and a clock that is not a finite number takes no reply, returns every message (replies included) in `rest` and keeps the memory as it is (the per-sender limit is not
-reset); `planDay` answers the empty text for an unusable time, and `repeatBlocks` with a `today` that is no day reports
+reset); a remembered entry whose time lies after the clock reading counts as taken at that reading (one wrong far-future reading never locks a sender out for longer than one window), and a reading far ahead of the newest remembered entry (more than two windows) slides the window only to just under one window past it per call (a single wild reading does not erase the per-sender memory); `planDay` answers the empty text for an unusable time, and `repeatBlocks` with a `today` that is no day reports
 nothing and keeps the plan.
 
 **Concurrent calls and the store.** Calls whose access the relay refuses as expired share one re-enrolment (`reenrol`

@@ -245,7 +245,20 @@ export function takeInviteReplies(
   // A clock that is no usable time cannot say what is in the window: nothing is taken (fail closed) and the
   // memory is kept as it is, so the per-sender limit is not reset by a bad clock.
   const usable = typeof nowMs === 'number' && Number.isFinite(nowMs);
-  let taken = usable ? held.filter((t) => t.atMs > nowMs - INVITE_REPLY_LIMITS.windowMs) : held;
+  // Rules for time: an entry from the future (a wrong clock reading once) counts as taken now, so it
+  // cannot lock a sender out beyond one window. A `nowMs` that jumps ahead of the newest remembered
+  // entry by more than two windows slides the window only to just inside one window past it, so a single
+  // far-forward reading cannot erase the per-sender memory; the memory then ages out over later calls.
+  let taken: ReplyInbox['taken'] = held;
+  let at = nowMs;
+  if (usable) {
+    const clamped = held.map((t) => (t.atMs > nowMs ? { ...t, atMs: nowMs } : t));
+    const newest = clamped.reduce((m, t) => Math.max(m, t.atMs), -Infinity);
+    const w = INVITE_REPLY_LIMITS.windowMs;
+    const edge = clamped.length > 0 && nowMs - newest > 2 * w ? newest + w - 1 : nowMs;
+    taken = clamped.filter((t) => t.atMs > edge - INVITE_REPLY_LIMITS.windowMs);
+    at = edge;
+  }
   const replies: { from: string; text: string }[] = [];
   const rest: CollectedMessage[] = [];
   for (const m of Array.isArray(messages) ? messages : []) {
@@ -260,9 +273,7 @@ export function takeInviteReplies(
     if (mine.length >= INVITE_REPLY_LIMITS.perSenderMax) continue;
     if (mine.some((t) => t.text === text)) continue;
     replies.push({ from: m.from, text });
-    taken = [...taken, { from: m.from, atMs: nowMs, text }].slice(
-      -INVITE_REPLY_LIMITS.maxRemembered,
-    );
+    taken = [...taken, { from: m.from, atMs: at, text }].slice(-INVITE_REPLY_LIMITS.maxRemembered);
   }
   return { replies, rest, inbox: { taken } };
 }

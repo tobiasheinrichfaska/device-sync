@@ -244,9 +244,9 @@ export class DirectConnection {
     channel.addEventListener('message', (ev) => this.onMessage(ev));
     channel.addEventListener('open', () => this.channelOpened());
     channel.addEventListener('close', () => {
-      // a channel closed by our own shutdown after a failure or an end is not the peer leaving
-      if (this.state.phase !== 'failed' && this.state.phase !== 'closed')
-        this.closedWhy ??= 'peer-closed';
+      // only a channel that closes while the connection is open is the peer leaving; before that
+      // the step below fails the connection (`channel-closed`), and after a failure or an end it is our own shutdown
+      if (this.state.phase === 'open') this.closedWhy ??= 'peer-closed';
       this.step({ t: 'channel-closed' });
     });
     this.channelOpened();

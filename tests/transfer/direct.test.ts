@@ -572,6 +572,20 @@ describe('closeReason after a failure', () => {
     expect(a.c.status().failure).toBe('ice-failed');
   });
 
+  it('a channel that closes before the connection opened is a failure, not peer-closed', async () => {
+    const time = new VirtualTime();
+    const a = make('caller', time);
+    const b = make('callee', time);
+    const off = await a.c.makeOffer();
+    if (!off.ok) throw new Error(off.reason);
+    const ans = await b.c.acceptOffer(off.value);
+    if (!ans.ok) throw new Error(ans.reason);
+    (a.peer.channel as { emit(t: string): void }).emit('close');
+    expect(a.c.status().phase).toBe('failed');
+    expect(a.c.status().failure).toBe('channel-closed');
+    expect(a.c.closeReason()).toBeUndefined();
+  });
+
   it('a second close never overwrites the first reason', async () => {
     const time = new VirtualTime();
     const a = make('caller', time);

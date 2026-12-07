@@ -18,6 +18,11 @@ In scope: the TypeScript package in `src/` (layers `core`, `log`, `trust`, `post
 scope: the apps that use it, the relay server implementation, the push services, the browser and the
 operating system.
 
+**Callers are trusted code.** The typed APIs assume arguments of the declared types. Hostile in-process
+objects (a `Proxy`, throwing getters, cyclic or exotic objects, values that violate the TypeScript types) are
+not a threat the package defends against, and a call given one may throw. What crosses a trust boundary is
+wire or stored text; the strict readers parse it into plain data and never throw on it.
+
 | Asset                       | What must hold                                                                                         | Where it lives                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | Device signing key (ECDSA)  | Never leaves the device; only its holder signs as the device                                           | Non-extractable `CryptoKey` in IndexedDB (`src/browser/keystore.ts`)                             |

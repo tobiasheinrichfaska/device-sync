@@ -332,101 +332,92 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     byChannel.set(w.entry.channel, [...(byChannel.get(w.entry.channel) ?? []), w]);
   for (const [channel, group] of byChannel) {
     let rest = group;
-    for (let attempt = 0; attempt < 6 && rest.length > 0; attempt += 1) {
-      // First pass: envelopes that are not waiting on the state (a gap, a deletion in another envelope)
-      // are judged and merged before the state-refused ones (`not-allowed`), whose right may be granted
-      // by them; so the result does not depend on the order the envelopes came in.
+    const current = (): Replica =>
+      Object.hasOwn(replicas, channel) ? (replicas[channel] as Replica) : emptyReplica(own.device);
+    const unwait = (w: Later): void => {
+      const at = waiting.indexOf(w.problem);
+      if (at >= 0) waiting.splice(at, 1);
+    };
+    const keyOf = (c: Change): string => `${c.device}\u0000${c.seq}`;
+    // The passes below repeat together until none of them makes progress, so an envelope that waits on a
+    // gap (its author's earlier number sits in a state-refused envelope) and a state-refused one that
+    // waits on a right (granted by an envelope that itself waits) are both taken whatever the order the
+    // envelopes came in. Every round that goes on takes or drops at least one envelope of `rest`.
+    for (let round = 0; round < 2 * group.length + 6 && rest.length > 0; round += 1) {
+      let progress = false;
+      // Pass 1: envelopes that are not waiting on the state (a gap, a deletion in another envelope) are
+      // judged together on the current state.
       const stateless = rest.filter((w) => !w.stateRefused);
       if (stateless.length > 0 && stateless.length < rest.length) {
-        const base = Object.hasOwn(replicas, channel)
-          ? (replicas[channel] as Replica)
-          : emptyReplica(own.device);
+        const base = current();
         const firstAll = new Map<string, Change>();
         for (const w of stateless)
           for (const c of w.changes)
-            if (c.seq > seen(base.vector, c.device)) firstAll.set(`${c.device}\u0000${c.seq}`, c);
+            if (c.seq > seen(base.vector, c.device)) firstAll.set(keyOf(c), c);
         const first = await judgeBatch(channel, base, [...firstAll.values()]);
         if (first === undefined) break;
         if (first.rejected > 0) {
-          const bad = new Set(
-            first.rejections.map((r) => `${r.change.device}\u0000${r.change.seq}`),
-          );
+          const bad = new Set(first.rejections.map((r) => keyOf(r.change)));
           const keep = rest.filter(
-            (w) => w.stateRefused || !w.changes.some((c) => bad.has(`${c.device}\u0000${c.seq}`)),
+            (w) => w.stateRefused || !w.changes.some((c) => bad.has(keyOf(c))),
           );
-          if (keep.length === rest.length) break;
-          rest = keep;
-          continue;
-        }
-        const merged = merge(base, first.accepted);
-        if (first.pending.length > 0 || merged.held.length > 0) break; // they still wait: so does the rest
-        if (merged.applied > 0) replicas[channel] = merged.replica;
-        appliedTotal += merged.applied;
-        let left = merged.applied;
-        for (const w of stateless) {
-          const share = Math.min(left, w.changes.length);
-          left -= share;
-          const at = waiting.indexOf(w.problem);
-          if (at >= 0) waiting.splice(at, 1);
-          taken.push({ ...w.entry, applied: share });
-        }
-        rest = rest.filter((w) => w.stateRefused);
-        continue;
-      }
-      if (stateless.length === 0 && rest.length > 1) {
-        // Only state-refused envelopes are left: a right may be granted by one that is itself waiting on
-        // another (a chain). Judge them one by one against the growing state and merge what is accepted,
-        // until a whole pass makes no progress. At most one pass per envelope, so the work is bounded by
-        // (envelopes in the call) squared judgements of one envelope each.
-        let progress = true;
-        while (progress && rest.length > 0) {
-          progress = false;
-          for (const w of [...rest]) {
-            const cur = Object.hasOwn(replicas, channel)
-              ? (replicas[channel] as Replica)
-              : emptyReplica(own.device);
-            const news = w.changes.filter((c) => c.seq > seen(cur.vector, c.device));
-            const one = await judgeBatch(channel, cur, news);
-            if (one === undefined || one.rejected > 0 || one.pending.length > 0) continue;
-            const m = merge(cur, one.accepted);
-            if (m.held.length > 0) continue;
-            if (m.applied > 0) replicas[channel] = m.replica;
-            appliedTotal += m.applied;
-            const at = waiting.indexOf(w.problem);
-            if (at >= 0) waiting.splice(at, 1);
-            taken.push({ ...w.entry, applied: m.applied });
-            rest = rest.filter((x) => x !== w);
+          if (keep.length < rest.length) {
+            rest = keep;
+            progress = true;
+          }
+        } else {
+          const merged = merge(base, first.accepted);
+          if (first.pending.length === 0 && merged.held.length === 0) {
+            if (merged.applied > 0) replicas[channel] = merged.replica;
+            appliedTotal += merged.applied;
+            let left = merged.applied;
+            for (const w of stateless) {
+              const share = Math.min(left, w.changes.length);
+              left -= share;
+              unwait(w);
+              taken.push({ ...w.entry, applied: share });
+            }
+            rest = rest.filter((w) => w.stateRefused);
             progress = true;
           }
         }
-        if (rest.length === 0) break;
       }
-      const replica = Object.hasOwn(replicas, channel)
-        ? (replicas[channel] as Replica)
-        : emptyReplica(own.device);
+      // Pass 2: state-refused envelopes are judged one by one against the growing state; what is accepted
+      // is merged at once (a chain of grants). A pass over `rest` takes each envelope at most once.
+      for (const w of [...rest]) {
+        if (!w.stateRefused) continue;
+        const cur = current();
+        const news = w.changes.filter((c) => c.seq > seen(cur.vector, c.device));
+        const one = await judgeBatch(channel, cur, news);
+        if (one === undefined || one.rejected > 0 || one.pending.length > 0) continue;
+        const m = merge(cur, one.accepted);
+        if (m.held.length > 0) continue;
+        if (m.applied > 0) replicas[channel] = m.replica;
+        appliedTotal += m.applied;
+        unwait(w);
+        taken.push({ ...w.entry, applied: m.applied });
+        rest = rest.filter((x) => x !== w);
+        progress = true;
+      }
+      if (progress) continue;
+      // Pass 3 (no progress above): everything left is judged together, which takes a final deletion cut
+      // across envelopes. A refused envelope is dropped from `rest` and the rounds go on without it.
+      const replica = current();
       const all = new Map<string, Change>();
       for (const w of rest)
-        for (const c of w.changes)
-          if (c.seq > seen(replica.vector, c.device)) all.set(`${c.device}\u0000${c.seq}`, c);
+        for (const c of w.changes) if (c.seq > seen(replica.vector, c.device)) all.set(keyOf(c), c);
       const judged = await judgeBatch(channel, replica, [...all.values()]);
       if (judged === undefined) break;
       if (judged.rejected > 0) {
-        const bad = new Set(
-          judged.rejections.map((r) => `${r.change.device}\u0000${r.change.seq}`),
-        );
-        const keep = rest.filter(
-          (w) => !w.changes.some((c) => bad.has(`${c.device}\u0000${c.seq}`)),
-        );
-        // an envelope the retry still refuses as `not-allowed` is refused for good
+        const bad = new Set(judged.rejections.map((r) => keyOf(r.change)));
+        const keep = rest.filter((w) => !w.changes.some((c) => bad.has(keyOf(c))));
+        // an envelope the joint judgement still refuses as `not-allowed` is refused for good
         for (const w of rest) {
           if (keep.includes(w) || !w.stateRefused) continue;
-          const mine = new Set(w.changes.map((c) => `${c.device}\u0000${c.seq}`));
-          const first = judged.rejections.find((r) =>
-            mine.has(`${r.change.device}\u0000${r.change.seq}`),
-          );
+          const mine = new Set(w.changes.map(keyOf));
+          const first = judged.rejections.find((r) => mine.has(keyOf(r.change)));
           if (first?.reason !== 'not-allowed') continue;
-          const at = waiting.indexOf(w.problem);
-          if (at >= 0) waiting.splice(at, 1);
+          unwait(w);
           rejected.push({
             id: w.entry.id,
             code: 'bad-change',
@@ -445,8 +436,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
         for (const w of rest) {
           const share = Math.min(left, w.changes.length);
           left -= share;
-          const at = waiting.indexOf(w.problem);
-          if (at >= 0) waiting.splice(at, 1);
+          unwait(w);
           taken.push({ ...w.entry, applied: share });
         }
       }

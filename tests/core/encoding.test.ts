@@ -105,3 +105,19 @@ describe('fromBase64url with a value that is not a string', () => {
     expect(fromBase64url('')).toEqual(new Uint8Array(0));
   });
 });
+
+describe('base64url across realms', () => {
+  it('accepts a Uint8Array of another realm, still rejects other types', async () => {
+    const vm = await import('node:vm');
+    const foreign = vm.runInNewContext('new Uint8Array([1,2,3])') as Uint8Array;
+    expect(base64url(foreign)).toBe(base64url(new Uint8Array([1, 2, 3])));
+    for (const bad of [
+      new Uint16Array(2),
+      new Int8Array(2),
+      [1, 2],
+      'abc',
+      new DataView(new ArrayBuffer(2)),
+    ])
+      expect(() => base64url(bad as never)).toThrow(TypeError);
+  });
+});

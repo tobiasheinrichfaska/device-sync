@@ -593,3 +593,16 @@ describe('sessions', () => {
     expect(outcome(sb.session, b)?.equal ?? false).toBe(false);
   });
 });
+
+describe('mergeApproved tolerates what merge tolerates', () => {
+  it('a non-list is no changes; entries that are no change are skipped', async () => {
+    const { mergeApproved } = await import('../../src/log/approval.ts');
+    const { emptyReplica } = await import('../../src/log/index.ts');
+    const r = emptyReplica('b');
+    for (const bad of [null, undefined, 5, {}, 'x', [null], [5, 'x', undefined]]) {
+      const out = mergeApproved(r, bad as never);
+      expect(out.applied).toBe(0);
+      expect(out.replica.log).toEqual([]);
+    }
+  });
+});

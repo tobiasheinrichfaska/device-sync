@@ -202,3 +202,40 @@ describe('the list of devices met in person', () => {
     expect(noteRelayId(list, 'device-' + '0'.repeat(32), 'r1')).toBe(list);
   });
 });
+
+describe('parseKnownList: one entry per device id', () => {
+  it('is independent of the order, drops a conflicting id, collapses exact repeats', async () => {
+    const [a, b, c, me] = [
+      await dev('Anna'),
+      await dev('Berta'),
+      await dev('Carla'),
+      await dev('Me'),
+    ];
+    const make = (d: typeof a) => {
+      const r = rememberDevice(
+        [],
+        me.id,
+        d.intro,
+        'member',
+        '2026-11-09',
+        '1234 5678 9012 3456 7890',
+      );
+      if (!r.ok) throw new Error('setup');
+      return JSON.parse(JSON.stringify(r.list[0])) as Record<string, unknown>;
+    };
+    const ea = make(a);
+    const eb = make(b);
+    const ec = make(c);
+    const ebWithCKeys = { ...eb, sig: ec.sig, dh: ec.dh };
+    const list = [ea, eb, ebWithCKeys, ec, ec];
+    for (let i = 0; i < 40; i++) {
+      const sh = [...list];
+      for (let j = sh.length - 1; j > 0; j--) {
+        const k = (i * 7 + j * 3 + i * j) % (j + 1);
+        [sh[j], sh[k]] = [sh[k]!, sh[j]!];
+      }
+      const out = parseKnownList(sh);
+      expect(out.map((e) => e.device).sort()).toEqual([a.id, c.id].sort());
+    }
+  });
+});

@@ -7,9 +7,16 @@ const DECODE = new Int16Array(128).fill(-1);
 for (let i = 0; i < 64; i += 1) DECODE[ALPHABET.charCodeAt(i)] = i;
 const CHUNK = 0x6000; // multiple of 3 and of 4, well below the argument limit of `String.fromCharCode`
 
+/** A `Uint8Array` of any realm (iframe, vm context); typed arrays of other kinds, arrays and strings are not. */
+function isUint8Array(value: unknown): value is Uint8Array {
+  return (
+    ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]'
+  );
+}
+
 /** Unpadded base64url (RFC 4648 section 5). Table driven, linear, no `btoa`: fast for tens of megabytes. */
 export function base64url(bytes: Uint8Array): string {
-  if (!(bytes instanceof Uint8Array)) throw new TypeError('base64url: a Uint8Array is required');
+  if (!isUint8Array(bytes)) throw new TypeError('base64url: a Uint8Array is required');
   const parts: string[] = [];
   const codes = new Array<number>(Math.min(bytes.length, CHUNK) * 2);
   for (let start = 0; start < bytes.length; start += CHUNK) {

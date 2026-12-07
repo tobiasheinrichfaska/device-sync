@@ -12,7 +12,7 @@ import {
 } from '../core/envelope.ts';
 import { FORMAT_VERSION, marker } from '../core/markers.ts';
 import { field, isDeviceText, isPlain, readBytes } from '../core/secure.ts';
-import { FUTURE_DAYS, HELD_AHEAD_DAYS, resolvePostLimits, type PostLimits } from './limits.ts';
+import { FUTURE_DAYS, resolvePostLimits, type PostLimits } from './limits.ts';
 
 /** How many envelopes each other device brought on one day. Null-prototype: a device id is a key. */
 export interface Delivered {
@@ -104,13 +104,18 @@ function newestFirst<T>(items: readonly T[], dayOf: (item: T) => string): T[] {
  * current and go with the older ones, newest first; only items dated further ahead come last, nearest
  * first. A clock far ahead never evicts an item that is current.
  */
-function trimOrder(items: readonly Envelope[], today: string): Envelope[] {
+function trimOrder<T>(items: readonly T[], today: string, dayOf: (item: T) => string): T[] {
   const dn = dayNumbers();
   const limit = dn(today) + FUTURE_DAYS;
-  const current: Envelope[] = [];
-  const ahead: Envelope[] = [];
-  for (const e of items) (dn(e.day) > limit ? ahead : current).push(e);
-  return [...newestFirst(current, (e) => e.day), ...newestFirst(ahead, (e) => e.day).reverse()];
+  const current: T[] = [];
+  const ahead: T[] = [];
+  for (const e of items) (dn(dayOf(e)) > limit ? ahead : current).push(e);
+  return [...newestFirst(current, dayOf), ...newestFirst(ahead, dayOf).reverse()];
+}
+
+/** The days in trimming priority (current days newest first, then far-future days nearest first). */
+export function prioritisedDays(days: readonly string[], today: string): string[] {
+  return trimOrder(days, today, (d) => d);
 }
 
 function update(
@@ -127,14 +132,11 @@ function update(
   if (incoming.length > lim.maxEnvelopes) return { ok: false, reason: 'too-many' };
   const dn = dayNumbers();
   const t = dn(today);
-  // What is held is dropped when too old, or when dated more than `HELD_AHEAD_DAYS` ahead (a clock
-  // that was wrong once must not keep items for ever). Dated ahead by less is refused on intake only:
-  // a clock that is wrong (stepped back) must not destroy what was sealed or received in the days it
-  // lost. When trimming, items dated after today come last (see `newestCurrentFirst`).
-  const notExpired = (day: string): boolean => {
-    const age = t - dn(day);
-    return age < lim.postDays && age >= -HELD_AHEAD_DAYS;
-  };
+  // What is held expires by its own day plus `postDays` only: a day ahead of today never destroys
+  // anything (a clock that was wrong, stepped back, must not lose mail or acknowledgements). Dated
+  // ahead is refused on intake beyond `FUTURE_DAYS`; when trimming, far-future items come LAST
+  // (see `trimOrder`), so they are the first to be evicted by the caps.
+  const notExpired = (day: string): boolean => t - dn(day) < lim.postDays;
   const isCurrent = (day: string): boolean => {
     const age = t - dn(day);
     return age < lim.postDays && age >= -FUTURE_DAYS;
@@ -186,7 +188,7 @@ function update(
     stay = new Set<string>();
     let count = 0;
     let sum = 0;
-    for (const e of trimOrder(all, today)) {
+    for (const e of trimOrder(all, today, (x) => x.day)) {
       if (count + 1 > lim.maxEnvelopes || sum + e.text.length > lim.maxChars) break;
       stay.add(e.id);
       count += 1;
@@ -266,17 +268,17 @@ export function deliveredToday(mailbox: Mailbox, today: string): Readonly<Record
  * The mailbox with only its newest `count` envelopes (by day), in their old order. `Infinity` keeps all
  * (unbounded); `NaN`, a negative number or a value that is not a number keeps none.
  */
-export function keepNewest(mailbox: Mailbox, count: number): Mailbox {
+export function keepNewest(mailbox: Mailbox, count: number, today?: string): Mailbox {
   const limit =
     count === Number.POSITIVE_INFINITY
       ? Number.POSITIVE_INFINITY
       : Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
   if (mailbox.items.length <= limit) return mailbox;
-  const stay = new Set(
-    newestFirst(mailbox.items, (e) => e.day)
-      .slice(0, limit)
-      .map((e) => e.id),
-  );
+  const order =
+    today !== undefined && isDay(today)
+      ? trimOrder(mailbox.items, today, (e) => e.day)
+      : newestFirst(mailbox.items, (e) => e.day);
+  const stay = new Set(order.slice(0, limit).map((e) => e.id));
   return { ...mailbox, items: Object.freeze(mailbox.items.filter((e) => stay.has(e.id))) };
 }
 
@@ -304,7 +306,7 @@ export const STORE_ATTEMPTS = 8;
 /**
  * Writes the mailbox with `write`. The mailbox only carries envelopes for others (it is nobody's
  * data), so a store that is full must not refuse what a file brought: when the write fails the
- * mailbox is halved (newest days stay) and tried again, at most `STORE_ATTEMPTS` (8) writes in all:
+ * mailbox is halved (newest days stay; current days before far-future ones when `today` is given) and tried again, at most `STORE_ATTEMPTS` (8) writes in all:
  * a full mailbox of 2000 is tried at 2000, 1000, 500 ... down to 15, not down to nothing. If every
  * write fails the old stored state stays as it was and the result is `{ ok: false }`; a mailbox
  * that was written, even a halved one, is `{ ok: true }` with the number kept and dropped, so
@@ -315,6 +317,7 @@ export const STORE_ATTEMPTS = 8;
 export async function storeMailbox(
   write: (mailbox: Mailbox) => Promise<void> | void,
   mailbox: Mailbox,
+  today?: string,
 ): Promise<StoreMailboxResult> {
   if (
     typeof write !== 'function' ||
@@ -336,7 +339,7 @@ export async function storeMailbox(
       };
     } catch {
       if (candidate.items.length === 0) break;
-      candidate = keepNewest(candidate, Math.floor(candidate.items.length / 2));
+      candidate = keepNewest(candidate, Math.floor(candidate.items.length / 2), today);
     }
   }
   return { ok: false, kept: 0, dropped: mailbox.items.length };
@@ -472,7 +475,11 @@ const idsText = (ids: readonly string[]): string =>
   `${ids.length}|${[...ids].sort().map(field).join('|')}`;
 
 /** One check value (22 characters) per day over the ids of its envelopes. */
-export function dayChecks(appId: string, mailbox: Mailbox): Record<string, string> {
+export function dayChecks(
+  appId: string,
+  mailbox: Mailbox,
+  options: { readonly today?: string; readonly maxDays?: number } = {},
+): Record<string, string> {
   const m = marker(appId, 'postday', FORMAT_VERSION);
   const groups = new Map<string, string[]>();
   for (const e of mailbox.items) {
@@ -481,7 +488,17 @@ export function dayChecks(appId: string, mailbox: Mailbox): Record<string, strin
     else groups.set(e.day, [e.id]);
   }
   const out = Object.create(null) as Record<string, string>;
-  for (const day of [...groups.keys()].sort()) {
+  let days = [...groups.keys()];
+  const { today, maxDays } = options;
+  if (maxDays !== undefined && days.length > maxDays) {
+    // too many days for one message: the current days first, then far-future days (as in trimming)
+    days = (
+      today !== undefined && isDay(today)
+        ? prioritisedDays(days, today)
+        : [...days].sort().reverse()
+    ).slice(0, Math.max(0, maxDays));
+  }
+  for (const day of days.sort()) {
     out[day] = base64url(
       sha256Text(`${m}|${field(day)}|${idsText(groups.get(day) as string[])}`).slice(0, 16),
     );

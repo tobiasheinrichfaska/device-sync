@@ -433,6 +433,8 @@ export class RelayClient {
   /** The `forgets` count the running enrolment started under. */
   private enrollingForgets = 0;
   private renewing: Promise<RelayResult<{ until: string; info?: RelayInfo }>> | undefined;
+  /** The `forgets` count the running renewal started under. */
+  private renewingForgets = 0;
   private reenrolFlight: Promise<boolean | 'timeout'> | undefined;
   /**
    * Counts every start and end of a store write or removal of this client. A read of the store that
@@ -442,6 +444,9 @@ export class RelayClient {
   private generation = 0;
   /** Consecutive `signer-failed` results of this client; reset by a signature that worked. */
   private signerFailures = 0;
+  /** Event clock for `signerFailures`: a failed call counts only if it started after the last counted failure ended. */
+  private failureTick = 0;
+  private lastCountedEnd = 0;
   /** Counts `forget()` calls: an enrolment that was on its way when the person forgot is not stored. */
   private forgets = 0;
   /**
@@ -991,10 +996,14 @@ export class RelayClient {
 
   /** The call with bounded retries, and one re-enrolment when the access is no use any more. */
   private async call<T>(spec: Spec<T>): Promise<RelayResult<T>> {
+    const started = ++this.failureTick;
     const r = await this.callOnce(spec);
-    // One failure per call, counted after the retry loop (a success of the signature resets it).
-    if (!r.ok && r.kind === 'signer-failed') {
+    // One failure per sequential run, counted after the retry loop (a success of the signature resets
+    // it): a call that began before the last counted failure ended belongs to the same burst and does
+    // not count, so concurrent calls during one short fault are one failure.
+    if (!r.ok && r.kind === 'signer-failed' && started > this.lastCountedEnd) {
       this.signerFailures += 1;
+      this.lastCountedEnd = ++this.failureTick;
       if (this.signerFailures >= SIGNER_FAILURES_MAX) return { ...r, class: 'fatal' };
     }
     return r;
@@ -1405,14 +1414,17 @@ export class RelayClient {
     opts: { signal?: AbortSignal } = {},
   ): Promise<RelayResult<{ until: string; info?: RelayInfo }>> {
     if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
-    if (!this.renewing && signalOf(opts)?.aborted) return Promise.resolve(local('aborted'));
+    const joinable = this.renewing !== undefined && this.renewingForgets === this.forgets;
+    if (!joinable && signalOf(opts)?.aborted) return Promise.resolve(local('aborted'));
     // Shared flight without any caller's signal (see `enrol`): one caller's abort detaches only that caller.
-    let flight = this.renewing;
+    // A flight that began before a `forget()` is not joined: a renewal after it starts its own.
+    let flight = joinable ? this.renewing : undefined;
     if (!flight) {
       const p = this.doRenew(undefined).finally(() => {
         if (this.renewing === p) this.renewing = undefined;
       });
       this.renewing = p;
+      this.renewingForgets = this.forgets;
       flight = p;
     }
     return this.detach(flight, signalOf(opts));

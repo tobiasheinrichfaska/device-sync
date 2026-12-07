@@ -120,7 +120,9 @@ export function mergeApproved(
   }
 
   const fresh = new Map<string, Change>();
-  for (const change of incoming) {
+  // not a list: no changes; an entry that is no change is skipped (as `merge` does), in the same pass
+  for (const change of Array.isArray(incoming) ? incoming : []) {
+    if (typeof change !== 'object' || change === null) continue;
     const key = keyOf(change);
     if (change.seq > seen(vector, change.device) && !entries.has(key) && !fresh.has(key)) {
       fresh.set(key, change);

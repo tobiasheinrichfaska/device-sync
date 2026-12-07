@@ -91,9 +91,24 @@ function knownListOf(raw: unknown, validators?: Partial<Validators>): KnownDevic
   if (!Array.isArray(raw)) return [];
   const valid = resolveValidators(validators);
   // an entry that throws is dropped alone
-  return raw.flatMap((entry: unknown): KnownDevice[] =>
+  const entries = raw.flatMap((entry: unknown): KnownDevice[] =>
     guarded(() => knownEntryOf(entry, valid), []),
   );
+  // One entry per device id: exact repeats collapse, an id with different keys loses every entry
+  // (which one is right is unknowable), so the trust derived from the list never depends on its order.
+  const byDevice = new Map<string, KnownDevice | null>();
+  for (const e of entries) {
+    const seen = byDevice.get(e.device);
+    if (seen === undefined) byDevice.set(e.device, e);
+    else if (seen !== null && (seen.sig !== e.sig || seen.dh !== e.dh))
+      byDevice.set(e.device, null);
+  }
+  const taken = new Set<string>();
+  return entries.filter((e) => {
+    if (byDevice.get(e.device) === null || taken.has(e.device)) return false;
+    taken.add(e.device);
+    return true;
+  });
 }
 
 function knownEntryOf(entry: unknown, valid: Validators): KnownDevice[] {
