@@ -160,7 +160,7 @@ accepts exactly this spelling (it re-encodes what it read and compares), canonic
 and refuses everything else. Only the text or value argument is guarded this way (a refusal is a
 result, not an exception); the `appId` argument must be valid: a text whose shape is wrong answers `undefined` whatever the app id is, but a well-formed text read with a wrong app id throws `invalid appId` in `parseGrant`,
 `parseRequest` and `readGroupState` (the app id is checked when the text is re-encoded for the comparison); `storeGroupState` and `readMailbox` throw at once, but `encryptGroup`,
-`decryptGroup` and `rotateGroup` answer `bad-input` and `readGroupDataHeader` answers `undefined` (they never throw).
+`decryptGroup`, `rotateGroup`, `issueGrants`, `acceptGrant`, `sealRotationRequest` and `openRotationRequest` answer `bad-input` and `readGroupDataHeader` answers `undefined` (they never throw).
 
 Grant payload (the plaintext of the encrypted file for one device; format version 3, signed):
 

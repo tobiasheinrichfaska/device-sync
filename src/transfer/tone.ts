@@ -66,9 +66,6 @@ export function toneHz(plan: TonePlan, tone: number): number {
   return plan.baseHz + tone * plan.stepHz;
 }
 
-/** Fewest samples of one tone the encoder makes (the decoder needs a few periods to see a tone). */
-const TONE_SAMPLES_MIN = 16;
-
 /** Most repeats of a plan; far above any realistic value (the shipped plans use 2). */
 const TONE_REPEATS_MAX = 1000;
 
@@ -142,8 +139,8 @@ function render(
 }
 
 /**
- * Checks the size of a render before it is allocated: a tone must have at least `TONE_SAMPLES_MIN`
- * samples (a shorter one decodes to nothing) and the total plus one second of lead-in must fit the
+ * Checks the size of a render before it is allocated: a tone must have at least `2 * frameSizeFor(rate)`
+ * samples (two analysis frames, about 43 ms: one full frame then lies inside a tone whatever the start; a shorter one may not be found again) and the total plus one second of lead-in must fit the
  * decoder's `samplesMax`, so what the encoder makes is never refused by the decoder (`bad-samples`).
  */
 function renderSize(
@@ -152,7 +149,7 @@ function renderSize(
   sampleRate: number,
 ): TransferResult<number, ToneReason> {
   const toneLen = Math.round((plan.toneMs / 1000) * sampleRate);
-  if (toneLen < TONE_SAMPLES_MIN) return fail('bad-samples');
+  if (toneLen < 2 * frameSizeFor(sampleRate)) return fail('bad-samples');
   const gapLen = Math.round((plan.gapMs / 1000) * sampleRate);
   const total = plan.repeats * octets * 3 * toneLen + (plan.repeats - 1) * gapLen;
   if (!Number.isFinite(total) || total + sampleRate > BROWSER_LIMITS.samplesMax)

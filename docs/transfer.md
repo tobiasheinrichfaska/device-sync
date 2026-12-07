@@ -90,8 +90,8 @@ The decoder (and the browser layer's `readSamples`) takes at most `BROWSER_LIMIT
 samples, and the encoder keeps one second of the rate as room for a lead-in. `encodeToneMessage` and
 `synthesizeByte` therefore refuse with `bad-samples` a message that would not leave that room (the size is
 checked before anything is allocated, so a plan like 1e9 ms never throws) and a plan whose tone rounds to fewer
-than 16 samples (a tone that short makes no usable output; at 44100 Hz that is under 0.37 ms), so their output is never refused by
-`decodeToneMessage`. The longest payload per sampling rate (the `audible` plan from 8000 Hz; the `ultrasonic` plan only from 43045 Hz, and 96000 and 192000 hold for both):
+samples than two analysis frames of the decoder, `2 * round(rate / 46.875)` (about 43 ms: 342 samples at 8000 Hz, 1882 at 44100 Hz, 2048 at 48000 Hz; measured: a tone of one frame length is found only at some rates, so the rule keeps a whole frame inside a tone at any start), so what they make is also found by
+`decodeToneMessage` (the shipped plans use 90 ms). The longest payload per sampling rate (the `audible` plan from 8000 Hz; the `ultrasonic` plan only from 43045 Hz, and 96000 and 192000 hold for both):
 
 | Rate (Hz)                   | Longest payload (octets) |
 | --------------------------- | ------------------------ |

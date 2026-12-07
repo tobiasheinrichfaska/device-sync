@@ -113,7 +113,7 @@ export type SnapshotFailure =
   /** An erased change whose record's deletion is not in the log (a rejected change of an approval hook). */
   | 'erased-without-deletion'
   | 'too-large'
-  /** `appId` or `dataSet` is not a valid name (checked before anything is made). */
+  /** `appId` or `dataSet` is not a valid name, or `signingKey` is not a usable signing key (never a rejection). */
   | 'bad-input';
 
 export type SnapshotResult =
@@ -228,13 +228,16 @@ export async function snapshot(
     fingerprint: fingerprint(replica),
     changes: retained,
   };
-  const made: Snapshot = {
-    ...body,
-    sig: await signText(
+  let sig: string;
+  try {
+    sig = await signText(
       options.signingKey,
       snapshotSigningText(options.appId, body, options.dataSet),
-    ),
-  };
+    );
+  } catch {
+    return { ok: false, reason: 'bad-input' };
+  }
+  const made: Snapshot = { ...body, sig };
   if (JSON.stringify(made).length > limits.maxSnapshotChars)
     return { ok: false, reason: 'too-large' };
   return { ok: true, snapshot: made };

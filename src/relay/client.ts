@@ -1139,6 +1139,9 @@ export class RelayClient {
    * back (`blocked-mark`): the app calls `forget()` when the person chose to start again.
    */
   enrol(how: Enrolment, opts: { signal?: AbortSignal } = {}): Promise<RelayResult<EnrolValue>> {
+    if (how === null || typeof how !== 'object' || opts === null || typeof opts !== 'object') {
+      return Promise.resolve(local('bad-argument'));
+    }
     if (badSignal(opts)) return Promise.resolve(local('bad-argument'));
     // A caller that is already aborted starts no new flight (it would burn a one-time proof for nobody);
     // joining a flight that runs is fine.
@@ -1532,10 +1535,11 @@ export class RelayClient {
   async upgrade(
     opts: { signal?: AbortSignal; role?: string } = {},
   ): Promise<RelayResult<EnrolValue>> {
-    if (badSignal(opts)) return local('bad-argument');
+    if (opts === null || typeof opts !== 'object' || badSignal(opts)) return local('bad-argument');
     const signer = this.o.signer;
     const role = opts.role;
-    if (!signer || (role !== undefined && !RELAY_ROLE.test(role))) return local('bad-argument');
+    if (!signer || (role !== undefined && (typeof role !== 'string' || !RELAY_ROLE.test(role))))
+      return local('bad-argument');
     const scope = newScope(signalOf(opts));
     const c = await this.credentials(scope);
     if (c === 'storage') return this.cutOr(scope, 'storage');

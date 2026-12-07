@@ -307,7 +307,7 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
   const { appId, own, trust, random } = params;
   let { state } = params;
   const lim = resolveGroupLimits(params.limits);
-  if (!isDeviceText(own?.device)) return { ok: false, reason: 'bad-input' };
+  if (!isDeviceText(own?.device) || !appIdOk(appId)) return { ok: false, reason: 'bad-input' };
   if (trust.selfRemoved === true || trust.removed.includes(own.device)) {
     return { ok: false, reason: 'self-removed' };
   }
@@ -386,7 +386,7 @@ export type AcceptResult =
 export async function acceptGrant(params: AcceptParams): Promise<AcceptResult> {
   const { appId, own, trust, file } = params;
   const lim = resolveGroupLimits(params.limits);
-  if (!isDeviceText(own?.device) || !isSetText(params.state?.dataSet))
+  if (!isDeviceText(own?.device) || !isSetText(params.state?.dataSet) || !appIdOk(appId))
     return { ok: false, reason: 'bad-input' };
   let state = params.state;
   const opened = await openPayload(appId, own, trust, file, lim, 'not-a-grant');
@@ -491,7 +491,7 @@ export async function sealRotationRequest(
 ): Promise<{ ok: true; file: Uint8Array } | { ok: false; reason: GroupRefusal }> {
   const lim = resolveGroupLimits(params.limits);
   const { appId, own, to, state, random } = params;
-  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet))
+  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet) || !appIdOk(appId))
     return { ok: false, reason: 'bad-input' };
   if (!isDeviceText(to?.device)) return { ok: false, reason: 'bad-recipient' };
   const head = { set: state.dataSet, epoch: highestEpoch(state), from: own.device, to: to.device };
@@ -520,7 +520,7 @@ export async function openRotationRequest(
 ): Promise<RequestResult> {
   const { appId, own, trust, state, file } = params;
   const lim = resolveGroupLimits(params.limits);
-  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet))
+  if (!isDeviceText(own?.device) || !isSetText(state?.dataSet) || !appIdOk(appId))
     return { ok: false, reason: 'bad-input' };
   const opened = await openPayload(appId, own, trust, file, lim, 'not-a-request');
   if (!opened.ok) return opened;

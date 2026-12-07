@@ -17,7 +17,6 @@ describe('tone plan table', () => {
     { repeats: 17 },
     { repeats: 1000 },
     { fadeMs: 1000 },
-    { toneMs: 1 },
   ];
   it.each(ok)('encodes %j', (patch) => {
     const plan = { ...base, ...patch };
