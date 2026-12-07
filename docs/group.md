@@ -268,6 +268,22 @@ storage only.
   lost key store.
 - Memory: the opened state is a plain value; JavaScript cannot wipe it.
 
+## Concurrent changes of the state
+
+`getGroupState` -> modify -> `putGroupState` is a read-modify-write without a lock. A concurrent
+`rotateGroup` and `acceptGrant` (or two of either) each start from the same state and the later write
+overwrites the other's entry (a lost epoch or a lost grant). Run every read-modify-write of one group state
+through one `createWriteQueue()` and read the state inside the job; two tabs need a lock so that only one
+of them modifies the state.
+
+```ts
+const queue = createWriteQueue();
+await queue.enqueue(async () => {
+  const state = await getGroupState();
+  await putGroupState(acceptGrant(state, grant));
+});
+```
+
 ## Limits
 
 | Limit                   | Default (`GROUP_LIMITS`) | Meaning                                                                                         |

@@ -225,7 +225,8 @@ export type StoreReplicaResult =
 /**
  * Writes the replica as text with `write`. Unlike a mailbox a replica is somebody's data and is never
  * halved: a text over `maxChars` is not written (`too-large`, nothing changes in the store) and a
- * failing write (a full store) is `write-failed`; in both cases the old stored state stays as it was
+ * failing write (a full store) is `write-failed`; calls must not overlap on one target (serialise them,
+ * for example with `createWriteQueue`: an older value written last can roll back own change numbers); in both cases the old stored state stays as it was
  * and the caller still holds the replica. Never throws.
  */
 export async function storeReplica(

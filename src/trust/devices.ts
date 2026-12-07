@@ -48,6 +48,7 @@ export type DeviceError =
   | 'other-keys'
   | 'removed'
   | 'not-entered'
+  | 'self'
   | 'write-refused';
 
 export type DeviceResult =
@@ -195,7 +196,9 @@ export function setDevicePrivate(
  * device's own word is already "removed" (what the device itself or a non-voucher wrote into the
  * entry counts for nothing, so it does not make the removal unnecessary). A device id with no entry
  * in this replica answers `not-entered` (never a silent ok: a removal ordered before the entry
- * arrived would be lost; the app repeats it once the entry is here).
+ * arrived would be lost; the app repeats it once the entry is here). A device cannot remove ITSELF:
+ * the derivation ignores a write of a device into its own entry, so the call would be a silent no-op;
+ * it answers `self`.
  */
 export function removeDevice(
   replica: Replica,
@@ -203,6 +206,7 @@ export function removeDevice(
   device: string,
   origin: Origin,
 ): DeviceResult {
+  if (device === replica.device) return { ok: false, reason: 'self' };
   const old = findRecord(replica, collectionOf(o), device);
   if (!old || old.deleted || isHidden(old)) return { ok: false, reason: 'not-entered' };
   const mine = entryIndex(replica, collectionOf(o))

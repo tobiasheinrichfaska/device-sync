@@ -462,6 +462,11 @@ export class RelayClient {
     // Whatever the store holds now (credentials of another tab, a blocked mark, a text of a newer
     // format) is not ours to overwrite.
     const shown = stored === undefined ? undefined : readStoredState(stored, this.o.appId);
+    // The store held credentials when the write failed and is empty now: another tab forgot them.
+    if (stored === undefined && this.unsavedOver !== undefined) {
+      this.unsaved = undefined;
+      return local('superseded');
+    }
     if (
       (stored !== undefined && !(shown !== undefined && this.ownsStore(shown))) ||
       this.writing > 0 ||
@@ -954,13 +959,16 @@ export class RelayClient {
     if (!r.ok) return r;
     // `forget()` while the enrolment was on its way: the person chose to forget, nothing is stored.
     if (this.forgets !== forgotten) return local('superseded', 1);
+    // The baseline is read BEFORE the write that may fail: credentials another tab stores in the
+    // window after the failure must not become the baseline that `saveCredentials()` overwrites.
+    const before = await this.loadState();
     try {
       await this.writeStore(() => this.o.store.set(writeStoredCredentials(r.value.creds)));
       this.unsaved = undefined;
     } catch {
       // The relay has issued credentials (a proof or an invitation works once): keep them in memory
       // so the app can save them again (`saveCredentials()`); the device is not lost.
-      const shown = await this.loadState();
+      const shown = before;
       this.unsavedOver =
         shown !== undefined && shown !== 'storage' && shown.kind !== 'blocked'
           ? shown.credentials.access

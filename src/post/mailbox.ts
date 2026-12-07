@@ -257,7 +257,9 @@ export const STORE_ATTEMPTS = 8;
  * a full mailbox of 2000 is tried at 2000, 1000, 500 ... down to 15, not down to nothing. If every
  * write fails the old stored state stays as it was and the result is `{ ok: false }`; a mailbox
  * that was written, even a halved one, is `{ ok: true }` with the number kept and dropped, so
- * "nothing was written" can never be read as "everything was kept". Never throws.
+ * "nothing was written" can never be read as "everything was kept". Never throws. Calls must not
+ * overlap on one target (serialise them, for example with `createWriteQueue`): a halving retry of an
+ * older call can overwrite a newer mailbox.
  */
 export async function storeMailbox(
   write: (mailbox: Mailbox) => Promise<void> | void,

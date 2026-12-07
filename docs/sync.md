@@ -294,6 +294,33 @@ and the per-step notice ceilings still apply.
 A queued file of any other kind for a removed device is dropped at the step, as before. Every trusted
 device that sees the removal sends the notice; there is no election.
 
+> **WARNING: removing a middle voucher strands the devices downstream of it.** Take the chain
+> A -> B -> C -> D (A entered B, B entered C, C entered D) and let A remove B. In A's view B's vouching
+> ends, and C and D lose their trust through B: A trusts nobody, has **0 peers**, so it cannot send the
+> removal (or anything else) to C and D. C and D still trust B and never see the removal. After
+> the removal, `rotateAfterRemoval` makes the new group key for **0 devices** (`grants` is empty): the key is
+> NOT rotated for C and D, and B keeps working with them. The same happens when B removes its inviter A
+> and only a B-introduced device sits in between. Nothing is wrong with the derivation; the
+> removal simply cuts off what hung from the removed voucher.
+> **What the app must do:** before (or right after) removing a voucher that introduced others, run
+> `addDevice` on the removing device for each device downstream (C and D, with their `Introduction`s
+> and roles; ask the devices or read them from `listDevices`), sign and let it sync. Then A trusts C
+> and D (they are vouched by A), C and D see B removed, and `rotateAfterRemoval` returns grants for [C, D].
+> Or remove from the lowest-rank side: remove D, then C, then B. Check `Trust.removed` and the number of
+> `peers` after every removal; a removal that leaves the group with fewer peers than you expect is this
+> case. Pinned by `tests/trust/lifecycle-audit.test.ts` (F1).
+
+> **Concurrent mutual removal at transport level.** The derivation says two equal-rank admins that remove
+> each other are both removed, and with ALL removal records in hand every device derives exactly that.
+> But the transport stops exchanging with a device as soon as it is removed in the sender's view. If A
+> learns B's removal of C first, A cuts C off and never receives C's removal of B: then A, B and D trust
+> each other with C removed, while C trusts A and D with B removed. The outcome depends on which
+> removal reaches which viewer first. C is sent the notice but it judges `selfRemoved: false, reason:
+'no-proof'` (the signer of the proof, B, was removed by C itself), so C is **never locked**. An
+> app must treat `no-proof` while this device itself removed a device as a SPLIT, not as "not removed":
+> resolve it by hand (remove one side explicitly from a device both sides trust) or by re-enrolling. Pinned
+> by `tests/trust/lifecycle-audit.test.ts` (F2: the full-exchange and the cut-off outcome).
+
 **The notice** is one compact JSON text, members in this order, one spelling:
 `{"m":"<app>-removal:1","changes":[<change>,...]}`. The changes are the signed `set` writes to the device
 list found backwards from the removed device's entry: the writes into it (the removal itself and the entry
@@ -536,6 +563,15 @@ went, slow (`idleMs`) otherwise, and after a failed collect 2, 4, 8 ... seconds 
 | `snapshot-blocked`      | round    | a snapshot refused for approval (detail: reason), or a new `want` held back for it (detail: `approval`)                                    |
 | `snapshot-too-large`    | outbound | the snapshot is over `maxSnapshotChars` or `maxSnapshotChanges`: not made                                                                  |
 | `notice-too-large`      | outbound | the chain that proves a removal is over the notice limits: the device cannot be told                                                       |
+
+## Calling `syncOnce`: one replica, one `SyncState`, one call at a time
+
+A replica needs exactly one `SyncState`, and calls on it must be sequential. `busy` guards only the same
+`SyncState`: two calls from two different states (or the same replica value fed to two calls) each start
+from that value, and the one that assigns its result last drops the changes the other applied. Keep the
+newest replica in one variable, feed it to one call, assign the result, then call again; serialise
+the calls and the writes to storage with `createWriteQueue()`, and see `docs/channel.md` ("One writer at a
+time") for `storeReplica` and `storeMailbox`.
 
 ## What is NOT protected
 

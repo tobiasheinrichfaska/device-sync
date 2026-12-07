@@ -171,6 +171,22 @@ too large for its store (a snapshot and a new device id, `rehome`).
 | `bad-approval`     | the approval state is unreadable                                        |
 | `approval-overlap` | a change is both held for approval and in the log                       |
 
+### One writer at a time
+
+`storeReplica` takes a snapshot of the replica value and then awaits the caller's `write`. Two overlapping
+calls can finish in the wrong order: the older value is written last, an own-change number is rolled back
+and used again after a restart (`forged:own-history` at the peers). The same holds for `storeMailbox`
+(its halving retry can overwrite a newer mailbox). **The caller must serialise writes to one target** and
+take the value inside the job. `createWriteQueue()` (core, exported) does this inside one tab; two tabs need
+a lock (`createSingleListener`) so that only one of them writes.
+
+```ts
+const queue = createWriteQueue();
+const save = () => queue.enqueue(() => storeReplica(write, currentReplica()));
+```
+
+A plain promise chain (`tail = tail.then(job, job)`) works as well.
+
 ## Rehome
 
 `rehome(replica, newDevice)`: the same data, writing as `newDevice` from now on (a new device id means new

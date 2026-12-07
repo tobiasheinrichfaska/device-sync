@@ -1,6 +1,6 @@
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
 import { resolveValidators } from './ids.ts';
-import type { DeviceEntry, Introduction, ProtocolOptions, Voucher } from './types.ts';
+import type { DeviceEntry, DeviceStatus, Introduction, ProtocolOptions, Voucher } from './types.ts';
 import {
   decodeUtf8,
   isCode,
@@ -332,6 +332,7 @@ export type ReplyCheck =
       readonly reason:
         | 'no-invitation'
         | 'no-inviter'
+        | 'inviter-not-trusted'
         | 'expired'
         | 'wrong-inviter'
         | 'own-device'
@@ -362,6 +363,13 @@ export async function invitationId(open: OpenInvitation): Promise<string> {
  * without them the answer is refused as `no-inviter` (never silently skipped). The function keeps no
  * state: pass `used` (the app's ledger, see `invitationId`) so one invitation is taken once; without it
  * a second reply with the same code also passes.
+ *
+ * WARNING: `inviter` is normally an entry from `listDevices`, which is the RAW record (`removed` is
+ * what some device wrote last, never the derived verdict). A removed inviter looks fine there, its
+ * `mayInvite` answers yes, and the device it admits is trusted by nobody. Pass `status` (the inviter's
+ * `deviceStatus`, derived) so that an inviter that is not trusted (removed included) is refused as
+ * `inviter-not-trusted`. Without `status` the old behaviour stays: nothing is checked about the
+ * inviter's standing here.
  */
 export async function checkReply(
   o: ProtocolOptions & { readonly voucher: Voucher },
@@ -371,9 +379,13 @@ export async function checkReply(
   now: number,
   inviter: DeviceEntry,
   used?: InvitationLedger,
+  status?: DeviceStatus,
 ): Promise<ReplyCheck> {
   if (!open) return { ok: false, reason: 'no-invitation' };
   if (!inviter || !o.voucher) return { ok: false, reason: 'no-inviter' };
+  if (status && (!status.trusted || status.removed)) {
+    return { ok: false, reason: 'inviter-not-trusted' };
+  }
   if (!(now < open.until)) return { ok: false, reason: 'expired' };
   if (reply.to !== ownDevice) return { ok: false, reason: 'wrong-inviter' };
   const valid = resolveValidators(o.valid);

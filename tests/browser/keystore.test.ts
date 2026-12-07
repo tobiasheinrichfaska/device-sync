@@ -402,6 +402,40 @@ describe('wipe', () => {
     tab.close();
   });
 
+  it('is final at once: a write issued after wipe() was called is refused and nothing survives', async () => {
+    const idb = new FakeIdb();
+    const { store } = await opened(idb);
+    idb.faults.ignoreVersionChange = true;
+    const tab = await idb.otherTab(DB.name);
+    const [w, p, q] = await Promise.all([
+      store.wipe(),
+      store.putText('secret', 'KEY'),
+      (async () => relayCredentialStore(store).set('late'))().then(
+        () => 'ok',
+        (e: { code: string }) => e.code,
+      ),
+    ]);
+    expect(w.ok).toBe(true);
+    expect(p).toEqual({ ok: false, reason: 'closed' });
+    expect(q).toBe('closed');
+    expect(idb.raw(DB.name, 'secret')).toBeUndefined();
+    expect(store.isOpen()).toBe(false);
+    expect(await store.wipe()).toEqual({ ok: false, reason: 'closed' });
+    tab.close();
+  });
+
+  it('a write issued before wipe() still completes, then the clear removes it', async () => {
+    const idb = new FakeIdb();
+    const { store } = await opened(idb);
+    idb.faults.ignoreVersionChange = true;
+    const tab = await idb.otherTab(DB.name);
+    const [p, w] = await Promise.all([store.putText('early', 'x'), store.wipe()]);
+    expect(p.ok).toBe(true);
+    expect(w.ok).toBe(true);
+    expect(idb.raw(DB.name, 'early')).toBeUndefined();
+    tab.close();
+  });
+
   it('when both the clear and the delete fail, it says so', async () => {
     const idb = new FakeIdb();
     const { store } = await opened(idb);

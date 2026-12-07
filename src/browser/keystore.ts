@@ -272,6 +272,8 @@ export async function openKeyStore(
 
 function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStore {
   let open = true;
+  // Set the moment `wipe()` is called: later calls answer `closed`; only the clear itself still runs.
+  let wiping = false;
   const closeDb = (): void => {
     if (!open) return;
     open = false;
@@ -291,9 +293,10 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
   function transact(
     mode: 'readonly' | 'readwrite',
     body: (os: IdbObjectStoreLike) => IdbRequestLike,
+    allowClosing = false,
   ): Promise<StoreResult<unknown>> {
     return new Promise((resolve) => {
-      if (!open) return resolve(fail('closed'));
+      if (!open || (wiping && !allowClosing)) return resolve(fail('closed'));
       let done = false;
       const finish = (r: StoreResult<unknown>): void => {
         if (done) return;
@@ -355,7 +358,7 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
   };
 
   return {
-    isOpen: () => open,
+    isOpen: () => open && !wiping,
     close: closeDb,
     async getKeys(name) {
       const r = await read(name, 'keys');
@@ -425,7 +428,11 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
     },
     async wipe() {
       // Clear first: the data is gone even if another tab keeps the database from being deleted.
-      const cleared = await transact('readwrite', (os) => os.clear());
+      // The store is final from this call on: a write issued later answers `closed`, so it cannot queue
+      // behind the clear and survive it (writes issued before this call run before the clear).
+      if (wiping || !open) return fail('closed');
+      wiping = true;
+      const cleared = await transact('readwrite', (os) => os.clear(), true);
       closeDb();
       const deleted = await new Promise<StoreResult<null>>((resolve) => {
         let req;

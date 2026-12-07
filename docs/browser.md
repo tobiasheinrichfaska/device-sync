@@ -142,7 +142,9 @@ connection and deletes the database.
 | another tab upgrades or deletes the database          | this connection is closed at once (`onversionchange`); every later call answers `closed`              |
 | a value that cannot be cloned                         | `bad-value`                                                                                           |
 
-`wipe` clears the store first, then closes and deletes the database: the data is gone even if another tab
+`wipe` is final from the moment it is called: the store counts as closed at once, so a write issued after
+`wipe()` (also through the credential store) answers `closed` and cannot survive the clear; writes issued
+before the call run before the clear. It clears the store first, then closes and deletes the database: the data is gone even if another tab
 keeps the delete from finishing (`blocked`); it answers ok when either step succeeded and the failure of the
 delete only when both failed.
 

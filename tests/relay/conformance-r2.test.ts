@@ -109,3 +109,23 @@ describe('revision 2: the runner fails broken servers', () => {
     });
   }
 });
+
+describe('revision 2: alignMs follows the injected clock', () => {
+  it('a frozen injected clock does not make the runner wait about a second per step', async () => {
+    const frozen = 5_000_000_000_500; // ms 500 of the second: never inside [20, 320)
+    const server = serverForR2({ now: () => frozen });
+    const aligned = CASES_R2.cases
+      .filter((c) => JSON.stringify(c).includes('"alignMs"'))
+      .map((c) => c.name);
+    expect(aligned.length).toBeGreaterThan(0);
+    const t0 = Date.now();
+    await runConformance(BASE, server.fetch, {
+      cases: CASES_R2,
+      control: server.control,
+      now: () => frozen,
+      only: (n) => aligned.includes(n),
+    });
+    // old code: about 1.1 s per aligned step by the machine's clock
+    expect(Date.now() - t0).toBeLessThan(1500);
+  });
+});

@@ -94,6 +94,12 @@ partial notice, a notice about another device, or no verdict leaves the state as
 knows nothing of the trust layer; it never sees the notice itself. Store the returned state at once: the
 driver keeps the proof in RAM only, so after a restart the stored lock state is what keeps the device shut.
 
+On an unusable state the proof is dropped: `storeLockState` of an unusable value answers `''` (nothing to
+store) and `lockRemovedBy(undefined, { selfRemoved: true })` answers `undefined`, so a verdict that arrives
+while the stored state is unreadable leaves no trace in the lock layer. The app must keep the removal verdict
+itself (and treat the device as removed) and must not repair an unreadable state with a fresh `lockStart`,
+which would lose it.
+
 ## Operator orders
 
 One signed text per order, for one target device. Compact JSON, members in this order, one spelling:

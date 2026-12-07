@@ -226,16 +226,23 @@ interface Env {
   readonly ctx: Context;
 }
 
-/** Wait (bounded, real time) until the clock's millisecond in the second is in [from, from + 300). */
+/**
+ * Wait until the injected clock's millisecond in the second is in [from, from + 300). Bounded by the
+ * injected clock and by a number of tries: when that clock does not advance across a wait (frozen),
+ * the run goes on unaligned.
+ */
 async function alignToSecond(nowMs: () => number, from: number): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < 1100) {
-    const ms = ((nowMs() % 1000) + 1000) % 1000;
+  const startClock = nowMs();
+  for (let tries = 0; tries < 60; tries++) {
+    const t = nowMs();
+    const ms = ((t % 1000) + 1000) % 1000;
     if (ms >= from && ms < from + 300) return;
+    if (t - startClock > 1100) return;
     const wait = ms < from ? from - ms : 1000 - ms + from;
     await new Promise<void>((resolve) =>
       globalThis.setTimeout(resolve, Math.max(1, Math.min(wait, 50))),
     );
+    if (tries > 0 && nowMs() === t) return;
   }
 }
 

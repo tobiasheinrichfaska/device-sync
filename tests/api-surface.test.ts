@@ -143,6 +143,7 @@ const ENTRY = [
   'createInvitation',
   'createSingleListener',
   'createToneListener',
+  'createWriteQueue',
   'currentRoster',
   'dayChecks',
   'dayNumber',

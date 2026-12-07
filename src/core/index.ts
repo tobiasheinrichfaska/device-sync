@@ -9,3 +9,4 @@ export * from './file.ts';
 export * from './day.ts';
 export * from './envelope.ts';
 export * from './keyExport.ts';
+export * from './queue.ts';

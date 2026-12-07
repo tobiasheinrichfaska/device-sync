@@ -230,5 +230,11 @@ console.log(listDevices(b.replica, TRUST).map((d) => d.name)); // the device lis
 
 - Replace the stand-in relay by a `RelayClient` (`docs/relay-protocol.md`) and keep keys in the
   browser key store (`docs/browser.md`).
+- **Removing a device that introduced others** strands everything downstream of it: in A -> B -> C -> D,
+  A removing B leaves A with no peers, C and D never see the removal and the group key is rotated for
+  nobody. First `addDevice` the downstream devices on the removing device (or remove from the lowest
+  rank side) and check `Trust.removed` and the peers (`docs/sync.md`, "Removal notice").
+- `checkReply` takes the inviter's entry from `listDevices`, which is the RAW record. Pass the derived
+  `deviceStatus` of the inviter as the last argument, or a removed inviter is accepted.
 - Read `docs/sync.md` for the round, the report, removal and the mailbox exchange, and
   `docs/threat-model.md` for what is and is not protected.

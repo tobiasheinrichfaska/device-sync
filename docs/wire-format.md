@@ -627,7 +627,9 @@ itself is always a root and its own writes always count.
    its own entry and a later `removed: false` count for nothing), the removal is **effective** when
    `r` is reachable from the roots inside P by a chain that does not pass through `t`; `t` is then
    removed. There is **no tie-break by device id** (a joining device chooses its own id): two devices
-   of EQUAL rank that remove each other are both removed, whichever id is smaller. What follows,
+   of EQUAL rank that remove each other are both removed, whichever id is smaller (for a viewer that
+   holds BOTH removal records: a transport that stops exchanging with a device it sees removed can keep
+   one record from a viewer, and then the viewers end in different states, `docs/sync.md`). What follows,
    stated plainly: (a) a removal made by a device PERSISTS after that device is itself removed by a
    device of the same or a higher rank; only a device of lower rank can undo the damage, by
    removing the remover (then the remover's removals no longer count, as it is removed at a lower
@@ -668,7 +670,7 @@ Reasons (`deviceStatus(replica, id, { ...options, direct })`: `{ trusted, checka
 reasons }`): `key-conflict`, `key-mismatch`, `relay-conflict`, `removed`, `not-vouched`.
 `listDevices` is only a display of the raw entries (what some device wrote last, whoever it was, a
 device writing its own role included): never use it for authorization. `addDevice` and `removeDevice`
-(`removeDevice` of an id with no entry here answers `not-entered`, never a silent ok: repeat it once the entry has arrived)
+(`removeDevice` of an id with no entry here answers `not-entered`, never a silent ok: repeat it once the entry has arrived; of the device's OWN id it answers `self`, since a write into one's own entry counts for nothing)
 decide against the derived state, not against the raw entry. `deviceKeySource` gives the key of every
 checkable device (rule 5: not only T), derives once per replica state, and lists the device
 collection in `neverErase`.

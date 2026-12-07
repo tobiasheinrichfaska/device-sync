@@ -213,6 +213,61 @@ describe('enrolment', () => {
     expect((await h.client.ping()).ok).toBe(true);
   });
 
+  it('saveCredentials does not bring back credentials another tab forgot (the store is empty now)', async () => {
+    let text: string | undefined;
+    let fails = false;
+    const h = harness({
+      store: {
+        get: () => text,
+        set: (t: string) => {
+          if (fails) throw new Error('quota');
+          text = t;
+        },
+        remove: () => {
+          text = undefined;
+        },
+      },
+    });
+    expect((await h.client.enrol({ proof: await proofFor(h) })).ok).toBe(true);
+    fails = true;
+    expect(fail(await h.client.enrol({ proof: await proofFor(h) })).kind).toBe('store-failed');
+    text = undefined; // another tab forgot
+    fails = false;
+    expect(fail(await h.client.saveCredentials()).kind).toBe('superseded');
+    expect(text).toBeUndefined();
+  });
+
+  it('credentials another tab stores right after the failed write are not the baseline that is overwritten', async () => {
+    let text: string | undefined;
+    let fails = false;
+    let other: string | undefined;
+    const h = harness({
+      store: {
+        get: () => text,
+        set: (t: string) => {
+          if (fails) {
+            fails = false;
+            text = other; // another tab wins the window after the failure
+            throw new Error('quota');
+          }
+          text = t;
+        },
+        remove: () => {
+          text = undefined;
+        },
+      },
+    });
+    expect((await h.client.enrol({ proof: await proofFor(h) })).ok).toBe(true);
+    other = text; // stands in for a newer state of another tab: use a second enrolment's text
+    const h2 = harness();
+    expect((await h2.client.enrol({ proof: await proofFor(h2) })).ok).toBe(true);
+    other = h2.store.value;
+    fails = true;
+    expect(fail(await h.client.enrol({ proof: await proofFor(h) })).kind).toBe('store-failed');
+    expect(fail(await h.client.saveCredentials()).kind).toBe('superseded');
+    expect(text).toBe(other);
+  });
+
   it('a store that cannot be read gives the kind storage', async () => {
     const broken = harness({
       store: {
