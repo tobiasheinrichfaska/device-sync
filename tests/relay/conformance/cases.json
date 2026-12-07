@@ -7178,7 +7178,6 @@
             }
           },
           "expect": {
-            "mayCloseConnection": true,
             "status": 400,
             "headers": {
               "access-control-allow-origin": "https://delta.example"

@@ -2,6 +2,7 @@
 
 ## 0.0.0 (unreleased)
 
+- relay conformance runner: a string longer than its `maxLength` fails the step, and the step that sends exactly the documented limit (6291448) no longer accepts a closed connection (only the over-limit steps may close it); log: `rehome` refuses the reserved names `__proto__`, `constructor`, `prototype` as `bad-device` (writing refuses them too)
 - relay conformance runner: an empty answer body no longer passes a step that expects a body, and an extra answer member named like an `Object.prototype` member (`constructor`) is flagged as not in the protocol (own-property checks); `tests/relay/conformance.test.ts`
 - transfer: the callee of a direct connection waits `answerMs` + `connectMs` (not only `connectMs`) after it made its answer text, so a person who carries the text for more than 15 s no longer finds the callee already failed while the caller still waits
 - log/snapshot: `catchUp` also applies an absolute ceiling `SNAPSHOT_COUNTER_MAX` (2^40) to the snapshot clock, retained change clocks (`clock-jump`) and vector entries and retained change numbers (new code `counter-limit`); tests: `tests/log/snapshot-ceiling.test.ts`

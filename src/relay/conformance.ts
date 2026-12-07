@@ -394,6 +394,9 @@ function match(expected: unknown, actual: unknown, at: string, reasons: string[]
     if (t === 'any') return;
     if (t === 'string') {
       if (typeof actual !== 'string') return void reasons.push(`${at}: expected a string`);
+      const { maxLength } = expected;
+      if (typeof maxLength === 'number' && actual.length > maxLength)
+        reasons.push(`${at}: ${actual.length} characters, over ${maxLength}`);
       const pattern = expected['pattern'];
       if (typeof pattern === 'string' && !new RegExp(pattern).test(actual)) {
         reasons.push(

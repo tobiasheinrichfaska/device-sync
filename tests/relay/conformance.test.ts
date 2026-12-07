@@ -253,3 +253,40 @@ describe('conformance runner is strict about what a broken relay may answer', ()
     expect(ok.results[0]?.reasons.filter((x) => x.includes('body'))).toEqual([]);
   });
 });
+
+describe('conformance runner: lengths and boundaries', () => {
+  it('a string longer than maxLength in an expected body fails', async () => {
+    const cases = {
+      format: 'relay-conformance/1' as const,
+      fixture: CASES.fixture,
+      cases: [
+        {
+          name: 'maxlen',
+          steps: [
+            {
+              name: 'health',
+              request: { method: 'GET', path: '/gesund' },
+              expect: { status: 200, body: { fehler: { $type: 'string', maxLength: 5 } } },
+            },
+          ],
+        },
+      ],
+    };
+    const fetchLong = (async () =>
+      new Response('{"fehler":"abcdefgh"}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+    const r = await runConformance(BASE, fetchLong, { cases });
+    expect(r.results[0]?.reasons.join(' ')).toContain('over 5');
+  });
+
+  it('the exact-limit "is read" step does not accept a closed connection', () => {
+    const steps = CASES.cases.flatMap((c) => c.steps);
+    const exact = steps.filter((s) =>
+      JSON.stringify(s.request?.body ?? '').includes('"count":6291448'),
+    );
+    expect(exact.length).toBe(1);
+    expect(exact[0]?.expect?.mayCloseConnection).toBeUndefined();
+  });
+});
