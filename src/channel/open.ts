@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // Opening a channel: the envelopes a device holds (its own mailbox) are opened with its keys, the
 // author is checked against the trust layer and the app's role rule, and every change is judged by its
 // signature and the app's rights before it is merged. One bad envelope is dropped and named; the others
@@ -125,11 +126,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     return c === undefined || (typeof c === 'function' ? c(channel) : c.has(channel));
   };
   const may = (device: string, channel: string): boolean => {
-    try {
-      return params.mayWrite(device, channel) === true;
-    } catch {
-      return false;
-    }
+    return allowsOnly(() => params.mayWrite(device, channel));
   };
   interface Later {
     readonly problem: ChannelProblem;

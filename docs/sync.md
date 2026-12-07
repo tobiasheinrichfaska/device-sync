@@ -580,6 +580,12 @@ newest replica in one variable, feed it to one call, assign the result, then cal
 the calls and the writes to storage with `createWriteQueue()`, and see `docs/channel.md` ("One writer at a
 time") for `storeReplica` and `storeMailbox`.
 
+## Hooks
+
+`mayExchange`, `mayCarry`, `mayAcknowledge`, `trustProducer` and the approval hook must be synchronous and
+return exactly `true` to allow; a Promise, a throw or any other answer refuses (see
+[rights.md](rights.md#every-gating-hook-is-synchronous-and-answers-exactly-true)).
+
 ## What is NOT protected
 
 - The relay sees app, device ids, sizes, timing and who talks to whom. Frames and sealed files hide content,

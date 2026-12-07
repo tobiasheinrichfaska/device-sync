@@ -5,7 +5,7 @@ import { LogCache } from './logCache.ts';
 import { merge } from './merge.ts';
 import { checkRights, type RightsOptions } from './rights.ts';
 import type { Change, DeviceId, FieldRules, Replica } from './types.ts';
-import { own, ruleAnswer, swallowThenable } from './validate.ts';
+import { allowsOnly, own, ruleAnswer, swallowThenable } from './validate.ts';
 import { seen as seenIn } from './vector.ts';
 
 /**
@@ -123,7 +123,8 @@ export interface JudgeOptions {
    * is dead forever, the content is erased on every device) and every member's signature makes one
    * valid, so the default is SAFE: without this hook every final deletion is judged false
    * (`delete-not-allowed`). An app that needs deletions passes a rule (e.g. only the creator, only
-   * an administrator).
+   * an administrator). Fail closed: only the answer `true` allows (a Promise or a throw refuses); a
+   * refusal in this plain path carries no detail.
    */
   readonly allowFinalDelete?: (author: DeviceId, change: Change, state: Replica) => boolean;
   /**
@@ -131,7 +132,8 @@ export interface JudgeOptions {
    * `receiveJudged` buffers a verified change: `count` is how many changes of this author the
    * session holds so far, this one included; `false` ENDS THE READING of the session (it is
    * `truncated`, everything verified so far is taken, the next session continues; not a refusal).
-   * Default: unlimited. `mayWrite` bounds what an author may write at all.
+   * Default: unlimited. `mayWrite` bounds what an author may write at all. Synchronous; only `true`
+   * allows (a Promise or a throw cuts like `false`).
    */
   readonly quota?: (author: DeviceId, count: number, state: Replica) => boolean;
   /**
@@ -829,7 +831,7 @@ export async function admit(
       judging.pending.push(change);
     } else {
       const count = (judging.counts.get(change.device) ?? 0) + 1;
-      if (options.quota && !options.quota(change.device, count, state)) {
+      if (options.quota && !allowsOnly(() => options.quota?.(change.device, count, state))) {
         cut = 'quota';
         break;
       }
@@ -976,7 +978,7 @@ export async function settle(
         const count = (counts.get(change.device) ?? 0) + 1;
         if (
           blocked.has(change.device) ||
-          (options.quota && !options.quota(change.device, count, state))
+          (options.quota && !allowsOnly(() => options.quota?.(change.device, count, state)))
         ) {
           blocked.add(change.device);
           dropped.push(change);

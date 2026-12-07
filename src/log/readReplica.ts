@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // A replica at rest: the strict reader of what `replicaToStored` wrote, and a size-guarded store
 // result. The stored form carries only what cannot be derived (device, clock, vector, the log, the
 // snapshot base, the approval state); the collections and the conflict notices are REBUILT from the
@@ -135,7 +136,7 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
   const { device } = options;
   if (raw.device !== device) return fail('wrong-device');
   const idOk = options.deviceId ?? ((s: string) => /^[A-Za-z0-9._-]{1,80}$/.test(s));
-  if (!idOk(device)) return fail('wrong-device');
+  if (!allowsOnly(() => idOk(device))) return fail('wrong-device');
   if (!count(raw.clock)) return fail('bad-clock');
   const vector = parseVector(raw.vector, options);
   if (!vector) return fail('bad-vector');

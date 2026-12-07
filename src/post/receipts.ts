@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // The record of receipts: how an office-like device tells the carriers of the mailbox which envelopes
 // it has taken in, so they drop them (`applyReceipts`). The record lives in the app's own data (a
 // collection of a data set that the carriers hold), one record per writing device, one field per
@@ -161,11 +162,7 @@ export function receiptsOf(replica: Replica, options: ReceiptOptions = {}): Rece
   const out: Receipt[] = [];
   const accepts = (by: string): boolean => {
     if (!options.mayAcknowledge) return true;
-    try {
-      return options.mayAcknowledge(by) === true;
-    } catch {
-      return false;
-    }
+    return allowsOnly(() => options.mayAcknowledge?.(by));
   };
   for (const [by, ids] of [...byAuthor].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!accepts(by)) continue;

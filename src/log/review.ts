@@ -4,7 +4,7 @@ import type { ParseOptions } from './parse.ts';
 import { indexOf } from './recordIndex.ts';
 import { DELETED_FIELD, findRecord, write, type WriteFailure } from './replica.ts';
 import type { Change, DeviceId, FieldValue, Origin, Replica, StoredRecord } from './types.ts';
-import { dict } from './validate.ts';
+import { allowsOnly, dict } from './validate.ts';
 import { isNewer } from './vector.ts';
 
 /**
@@ -122,22 +122,14 @@ function contextOf(config: ReviewConfig): Context {
     approver: (device) => {
       let answer = memo.get(device);
       if (answer === undefined) {
-        try {
-          answer = config.isApprover(device) === true;
-        } catch {
-          answer = false;
-        }
+        answer = allowsOnly(() => config.isApprover(device));
         memo.set(device, answer);
       }
       return answer;
     },
     reviewed: (collection) => {
       if (!reviewed) return true;
-      try {
-        return reviewed(collection) === true;
-      } catch {
-        return false;
-      }
+      return allowsOnly(() => reviewed(collection));
     },
     hidden: config.hiddenField ?? DELETED_FIELD,
   };

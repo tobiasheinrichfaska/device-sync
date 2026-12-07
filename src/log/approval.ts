@@ -11,7 +11,7 @@ import type {
   MergeResult,
   Replica,
 } from './types.ts';
-import { isPlain, own } from './validate.ts';
+import { isPlain, own, swallowThenable } from './validate.ts';
 import { seen } from './vector.ts';
 
 /**
@@ -81,6 +81,7 @@ function ask(hook: ApprovalHook | undefined, change: Change, replica: Replica): 
     const answer = hook(change, replica) as unknown;
     if (answer === true || answer === 'apply') return 'apply';
     if (answer === 'reject') return 'reject';
+    swallowThenable(answer);
   } catch {
     // a hook that fails holds: nothing is applied by accident
   }

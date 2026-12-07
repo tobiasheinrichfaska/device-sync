@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // Moving a data set to a new device id: the same data, numbering anew under another id. The old id
 // stays in the log as an author of what it wrote; the new id must never have written anything, or its
 // numbers would clash with what is there.
@@ -24,7 +25,7 @@ export function rehome(
   options: { readonly deviceId?: (id: string) => boolean } = {},
 ): RehomeResult {
   const valid = options.deviceId ?? ((s: string) => DEFAULT_DEVICE_ID.test(s));
-  if (typeof newDevice !== 'string' || !valid(newDevice))
+  if (typeof newDevice !== 'string' || !allowsOnly(() => valid(newDevice)))
     return { ok: false, reason: 'bad-device' };
   if (newDevice === replica.device) return { ok: true, replica };
   if (

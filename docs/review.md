@@ -139,3 +139,5 @@ relations between the retained writes need (`reviewRetention`), a small multiple
 and not the history. Settlements are identical for the approver writes that no other device's last write
 knew; the hint of an older approver write may be missing or show other rivals. A later write that names an
 older head than the retained one reads less knowledge (see `docs/snapshot.md`).
+
+Hooks (`isApprover`, `reviewed`, `trustProducer`, the approval hook, `mayInvite`, `canVouch`) are synchronous and allow only by answering exactly `true`; a Promise or a throw refuses ([rights.md](rights.md#every-gating-hook-is-synchronous-and-answers-exactly-true)).

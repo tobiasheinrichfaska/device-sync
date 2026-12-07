@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // Operator lock and unlock orders: one signed text for one target device. The signature is made with a
 // device signing key of the trust layer and checked against a key the caller looks up; whether that
 // device MAY give orders is a predicate the caller must pass (there is no default). Strict reader: one
@@ -156,7 +157,7 @@ export async function applyLockOrder(
     const o = readLockOrder(text, p.appId);
     if (o === undefined) return { ok: false, reason: 'not-an-order' };
     if (o.to !== p.self) return { ok: false, reason: 'wrong-device' };
-    if (o.from === p.self || p.mayOperate(o.from) !== true) {
+    if (o.from === p.self || !allowsOnly(() => p.mayOperate(o.from))) {
       return { ok: false, reason: 'not-allowed' };
     }
     if (o.n <= state.opN) return { ok: false, reason: 'replayed' };

@@ -57,6 +57,7 @@ import {
   type Trust,
 } from '../trust/index.ts';
 import { FORBIDDEN_NAMES } from '../log/validate.ts';
+import { allowsOnly } from '../core/hook.ts';
 import { resolveSyncLimits, type SyncCode } from './limits.ts';
 import type { SyncHeld } from './sets.ts';
 import type { SyncConfig } from './step.ts';
@@ -387,22 +388,14 @@ export async function makeExchangeFile(
   }
   const rosterPeer = { device: peer.device, dh: peer.dh, relayId: peer.relayId ?? '' };
   const allowed = [...replicas.keys()].filter((name) => {
-    try {
-      const rule = cfg.sets?.[name]?.mayExchange;
-      return rule ? rule(rosterPeer, trust) === true : true;
-    } catch {
-      return false;
-    }
+    const rule = cfg.sets?.[name]?.mayExchange;
+    return rule ? allowsOnly(() => rule(rosterPeer, trust)) : true;
   });
   const today = new Date(params.nowMs).toISOString().slice(0, 10);
   const postLim = resolvePostLimits(cfg.post?.limits);
   let envelopes: readonly Envelope[] = [];
-  let carries = false;
-  try {
-    carries = cfg.post?.mayCarry ? cfg.post.mayCarry(rosterPeer, trust) === true : true;
-  } catch {
-    carries = false;
-  }
+  const carryRule = cfg.post?.mayCarry;
+  const carries = carryRule ? allowsOnly(() => carryRule(rosterPeer, trust)) : true;
   if (cfg.post && carries) {
     const box = pruneMailbox(appId, params.held?.mailbox ?? EMPTY_MAILBOX, today, postLim);
     envelopes = (box ?? EMPTY_MAILBOX).items.slice(-lim.maxExchangeEnvelopes);
@@ -649,12 +642,8 @@ export async function takeExchangeFile(
   });
   const rosterPeer = { device: peer.device, dh: peer.dh, relayId: peer.relayId ?? '' };
   const mayExchange = (set: string): boolean => {
-    try {
-      const rule = cfg.sets?.[set]?.mayExchange;
-      return rule ? rule(rosterPeer, trust) === true : true;
-    } catch {
-      return false;
-    }
+    const rule = cfg.sets?.[set]?.mayExchange;
+    return rule ? allowsOnly(() => rule(rosterPeer, trust)) : true;
   };
   const ownKey = { device: own.device, publicKey: own.keys.signing.publicKey };
   let otherKeys = channelKeys(trust, ownKey).keys;
@@ -740,12 +729,8 @@ export async function takeExchangeFile(
   let mailbox = params.held?.mailbox ?? EMPTY_MAILBOX;
   let received: readonly Envelope[] = [];
   if (payload.envelopes.length > 0) {
-    let carries = false;
-    try {
-      carries = cfg.post?.mayCarry ? cfg.post.mayCarry(rosterPeer, trust) === true : true;
-    } catch {
-      carries = false;
-    }
+    const carryRule = cfg.post?.mayCarry;
+    const carries = carryRule ? allowsOnly(() => carryRule(rosterPeer, trust)) : true;
     if (!cfg.post) {
       drop('post-disabled');
     } else if (!carries) {

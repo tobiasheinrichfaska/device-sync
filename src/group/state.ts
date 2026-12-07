@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // The state of one device for one data set: the keys of every retained epoch. A plain value; every
 // function returns a new one. The key of an epoch is chosen by one rule on the keys held (see
 // `preferredKey`), so devices that hold the same keys choose the same key.
@@ -42,7 +43,7 @@ export function preferredKey(
   // Only keys the app accepts (e.g. not by a removed author) compete; the order of `keys` is epoch, then author.
   let best: GroupKey | undefined;
   for (const k of state.keys) {
-    if (usable(k) === true && (best === undefined || k.epoch > best.epoch)) best = k;
+    if (allowsOnly(() => usable(k)) && (best === undefined || k.epoch > best.epoch)) best = k;
   }
   return best;
 }

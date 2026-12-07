@@ -187,3 +187,5 @@ for 3000 records written four times each the 12000 changes become about 3000 (`t
 
 Version 1. The format of a change is unchanged; `Replica.base` is optional, so stored replicas stay
 readable. The limits table in `docs/wire-format.md` lists the two new limits.
+
+Hooks (`isApprover`, `reviewed`, `trustProducer`, the approval hook, `mayInvite`, `canVouch`) are synchronous and allow only by answering exactly `true`; a Promise or a throw refuses ([rights.md](rights.md#every-gating-hook-is-synchronous-and-answers-exactly-true)).

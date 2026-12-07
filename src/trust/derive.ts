@@ -1,6 +1,7 @@
 // The trust derivation (docs/wire-format.md, "Trust derivation"). One engine, written as a generator
 // that asks for signature checks, so the same code runs asynchronously (`deriveAsync`, real checks) and
 // synchronously for decisions about this device's own log (`deriveSync`, the log counts as judged).
+import { allowsOnly } from '../core/hook.ts';
 import { importPublicKey, isPoint, verifyText } from '../core/index.ts';
 import {
   changeCheckValue,
@@ -303,11 +304,7 @@ function* closure(ctx: Ctx, excluded: ReadonlySet<string>): Gen<Members> {
   const entries: TrustedDevice[] = [];
   const position = new Map<string, number>();
   const can = (entry: TrustedDevice): boolean => {
-    try {
-      return ctx.o.voucher.canVouch(entry, entries) === true;
-    } catch {
-      return false;
-    }
+    return allowsOnly(() => ctx.o.voucher.canVouch(entry, entries));
   };
   for (const d of ctx.direct) {
     if (excluded.has(d.device) || members.has(d.device)) continue;

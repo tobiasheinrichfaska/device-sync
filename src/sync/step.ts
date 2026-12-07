@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // One step of the sync driver. The app calls `syncOnce` when it likes (a timer, a poll loop, a
 // visibility change); the step reads the clock only from its parameter, keeps no timer and never
 // loops: collect, judge, answer, ask, drop, report.
@@ -461,18 +462,12 @@ async function run(
     aim();
   };
   const may = (ctx: SetCtx, peer: Peer): boolean => {
-    try {
-      return ctx.config?.mayExchange ? ctx.config.mayExchange(peer, trust) === true : true;
-    } catch {
-      return false;
-    }
+    const rule = ctx.config?.mayExchange;
+    return rule ? allowsOnly(() => rule(peer, trust)) : true;
   };
   const mayCarry = (peer: Peer): boolean => {
-    try {
-      return postCfg?.mayCarry ? postCfg.mayCarry(peer, trust) === true : true;
-    } catch {
-      return false;
-    }
+    const rule = postCfg?.mayCarry;
+    return rule ? allowsOnly(() => rule(peer, trust)) : true;
   };
 
   // The mailbox: pruned once per step, kept only when envelope traffic is configured.
@@ -1043,11 +1038,7 @@ async function run(
       mailbox,
       receipts,
       (by) => {
-        try {
-          return postCfg.mayAcknowledge?.(by, trust) === true;
-        } catch {
-          return false;
-        }
+        return allowsOnly(() => postCfg.mayAcknowledge?.(by, trust));
       },
       today,
       postLim,

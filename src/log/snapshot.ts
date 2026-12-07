@@ -9,7 +9,7 @@ import { fingerprint } from './protocol.ts';
 import { reviewRetention } from './review.ts';
 import { judgeRetained, type JudgeOptions, type Rejection } from './signing.ts';
 import type { ApprovalHook, Change, DeviceId, Replica, VersionVector } from './types.ts';
-import { dict, isPlain, label, own } from './validate.ts';
+import { allowsOnly, dict, isPlain, label, own, swallowThenable } from './validate.ts';
 import { seen } from './vector.ts';
 
 /** Version of the snapshot format (part of the signed text). */
@@ -234,7 +234,7 @@ function readSnapshot(raw: unknown, options: ParseOptions): Snapshot | undefined
   const { v, set, producer, clock, fingerprint: print, sig } = raw;
   const deviceOk = options.deviceId ?? ((s: string) => /^[A-Za-z0-9._-]{1,80}$/.test(s));
   if (v !== SNAPSHOT_VERSION || !label(set, limits.maxName)) return undefined;
-  if (typeof producer !== 'string' || deviceOk(producer) !== true) return undefined;
+  if (typeof producer !== 'string' || !allowsOnly(() => deviceOk(producer))) return undefined;
   if (!Number.isSafeInteger(clock) || (clock as number) < 0) return undefined;
   if (typeof print !== 'string' || !FINGERPRINT.test(print)) return undefined;
   if (typeof sig !== 'string' || !SIG.test(sig)) return undefined;
@@ -379,23 +379,19 @@ export async function catchUp(
       ? parseSnapshotText(snapshotValue, options)
       : parseSnapshot(snapshotValue, options);
   if (!snap) return { ok: false, reason: 'unreadable' };
-  let trusted = false;
-  try {
-    trusted =
-      options.trustProducer(
-        snap.producer,
-        {
-          set: snap.set,
-          clock: snap.clock,
-          vector: snap.vector,
-          fingerprint: snap.fingerprint,
-          changes: snap.changes.length,
-        },
-        replica,
-      ) === true;
-  } catch {
-    trusted = false;
-  }
+  const trusted = allowsOnly(() =>
+    options.trustProducer(
+      snap.producer,
+      {
+        set: snap.set,
+        clock: snap.clock,
+        vector: snap.vector,
+        fingerprint: snap.fingerprint,
+        changes: snap.changes.length,
+      },
+      replica,
+    ),
+  );
   if (!trusted) return { ok: false, reason: 'untrusted-producer' };
   // What this replica lacks, and the stand it reaches.
   const news = snap.changes.filter((c) => c.seq > seen(replica.vector, c.device));
@@ -464,6 +460,7 @@ export async function catchUp(
       } catch {
         answer = undefined;
       }
+      if (answer !== true && answer !== 'apply') swallowThenable(answer);
       if (answer !== true && answer !== 'apply')
         return {
           ok: false,

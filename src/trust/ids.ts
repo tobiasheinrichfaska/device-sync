@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 import type { RelayInvitationContext, Validators } from './types.ts';
 
 /** Default device id: `device-` and 32 lower-case hex digits (128 random bits). */
@@ -25,11 +26,7 @@ const safe =
   (test: (s: string) => boolean, separatorFree: boolean) =>
   (s: string): boolean => {
     if (typeof s !== 'string' || (separatorFree && s.includes('|'))) return false;
-    try {
-      return test(s) === true;
-    } catch {
-      return false;
-    }
+    return allowsOnly(() => test(s));
   };
 
 /** The app's predicates on top of the defaults. */
@@ -45,11 +42,7 @@ export function resolveValidators(given?: Partial<Validators>): Validators {
     privateRoles: safe(given?.privateRoles ?? (() => true), false),
     relayInvitation: (s: string, context: RelayInvitationContext): boolean => {
       if (typeof s !== 'string' || s.length === 0 || s.length > MAX_RELAY_INVITATION) return false;
-      try {
-        return (given?.relayInvitation ?? (() => false))(s, context) === true;
-      } catch {
-        return false;
-      }
+      return allowsOnly(() => (given?.relayInvitation ?? (() => false))(s, context));
     },
   };
 }

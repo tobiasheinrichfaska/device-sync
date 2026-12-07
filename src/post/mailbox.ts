@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 // The mailbox: sealed envelopes a device carries for others. Pure functions over an immutable
 // value; the clock ("today") and the sender ("from") are parameters. Every operation is linear in
 // the size of the mailbox and of what comes in. Wire details: docs/wire-format.md, "Mailbox".
@@ -381,11 +382,7 @@ export function applyReceipts(
     }
     let allowed = verdicts.get(receipt.by);
     if (allowed === undefined) {
-      try {
-        allowed = mayAcknowledge(receipt.by) === true;
-      } catch {
-        allowed = false;
-      }
+      allowed = allowsOnly(() => mayAcknowledge(receipt.by as string));
       verdicts.set(receipt.by, allowed);
     }
     if (!allowed) {

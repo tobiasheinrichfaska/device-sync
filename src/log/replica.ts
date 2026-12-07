@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 import { servableTo } from './chain.ts';
 import { changeLink } from './check.ts';
 import { byDeviceThenSeq, merge, originOf } from './merge.ts';
@@ -121,15 +122,10 @@ function precheck(
 ): 'invalid-device' | 'invalid-name' | 'invalid-origin' | undefined {
   const limits = resolveLimits(options.limits);
   const deviceOk = options.deviceId ?? ((s: string) => DEFAULT_DEVICE_ID.test(s));
-  let valid = false;
-  try {
-    valid =
-      typeof replica.device === 'string' &&
-      !FORBIDDEN_NAMES.has(replica.device) &&
-      deviceOk(replica.device) === true;
-  } catch {
-    valid = false;
-  }
+  const valid =
+    typeof replica.device === 'string' &&
+    !FORBIDDEN_NAMES.has(replica.device) &&
+    allowsOnly(() => deviceOk(replica.device));
   if (!valid) return 'invalid-device';
   if (!validHead(collection, id, limits)) return 'invalid-name';
   if (!validOrigin(origin, limits)) return 'invalid-origin';

@@ -67,3 +67,18 @@ const rights: RightsOptions<TrustView> = {
 - The removal of a device is the trust layer's: `view.fallenOut(device)` tells a device that is removed (or
   vouched only through a removed device) from a trusted one. A removed device stays checkable; whether it may
   still write is this hook's answer.
+
+## Every gating hook is synchronous and answers exactly `true`
+
+All app hooks that gate a decision fail closed: `quota`, `mayWrite`, `allowFinalDelete`, `mayInvite`,
+`canVouch`, the hold-back hook (`approval`, `apply`/`true` allows), `isApprover` (and `reviewed`),
+`mayAcknowledge`, `mayExchange`, `mayCarry`, `trustProducer`, the channel `mayWrite`, `mayOperate`, `usable`,
+`roleCounts`, the `deviceId` and other validator predicates. They must be **synchronous** and return exactly
+`true` to allow. `false`, any other value (a truthy number or string counts as a refusal), a throw, and a
+Promise or any other thenable all refuse; the package never waits for or trusts a Promise, and swallows its
+rejection (also a thenable whose `then` rejects, returns a rejected Promise or throws), so a refusing hook
+leaves no unhandled rejection behind. The hold-back hook answers `hold` instead of refusing. A throwing or
+asynchronous `quota` cuts the reading exactly like `false`. `tests/hooks-fail-closed.test.ts` pins this.
+
+`allowFinalDelete` refusals carry no detail in the plain path: a final deletion it refuses is the rejection
+`delete-not-allowed` without a `detail` (only the rights stage's own `allowFinalDelete` can name a code).

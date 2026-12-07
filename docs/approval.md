@@ -156,3 +156,5 @@ passed are dropped at the next approval-aware call.
 | `bad-decision`   | a decision that is not `hold`, `approved`, `rejected`, or `rejected` on a non-write |
 | `bad-change`     | a change the strict parser refuses                                                  |
 | `duplicate`      | one device and number twice                                                         |
+
+Hooks (`isApprover`, `reviewed`, `trustProducer`, the approval hook, `mayInvite`, `canVouch`) are synchronous and allow only by answering exactly `true`; a Promise or a throw refuses ([rights.md](rights.md#every-gating-hook-is-synchronous-and-answers-exactly-true)).

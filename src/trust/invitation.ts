@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
 import { resolveValidators } from './ids.ts';
 import type { DeviceEntry, Introduction, ProtocolOptions, Voucher } from './types.ts';
@@ -89,9 +90,11 @@ export function createInvitation(
 ): Creation {
   const valid = resolveValidators(o.valid);
   if (!parseIntroduction(inviter, valid)) return { ok: false, reason: 'bad-inviter' };
-  const allowed = o.voucher.mayInvite
-    ? o.voucher.mayInvite(inviter, role)
-    : o.voucher.canVouch(inviter, [inviter]);
+  const allowed = allowsOnly(() =>
+    o.voucher.mayInvite
+      ? o.voucher.mayInvite(inviter, role)
+      : o.voucher.canVouch(inviter, [inviter]),
+  );
   if (!allowed) return { ok: false, reason: 'not-allowed' };
   if (!(random instanceof Uint8Array) || random.length !== 16 || !isCount(now)) {
     return { ok: false, reason: 'bad-random' };
@@ -398,9 +401,11 @@ export async function checkReply(
   if (!parseIntroduction(reply.introduction, valid))
     return { ok: false, reason: 'bad-introduction' };
   if (reply.introduction.device === ownDevice) return { ok: false, reason: 'own-device' };
-  const allowed = o.voucher.mayInvite
-    ? o.voucher.mayInvite(inviter, open.role)
-    : o.voucher.canVouch(inviter, [inviter]);
+  const allowed = allowsOnly(() =>
+    o.voucher.mayInvite
+      ? o.voucher.mayInvite(inviter, open.role)
+      : o.voucher.canVouch(inviter, [inviter]),
+  );
   if (!allowed) return { ok: false, reason: 'not-allowed' };
   if (!isProof(reply.proof) || !isCode(open.code)) return { ok: false, reason: 'bad-proof' };
   if (used && used.has(await invitationId(open))) return { ok: false, reason: 'already-used' };

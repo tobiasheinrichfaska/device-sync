@@ -1,3 +1,4 @@
+import { allowsOnly } from '../core/hook.ts';
 import { hasDuplicateKeys, isCompactJson, membersInOrder } from '../core/json.ts';
 import { resolveLimits, type Limits } from './limits.ts';
 import type { Change, ChangeKind, DeviceId, FieldRules, VersionVector } from './types.ts';
@@ -68,6 +69,12 @@ const CHANGE_MEMBERS: ReadonlySet<string> = new Set([
   'prev',
 ]);
 
+/** The app's device id predicate made fail closed (only `true` passes; a Promise or throw refuses). */
+const idTest =
+  (given: ((id: string) => boolean) | undefined) =>
+  (s: string): boolean =>
+    allowsOnly(() => (given ?? ((t: string) => DEFAULT_DEVICE_ID.test(t)))(s));
+
 /** Only the members named; `undefined`-valued ones count as absent. */
 const onlyMembers = (o: Record<string, unknown>, allowed: ReadonlySet<string>): boolean =>
   Object.keys(o).every((k) => allowed.has(k) || o[k] === undefined);
@@ -89,7 +96,8 @@ function vectorOf(
   const out = dict<number>();
   for (const device of keys) {
     const seq = raw[device];
-    if (FORBIDDEN_NAMES.has(device) || deviceId(device) !== true || !count(seq)) return undefined;
+    if (FORBIDDEN_NAMES.has(device) || !allowsOnly(() => deviceId(device)) || !count(seq))
+      return undefined;
     out[device] = seq;
   }
   return out;
@@ -110,7 +118,7 @@ function tipsOfRaw(
     const tip = raw[device];
     if (
       FORBIDDEN_NAMES.has(device) ||
-      deviceId(device) !== true ||
+      !allowsOnly(() => deviceId(device)) ||
       (vector[device] ?? 0) < 1 ||
       typeof tip !== 'string' ||
       !CHECK.test(tip)
@@ -128,7 +136,7 @@ function changeOf(raw: unknown, limits: Limits, deviceId: (id: string) => boolea
   if (
     typeof device !== 'string' ||
     FORBIDDEN_NAMES.has(device) ||
-    deviceId(device) !== true ||
+    !allowsOnly(() => deviceId(device)) ||
     !count(seq) ||
     seq < 1 ||
     !count(clock) ||
@@ -269,23 +277,13 @@ function guarded<T>(run: () => T | undefined): T | undefined {
  * limits; anything else is undefined. The result is a fresh object (nothing shared with the input).
  */
 export function parseChange(raw: unknown, options: ParseOptions = {}): Change | undefined {
-  return guarded(() =>
-    changeOf(
-      raw,
-      resolveLimits(options.limits),
-      options.deviceId ?? ((s) => DEFAULT_DEVICE_ID.test(s)),
-    ),
-  );
+  return guarded(() => changeOf(raw, resolveLimits(options.limits), idTest(options.deviceId)));
 }
 
 /** A version vector (stand), strictly read: at most `maxStandDevices` devices, counts are safe integers. */
 export function parseVector(raw: unknown, options: ParseOptions = {}): VersionVector | undefined {
   return guarded(() =>
-    vectorOf(
-      raw,
-      resolveLimits(options.limits).maxStandDevices,
-      options.deviceId ?? ((s) => DEFAULT_DEVICE_ID.test(s)),
-    ),
+    vectorOf(raw, resolveLimits(options.limits).maxStandDevices, idTest(options.deviceId)),
   );
 }
 
@@ -294,13 +292,7 @@ export function parseSyncMessage(
   raw: unknown,
   options: ParseOptions = {},
 ): SyncMessage | undefined {
-  return guarded(() =>
-    messageOf(
-      raw,
-      resolveLimits(options.limits),
-      options.deviceId ?? ((s) => DEFAULT_DEVICE_ID.test(s)),
-    ),
-  );
+  return guarded(() => messageOf(raw, resolveLimits(options.limits), idTest(options.deviceId)));
 }
 
 /**

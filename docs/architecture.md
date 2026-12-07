@@ -259,3 +259,5 @@ trust derivation; a removal stops outbound at once and is reported (`newlyRemove
 the only file that touches the group layer.
 
 Threat model for the human security review (assets, attackers, hooks, per-layer table, non-protections, reviewer checklist): `docs/threat-model.md`.
+
+Hooks (`isApprover`, `reviewed`, `trustProducer`, the approval hook, `mayInvite`, `canVouch`) are synchronous and allow only by answering exactly `true`; a Promise or a throw refuses ([rights.md](rights.md#every-gating-hook-is-synchronous-and-answers-exactly-true)).

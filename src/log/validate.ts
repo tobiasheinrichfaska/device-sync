@@ -1,5 +1,8 @@
 import type { Limits } from './limits.ts';
 import type { Change, FieldRules, Origin, Replica } from './types.ts';
+import { allowsOnly, swallowThenable } from '../core/hook.ts';
+
+export { allowsOnly, swallowThenable };
 
 /** Why a change cannot be created or read; the same codes for local writing and for the parser. */
 export type Problem =
@@ -162,17 +165,6 @@ export function validOrigin(origin: Origin, limits: Limits): boolean {
  * answers anything but undefined or a short text refuses (fail closed): an unreadable answer is
  * the code `invalid-rule-answer`.
  */
-/** A hook that answered with a Promise (or other thenable) must not leave an unhandled rejection behind. */
-export function swallowThenable(answer: unknown): void {
-  try {
-    if (typeof (answer as { then?: unknown } | null)?.then === 'function') {
-      (answer as Promise<unknown>).then(undefined, () => undefined);
-    }
-  } catch {
-    // a hostile thenable: nothing more to do
-  }
-}
-
 export function ruleAnswer(rules: FieldRules, change: Change, state: Replica): string | undefined {
   try {
     const answer: unknown = rules(change, state);
