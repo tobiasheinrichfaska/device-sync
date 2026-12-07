@@ -438,12 +438,12 @@ function match(expected: unknown, actual: unknown, at: string, reasons: string[]
     const open = expected['$open'] === true;
     for (const [k, v] of Object.entries(expected)) {
       if (k === '$open') continue;
-      if (!(k in actual)) reasons.push(`${at}.${k}: missing`);
+      if (!Object.hasOwn(actual, k)) reasons.push(`${at}.${k}: missing`);
       else match(v, actual[k], `${at}.${k}`, reasons);
     }
     if (!open) {
       for (const k of Object.keys(actual)) {
-        if (!(k in expected)) reasons.push(`${at}.${k}: member not in the protocol`);
+        if (!Object.hasOwn(expected, k)) reasons.push(`${at}.${k}: member not in the protocol`);
       }
     }
     return;
@@ -585,6 +585,7 @@ async function runStep(
         if (expect?.body !== undefined || step.capture) reasons.push(`${tag}: body is not JSON`);
       }
     }
+    if (expect?.body !== undefined && text === '') reasons.push(`${tag}: body is empty`);
     if (expect?.body !== undefined && json !== undefined) {
       const expectedBody = await expand(expect.body, env);
       match(expectedBody, json, `${tag}: body`, reasons);

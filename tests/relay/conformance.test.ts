@@ -211,3 +211,45 @@ describe('the version-1 cases against a server of revision 2', () => {
     ]);
   });
 });
+
+describe('conformance runner is strict about what a broken relay may answer', () => {
+  const HEADERS = {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    vary: 'Origin',
+  };
+  const one = (body: unknown) => ({
+    format: 'relay-conformance/1' as const,
+    fixture: CASES.fixture,
+    cases: [
+      {
+        name: 'strict body',
+        steps: [
+          {
+            name: 'health',
+            request: { method: 'GET', path: '/gesund' },
+            expect: { status: 200, body },
+          },
+        ],
+      },
+    ],
+  });
+  const answer = (text: string): typeof fetch =>
+    (async () => new Response(text, { status: 200, headers: HEADERS })) as unknown as typeof fetch;
+
+  it('an empty body does not pass a case that expects a body', async () => {
+    const r = await runConformance(BASE, answer(''), { cases: one({ ok: true }) });
+    expect(r.results[0]?.status).toBe('fail');
+    expect(r.results[0]?.reasons.join(' ')).toContain('body is empty');
+  });
+
+  it('an extra member named like an Object.prototype member is flagged', async () => {
+    const r = await runConformance(BASE, answer('{"ok":true,"constructor":1}'), {
+      cases: one({ ok: true }),
+    });
+    expect(r.results[0]?.reasons.join(' ')).toContain('constructor: member not in the protocol');
+    const ok = await runConformance(BASE, answer('{"ok":true}'), { cases: one({ ok: true }) });
+    expect(ok.results[0]?.reasons.filter((x) => x.includes('body'))).toEqual([]);
+  });
+});
