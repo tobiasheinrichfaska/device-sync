@@ -3,6 +3,7 @@
 // set and the app's context are bound into the key derivation and the authenticated data.
 import { TAG_BYTES, isPlain } from '../core/secure.ts';
 import { fromBase64url } from '../core/encoding.ts';
+import { marker } from '../core/markers.ts';
 import { SALT_BYTES, ZERO_IV, dataAad, dataInfo, messageKey } from './derive.ts';
 import { MAX_CONTEXT_CHARS, resolveGroupLimits, type GroupLimits } from './limits.ts';
 import { findKey, preferredKey } from './state.ts';
@@ -27,15 +28,30 @@ export interface EncryptParams {
   readonly usable?: (key: GroupKey) => boolean;
 }
 
+/** An app id the marker accepts; checked first so the three functions below answer a code, never throw. */
+const appOk = (appId: unknown): appId is string => {
+  try {
+    marker(appId as string, 'gdata');
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const contextOk = (c: unknown): c is string =>
   typeof c === 'string' && c.length <= MAX_CONTEXT_CHARS && !/\p{Cs}/u.test(c);
 
-/** Encrypts under `preferredKey`. The text is compact JSON in one spelling. */
+/** Encrypts under `preferredKey`. The text is compact JSON in one spelling. Never throws: an invalid `appId` is `bad-input`. */
 export async function encryptGroup(params: EncryptParams): Promise<Encrypted> {
   const { appId, state, plaintext, random } = params;
   const lim = resolveGroupLimits(params.limits);
   const context = params.context ?? '';
-  if (!isPlain(state) || !(plaintext instanceof Uint8Array) || !contextOk(context)) {
+  if (
+    !appOk(appId) ||
+    !isPlain(state) ||
+    !(plaintext instanceof Uint8Array) ||
+    !contextOk(context)
+  ) {
     return { ok: false, reason: 'bad-input' };
   }
   if (plaintext.length > lim.maxPlaintextBytes) return { ok: false, reason: 'too-large' };
@@ -104,21 +120,24 @@ export interface DecryptParams {
   readonly limits?: Partial<GroupLimits>;
 }
 
-/** Which epoch and key id a text names, read strictly without any key; undefined if it is not group data. */
+/** Which epoch and key id a text names, read strictly without any key; undefined if it is not group data (also for an invalid `appId`). Never throws. */
 export function readGroupDataHeader(
   appId: string,
   text: unknown,
   limits?: Partial<GroupLimits>,
 ): { readonly set: string; readonly epoch: number; readonly kid: string } | undefined {
+  if (!appOk(appId)) return undefined;
   const d = parseData(appId, text, limits);
   return d && { set: d.set, epoch: d.epoch, kid: d.kid };
 }
 
-/** Decrypts with the key the message names. Never throws; a refusal is a code. */
+/** Decrypts with the key the message names. Never throws; a refusal is a code (an invalid `appId` is `bad-input`). */
 export async function decryptGroup(params: DecryptParams): Promise<Decrypted> {
   const { appId, state } = params;
   const context = params.context ?? '';
-  if (!isPlain(state) || !contextOk(context)) return { ok: false, reason: 'bad-input' };
+  if (!appOk(appId) || !isPlain(state) || !contextOk(context)) {
+    return { ok: false, reason: 'bad-input' };
+  }
   const data = parseData(appId, params.text, params.limits);
   if (!data) return { ok: false, reason: 'not-group-data' };
   if (data.set !== state.dataSet) return { ok: false, reason: 'wrong-data-set' };

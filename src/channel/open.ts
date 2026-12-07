@@ -1,4 +1,4 @@
-import { allowsOnly } from '../core/hook.ts';
+import { allowsOnly, swallowThenable } from '../core/hook.ts';
 // Opening a channel: the envelopes a device holds (its own mailbox) are opened with its keys, the
 // author is checked against the trust layer and the app's role rule, and every change is judged by its
 // signature and the app's rights before it is merged. One bad envelope is dropped and named; the others
@@ -136,8 +136,32 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
     readonly changes: readonly Change[];
   }
   const later: Later[] = [];
+  // Hooks of the app: a throw (or a rejection) counts as "no".
+  const knownId = (id: string): boolean => {
+    try {
+      const answer: unknown = params.already?.has(id);
+      if (answer === true) return true;
+      swallowThenable(answer);
+      return false;
+    } catch {
+      return false;
+    }
+  };
+  const judgeFor = (
+    channel: string,
+  ): ReturnType<NonNullable<OpenChannelParams['judge']>> | undefined => {
+    try {
+      const answer: unknown = params.judge?.(channel);
+      swallowThenable(answer);
+      return typeof answer === 'object' && answer !== null && !('then' in answer)
+        ? (answer as ReturnType<NonNullable<OpenChannelParams['judge']>>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const judgeBatch = (channel: string, replica: Replica, news: readonly Change[]) => {
-    const extra = params.judge?.(channel);
+    const extra = judgeFor(channel);
     return readChanges(replica, news, {
       appId,
       dataSet: channel,
@@ -150,7 +174,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
   };
   for (const envelope of params.envelopes) {
     const id = typeof envelope === 'string' ? undefined : envelope.id;
-    if (id !== undefined && params.already?.has(id)) {
+    if (id !== undefined && knownId(id)) {
       skipped += 1;
       continue;
     }
@@ -187,7 +211,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenChanne
       }
       continue;
     }
-    if (params.already?.has(opened.id)) {
+    if (knownId(opened.id)) {
       skipped += 1;
       continue;
     }

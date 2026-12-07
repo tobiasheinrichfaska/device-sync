@@ -7,7 +7,7 @@ import { mergeRetained } from './merge.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import { fingerprint } from './protocol.ts';
 import { reviewRetention } from './review.ts';
-import { judgeRetained, type JudgeOptions, type Rejection } from './signing.ts';
+import { judgeRetained, safeKeyFor, type JudgeOptions, type Rejection } from './signing.ts';
 import type { ApprovalHook, Change, DeviceId, Replica, VersionVector } from './types.ts';
 import { allowsOnly, dict, isPlain, label, own, swallowThenable } from './validate.ts';
 import { seen } from './vector.ts';
@@ -421,7 +421,7 @@ export async function catchUp(
   // device list inside the snapshot then makes its authors (and the producer) known.
   const keyState = judge.keys.selfVerifying === true ? taken() : replica;
   const context = { ...judge, state: replica, keyState };
-  const producerKey = await judge.keys.keyFor(snap.producer, keyState);
+  const producerKey = await safeKeyFor(judge.keys, snap.producer, keyState);
   if (!producerKey) return { ok: false, reason: 'unknown-producer' };
   let signed = false;
   try {

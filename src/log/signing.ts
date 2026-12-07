@@ -107,7 +107,8 @@ export interface JudgeOptions {
   readonly neverErase?: readonly string[];
   /**
    * Special case asked first: 'checked' / 'false' / 'pending' decides without a signature (e.g. start
-   * data exactly as compiled in); undefined = judge as usual.
+   * data exactly as compiled in); undefined = judge as usual. Fail closed: any other answer (`true`,
+   * a string, a Promise) and a throw refuse the change (`not-allowed`).
    */
   readonly special?: (change: Change) => Verdict | undefined;
   /**
@@ -327,6 +328,45 @@ const no = (reason: Reason, detail?: string): Judged => ({
   ...(detail !== undefined ? { detail } : {}),
 });
 
+/**
+ * Asks a key source, fail closed: a throw or a rejection is "no key" (the author is unknown), never
+ * a rejected `readChanges`.
+ */
+export async function safeKeyFor(
+  keys: KeySource,
+  device: DeviceId,
+  state: Replica,
+): Promise<CryptoKey | undefined> {
+  try {
+    const key = await keys.keyFor(device, state);
+    return key ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The `special` hook, fail closed: only exactly 'checked' | 'pending' | 'false' | undefined mean
+ * something; a throw, a Promise or other thenable (its rejection is swallowed) and any other value
+ * refuse the change.
+ */
+function askSpecial(
+  hook: ((change: Change) => Verdict | undefined) | undefined,
+  change: Change,
+): Verdict | 'refuse' | undefined {
+  if (hook === undefined) return undefined;
+  let answer: unknown;
+  try {
+    answer = hook(change);
+  } catch {
+    return 'refuse';
+  }
+  if (answer === undefined) return undefined;
+  if (answer === 'checked' || answer === 'pending') return answer;
+  swallowThenable(answer);
+  return 'refuse';
+}
+
 async function judgeOne(
   context: JudgeContext,
   held: ReadonlyMap<string, Change>,
@@ -336,8 +376,9 @@ async function judgeOne(
   if (Object.keys(change).some((member) => !members.has(member))) {
     return no('unknown-member');
   }
-  const special = context.special?.(change);
-  if (special) return special === 'false' ? no('not-allowed') : { verdict: special };
+  const special = askSpecial(context.special, change);
+  if (special === 'refuse') return no('not-allowed');
+  if (special) return { verdict: special };
   const known = held.get(idOf(change));
   if (!change.sig || !change.check) return no('unsigned');
   // The hash chain is spelled one way: the first change has no `prev`, every later one has it.
@@ -352,7 +393,7 @@ async function judgeOne(
   if (change.kind !== 'redacted' && changeCheckValue(change) !== change.check) {
     return no('bad-check');
   }
-  const key = await context.keys.keyFor(change.device, context.keyState ?? context.state);
+  const key = await safeKeyFor(context.keys, change.device, context.keyState ?? context.state);
   if (!key) return { verdict: 'pending' };
   const text = changeSigningText(context.appId, change, context.dataSet);
   // The very change (same signed text, same signature) this replica holds was verified when it was
@@ -944,7 +985,7 @@ export async function settle(
       if (!options.special) {
         ready = new Set();
         for (const author of new Set(pending.map((c) => c.device))) {
-          if (await options.keys.keyFor(author, keyState)) ready.add(author);
+          if (await safeKeyFor(options.keys, author, keyState)) ready.add(author);
         }
       }
       const todo = ready ? pending.filter((c) => ready.has(c.device)) : pending;

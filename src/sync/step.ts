@@ -71,6 +71,7 @@ import {
   RECOMMENDED_POLL,
   type CollectAllValue,
   type CollectedMessage,
+  type DropResult,
   type DropValue,
   type RelayFailure,
   type RelayResult,
@@ -281,10 +282,30 @@ export async function syncOnce(
   }
   state.busy = true;
   try {
-    return await run(cfg, state, replica, nowMs, held);
+    return await run({ ...cfg, random: checkedRandom(cfg.random) }, state, replica, nowMs, held);
+  } catch (error) {
+    // the app's randomness failed (threw or gave the wrong bytes): the step is refused, never thrown
+    if (error instanceof RandomFailure) return { ok: false, reason: 'bad-input' };
+    throw error;
   } finally {
     state.busy = false;
   }
+}
+
+class RandomFailure extends Error {}
+
+/** `cfg.random` that either gives exactly `n` bytes or fails with `RandomFailure` (caught by `syncOnce`). */
+function checkedRandom(random: (n: number) => Uint8Array): (n: number) => Uint8Array {
+  return (n) => {
+    let out: unknown;
+    try {
+      out = random(n);
+    } catch {
+      throw new RandomFailure();
+    }
+    if (!(out instanceof Uint8Array) || out.length !== n) throw new RandomFailure();
+    return out;
+  };
 }
 
 /** `call()`, or `fallback` when it throws or rejects. */
@@ -301,8 +322,8 @@ async function guarded<T, F>(call: () => Promise<T> | T, fallback: F): Promise<T
  * value of the wrong shape becomes the failure `malformed` (class `fatal`), never an exception.
  */
 async function hostileRelay<T>(
-  call: () => Promise<RelayResult<T>> | RelayResult<T>,
-  shaped: (value: T) => boolean,
+  call: () => Promise<unknown> | unknown,
+  shape: (value: unknown) => T | undefined,
 ): Promise<RelayResult<T>> {
   const bad: RelayResult<T> = {
     ok: false,
@@ -313,15 +334,144 @@ async function hostileRelay<T>(
     retryAfterMs: null,
     attempts: 1,
   };
+  // Every member is read once into a local, inside the try: a flipping getter, a Proxy or a sparse
+  // array cannot make a second read differ from the first or throw out of the step.
   try {
-    const r = await call();
+    const r = (await call()) as { ok?: unknown; value?: unknown; kind?: unknown; class?: unknown };
     if (typeof r !== 'object' || r === null) return bad;
-    if (r.ok === true)
-      return typeof r.value === 'object' && r.value !== null && shaped(r.value) ? r : bad;
-    if (r.ok === false && typeof r.kind === 'string' && typeof r.class === 'string') return r;
+    const okFlag = r.ok;
+    if (okFlag === true) {
+      const raw = r.value;
+      if (typeof raw !== 'object' || raw === null) return bad;
+      const value = shape(raw);
+      return value === undefined ? bad : ({ ...bad, ok: true, value } as unknown as RelayResult<T>);
+    }
+    if (okFlag === false) {
+      const kind = r.kind;
+      const cls = r.class;
+      if (typeof kind === 'string' && typeof cls === 'string') {
+        return { ...bad, kind, class: cls } as RelayResult<T>;
+      }
+    }
     return bad;
   } catch {
     return bad;
+  }
+}
+
+/** The elements of an array-like answer as a fresh array, or undefined: no array, a hole, a throw, or a length over `cap`. */
+function copyList(value: unknown, cap: number): unknown[] | undefined {
+  try {
+    if (!Array.isArray(value)) return undefined;
+    const n = value.length as number;
+    if (!Number.isSafeInteger(n) || n < 0) return undefined;
+    const out: unknown[] = [];
+    for (let i = 0; i < Math.min(n, cap); i += 1) {
+      if (!Object.hasOwn(value, i)) return undefined;
+      out.push((value as unknown[])[i]);
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The collected answer, copied once: messages `{from, content}`, `present` strings, `interrupted` `{kind, class}` or none. */
+function shapeCollected(cap: number): (value: unknown) => CollectAllValue | undefined {
+  return (value) => {
+    try {
+      const v = value as { messages?: unknown; present?: unknown; interrupted?: unknown };
+      const rawMessages = copyList(v.messages, cap);
+      const rawPresent = copyList(v.present, 10_000);
+      const rawInterrupted = v.interrupted;
+      if (!rawMessages || !rawPresent) return undefined;
+      const messages: CollectedMessage[] = [];
+      for (const m of rawMessages) {
+        if (typeof m !== 'object' || m === null) return undefined;
+        const from = (m as { from?: unknown }).from;
+        const content = (m as { content?: unknown }).content;
+        const age = (m as { ageMs?: unknown }).ageMs;
+        if (typeof from !== 'string' || !(content instanceof Uint8Array)) return undefined;
+        messages.push({ from, content, ageMs: typeof age === 'number' ? age : 0 });
+      }
+      if (!rawPresent.every((p) => typeof p === 'string')) return undefined;
+      let interrupted: CollectAllValue['interrupted'];
+      if (rawInterrupted !== undefined && rawInterrupted !== null && rawInterrupted !== false) {
+        if (typeof rawInterrupted !== 'object') return undefined;
+        const kind = (rawInterrupted as { kind?: unknown }).kind;
+        const cls = (rawInterrupted as { class?: unknown }).class;
+        if (typeof kind !== 'string' || typeof cls !== 'string') return undefined;
+        interrupted = { kind, class: cls } as CollectAllValue['interrupted'];
+      }
+      return {
+        messages,
+        present: rawPresent as string[],
+        more: false,
+        ...(interrupted ? { interrupted } : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+/** The drop answer, copied once: per recipient `{ok, kind}` (a hole or a non-object is a refusal `malformed`). */
+function shapeDropped(count: number): (value: unknown) => DropValue | undefined {
+  return (value) => {
+    try {
+      const raw = (value as { results?: unknown }).results;
+      if (!Array.isArray(raw)) return undefined;
+      const results: DropResult[] = [];
+      for (let i = 0; i < count; i += 1) {
+        let item: unknown;
+        try {
+          item = Object.hasOwn(raw, i) ? (raw as unknown[])[i] : undefined;
+        } catch {
+          item = undefined;
+        }
+        let ok = false;
+        let kind = 'malformed';
+        try {
+          if (typeof item === 'object' && item !== null) {
+            const flag = (item as { ok?: unknown }).ok;
+            const k = (item as { kind?: unknown }).kind;
+            if (flag === true) ok = true;
+            else if (typeof k === 'string') kind = k;
+          }
+        } catch {
+          ok = false;
+        }
+        results.push(
+          (ok
+            ? { device: '', ok: true, present: false }
+            : { device: '', ok: false, kind }) as DropResult,
+        );
+      }
+      return { results, byDevice: Object.create(null) as DropValue['byDevice'] };
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+/**
+ * The devices met in person, copied once: `cfg.direct` (a list or a function that gives one) may throw
+ * or give no list. Undefined then: the step is refused as `bad-input` (an empty list would silently
+ * distrust everybody).
+ */
+function readDirect(cfg: Pick<SyncConfig, 'direct'>): readonly KnownDevice[] | undefined {
+  try {
+    const v: unknown = typeof cfg.direct === 'function' ? cfg.direct() : cfg.direct;
+    if (
+      typeof v !== 'object' ||
+      v === null ||
+      typeof (v as Iterable<unknown>)[Symbol.iterator] !== 'function'
+    ) {
+      return undefined;
+    }
+    return Array.from(v as Iterable<KnownDevice>);
+  } catch {
+    return undefined;
   }
 }
 
@@ -360,8 +510,9 @@ async function run(
   if (typeof ownRelay !== 'string') return { ok: false, reason: 'not-enrolled' };
   const own = cfg.own;
   const valid = resolveValidators(cfg.trust.valid);
-  const directNow = (): readonly KnownDevice[] =>
-    typeof cfg.direct === 'function' ? cfg.direct() : cfg.direct;
+  const first = readDirect(cfg);
+  if (first === undefined) return { ok: false, reason: 'bad-input' };
+  const directNow = (): readonly KnownDevice[] => first;
 
   const dropped: Record<string, number> = Object.create(null) as Record<string, number>;
   const events: SyncEvent[] = [];
@@ -654,17 +805,7 @@ async function run(
         maxMessages: lim.maxMessagesPerStep,
         maxBytes: lim.maxCollectBytes,
       }),
-    (v) =>
-      Array.isArray(v.messages) &&
-      Array.isArray(v.present) &&
-      v.messages.every(
-        (m) =>
-          typeof m === 'object' &&
-          m !== null &&
-          typeof m.from === 'string' &&
-          m.content instanceof Uint8Array,
-      ) &&
-      v.present.every((p) => typeof p === 'string'),
+    shapeCollected(lim.maxMessagesPerStep),
   );
   if (got.ok) {
     state.failures = 0;
@@ -1362,7 +1503,7 @@ async function run(
               content: b.content,
             })),
           ),
-        (v) => Array.isArray(v.results),
+        shapeDropped(batch.length),
       );
       if (!result.ok) {
         relayFailure = { kind: result.kind, class: result.class };
@@ -1452,7 +1593,7 @@ export async function currentRoster(
   replica: Replica,
   ownRelayId: string,
 ): Promise<{ readonly trust: Trust; readonly roster: Roster }> {
-  const direct = typeof cfg.direct === 'function' ? cfg.direct() : cfg.direct;
+  const direct = readDirect(cfg) ?? [];
   const trust = await computeTrust(replica, direct, cfg.trust);
   return { trust, roster: buildRoster(trust, cfg.own.device, ownRelayId) };
 }
@@ -1470,8 +1611,15 @@ export function queueFile(
   nowMs: number,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: 'bad-input' | 'outbox-full' } {
   const lim = resolveSyncLimits(cfg.limits);
-  const frames =
-    file instanceof Uint8Array ? frameOf(cfg.trust.appId, file, cfg.random) : undefined;
+  let frames: ReturnType<typeof frameOf> | undefined;
+  try {
+    frames =
+      file instanceof Uint8Array
+        ? frameOf(cfg.trust.appId, file, checkedRandom(cfg.random))
+        : undefined;
+  } catch (error) {
+    if (!(error instanceof RandomFailure)) throw error;
+  }
   if (!frames || !Number.isFinite(nowMs) || typeof device !== 'string') {
     return { ok: false, reason: 'bad-input' };
   }

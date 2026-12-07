@@ -219,7 +219,7 @@ for that change), the first rule that applies decides. Every `false` carries a r
    `by`, `check`, `prev`, `sig` (for a `redacted` change: other than `device`, `seq`, `clock`,
    `collection`, `id`, `kind`, `check`, `prev`, `sig`): `false`, `unknown-member` (the signature does
    not cover it, so it would travel unchecked);
-2. the app's special-case hook (`checked` / `false` (`not-allowed`) / `pending`; undefined = go on);
+2. the app's special-case hook (`checked` / `false` (`not-allowed`) / `pending`; undefined = go on; any other answer, a Promise or a throw refuses as `not-allowed`);
 3. no `sig` or no `check`: `false`, `unsigned`;
 4. `prev` missing after the first change, or present on the first: `false`, `bad-prev` (a signature
    made without the chain must not make a change valid);

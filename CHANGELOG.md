@@ -36,6 +36,39 @@ Anything built against an earlier checkout must be checked against these.
   function form of the channel selector `channels` and the packet reader's `expectSnapshot`; a throw or a
   Promise from any of them refuses (before, a throwing `roleCounts`, `select` or `channels` threw out of
   the call and a throwing `expectSnapshot` made `readPacket` return `undefined` for the whole packet).
+- **All gating hooks allow only exactly `true`:** plain `mayWrite` (log, channel), `mayInvite`, `canVouch`,
+  `mayOperate`, the approval hook, `quota`, `mayAcknowledge`, `mayExchange`, `mayCarry`, `trustProducer`,
+  group `usable` and the `deviceId` predicates. A truthy non-boolean (`1`, a string, a match array), a
+  Promise or other thenable (its rejection is swallowed) and a throw refuse. Return a real boolean.
+- **`JudgeOptions.special` fails closed (was: open):** only exactly `'checked'`, `'pending'`, `'false'` or
+  `undefined` mean something. Before, any truthy answer (`true`, `1`, a string, a Promise) accepted an
+  unsigned change, a rejected Promise left an unhandled rejection and a throw rejected `readChanges`. Now
+  any other value, a thenable or a throw refuses the change as `not-allowed` (the same holds through
+  `syncOnce` `judge.special`, the sets' judge hooks and `openChannel`'s `judge()` result).
+- **`KeySource.keyFor` that throws or rejects** (also the trust layer's key source when `direct()` or a
+  hook throws) means "no key": the author is unknown and the change waits; `readChanges`, `catchUp` and
+  `openChannel` no longer reject.
+- **`openChannel` hooks:** a throwing or rejecting `judge(channel)` counts as no extra hooks, `already.has`
+  that throws counts as "not taken before"; nothing makes `openChannel` reject. The waiting envelopes of
+  a channel are judged together, so a final deletion cut across envelopes is taken (an envelope faulty
+  only by `redacted-without-deletion` waits instead of being rejected).
+- **`syncOnce` and its config:** the answers of `collectAll` and `drop` are copied once into locals (a
+  sparse array, a Proxy, a throwing or flipping getter is `relay.kind: malformed` or a refused recipient,
+  never an exception; a non-object `interrupted` such as `true` is `malformed`); `SyncConfig.direct` that
+  throws or gives no list, and a `random` that throws or returns other than `n` bytes, make the step
+  `{ ok: false, reason: 'bad-input' }` (also `queueFile`).
+- **Group data and an invalid `appId`:** `encryptGroup` and `decryptGroup` answer `bad-input` and
+  `readGroupDataHeader` answers `undefined` (before: `crypto-failure`, or a throw). `parseGrant`,
+  `parseRequest`, `readGroupState`, `storeGroupState` and `readMailbox` still throw `invalid appId`.
+- **`keepNewest(Infinity)`** keeps everything (was: an empty mailbox).
+- **Clock:** a finite fractional `now` is floored (lock, reply, leader) instead of refused. An unusable
+  `now` fails closed: `lockStatus`/`lockCheck` answer locked with reason `unreadable` and never hand out the
+  wipe, `checkMeetingCode` answers `expired`, the relay client skips renewal and marks a block with day
+  `1970-01-01`, the leader and the listener ignore an unusable clock.
+- **`CredentialStore` writes are serialised** (`createWriteQueue`): `set`/`remove` must settle and must
+  not call back into the client (it would wait for itself).
+- **`readSdp`** requires the exact fingerprint length of its hash (32, 48 or 64 octets).
+- **`removeDevice` of the own id** is refused as `self`; of an unknown id as `not-entered`.
 - **Numeric options are clamped:** the relay client's `timeoutMs`, `maxAttempts`, `backoffBaseMs`,
   `backoffCapMs` and `poll` cadence take the default for NaN or an infinite value (`maxAttempts: NaN` used to
   retry without bound) and are clamped to their ranges (timers at most 2^31-1 ms). `resolveFramingLimits`

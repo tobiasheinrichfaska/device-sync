@@ -513,7 +513,10 @@ storage has the object's own order).
 ## Report and codes
 
 `syncOnce(config, state, replica, nowMs)` returns `{ ok: true, replica, report }` or `{ ok: false, reason }`
-(`busy`, `not-enrolled`, `bad-input`). The report holds the derived `trust`, `newlyRemoved`, `peers`,
+(`busy`, `not-enrolled`, `bad-input`; `bad-input` also covers a `direct` that throws or gives no list and a
+`random` that throws or does not return exactly the bytes asked for). A relay object that misbehaves (a throw, a sparse
+array, a Proxy, a throwing or wrong-typed member, an `interrupted` that is not a failure) is `report.relay.kind: malformed`,
+never an exception; `judge.special` answers only `'checked'`, `'pending'`, `'false'` or `undefined`, anything else refuses. The report holds the derived `trust`, `newlyRemoved`, `peers`,
 `present`, `collected`, `applied`, `framesSent`, `messagesSent`, `dropped` (by code, this step), `passed`
 (files of trusted devices that are not sync packets, for example key grants: hand them to `acceptGrant`),
 `caughtUp` (snapshots taken at this step), `events`, `busy` and `nextMs`. Totals since the state was made: `totals(state)`. The cadence: fast
