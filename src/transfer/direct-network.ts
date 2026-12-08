@@ -68,7 +68,10 @@ function readIpv6(a: string): number[] | undefined {
  */
 export function addressKind(address: string): { family: Family; scope: Scope } | undefined {
   if (typeof address !== 'string' || address.length > 100) return undefined;
-  const a = address.replace(/^\[|\]$/g, '');
+  // Brackets only as a balanced pair around an IPv6 address; any other bracket is a bad spelling.
+  const bracketed = /^\[([^[\]]*)\]$/.exec(address);
+  const a = bracketed ? (bracketed[1] as string) : address;
+  if (/[[\]]/.test(a) || (bracketed && !a.includes(':'))) return undefined;
   if (/^[0-9a-z-]+\.local$/i.test(a)) return { family: 'mdns', scope: 'local' };
   const local = (text: string): Scope =>
     LOCAL_ADDRESSES.some((r) => r.test(text)) ? 'local' : 'public';

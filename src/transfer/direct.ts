@@ -316,12 +316,16 @@ export class DirectConnection {
   /** Callee: starts waiting for an offer text (`offerMs`). Optional: `acceptOffer` starts by itself. */
   wait(): Result<null> {
     if (this.o.role !== 'callee') return fail('bad-state');
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
     return this.step({ t: 'begin', now: this.now() });
   }
 
   /** Caller: the offer text to hand to the other device. */
   async makeOffer(): Promise<Result<string>> {
     if (this.o.role !== 'caller') return fail('bad-state');
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
     const b = this.step({ t: 'begin', now: this.now(), session: this.o.session as string });
     if (!b.ok) return b;
     return this.describe('offer');

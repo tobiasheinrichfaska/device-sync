@@ -6,7 +6,7 @@ import { merge } from './merge.ts';
 import { checkRights, type RightsOptions } from './rights.ts';
 import type { Change, DeviceId, FieldRules, Replica } from './types.ts';
 import { allowsOnly, own, ruleAnswer, swallowThenable } from './validate.ts';
-import { seen as seenIn } from './vector.ts';
+import { MAX_CLOCK_JUMP, seen as seenIn } from './vector.ts';
 
 /**
  * How a received change is judged: 'checked' (to be taken), 'pending' (its author cannot be checked
@@ -530,28 +530,65 @@ function isDeletedIn(state: Replica, c: Change): boolean {
 }
 
 /**
+ * Rounds of the exact erasure fixpoint (`appliedErasures`) after which the linear pass no longer
+ * counts on clock support from the batch. Input without clock jumps needs at most about three.
+ */
+const ERASURE_ROUNDS = 8;
+
+/**
  * The erased changes that can NEVER be applied beside a deletion, found in one worklist pass (no
- * merge). A deletion applies only when its author's earlier numbers are all there (erased changes
- * fill gaps) and the numbers its `knew` names are reached. An erased change that is dropped (its
- * record has no deletion that can still apply) opens a gap at its number, which kills the later
- * deletions of that author and the deletions whose `knew` names a number past the gap, which in turn
- * leaves other erased changes without a deletion, and so on. This over-approximates what can apply
- * (clock jumps are not looked at), so it only ever names changes the exact fixpoint drops as well;
- * the exact check in `appliedErasures` then runs on the rest. Linear in the changes.
+ * merge). It models what `merge` needs of every change: its author's earlier numbers (erased
+ * changes fill gaps), the numbers its `knew` names, and a clock that has come within
+ * `MAX_CLOCK_JUMP`. An erased change that is dropped (its record has no deletion that can still
+ * apply) opens a gap at its number, which kills the later changes of that author and every change
+ * whose `knew` names a number past the gap; a change that dies no longer lifts the clock, which kills
+ * the changes that only it brought within reach; a deletion that dies leaves other erased changes
+ * without a deletion, and so on. The clock is modelled from below: sorted by clock, a change is in
+ * reach while no gap of more than `MAX_CLOCK_JUMP` lies between it and the replica's clock among the
+ * changes still alive. That over-approximates what can apply (a change counts as lifting the clock
+ * even when it could only apply after what it lifts), so it only ever names changes the exact
+ * fixpoint drops as well; the exact check in `appliedErasures` then runs on the rest. With
+ * `noJumps` (after `ERASURE_ROUNDS` rounds) no change counts on clock support from the batch: every
+ * change more than `MAX_CLOCK_JUMP` past the replica's clock is taken as unable to apply. That is
+ * no longer an over-approximation, so the result may be smaller than the greatest set (those wait
+ * and come again), never inconsistent: `appliedErasures` still checks it with a real merge.
+ * O(n log n) in the changes.
  */
 function unsupportedErasures(
   state: Replica,
   base: readonly Change[],
   erased: readonly Change[],
+  noJumps: boolean,
 ): Set<Change> {
   const doomed = new Set<Change>();
   if (erased.length === 0) return doomed;
+  const nodes = [...base, ...erased].filter((c) => c.seq > seenIn(state.vector, c.device));
+  const n = nodes.length;
+  const nodeOf = new Map<Change, number>();
+  nodes.forEach((c, i) => {
+    if (!nodeOf.has(c)) nodeOf.set(c, i);
+  });
+
   const have = new Map<DeviceId, Set<number>>();
-  for (const c of [...base, ...erased]) {
+  const ofDevice = new Map<DeviceId, number[]>();
+  const byKnew = new Map<DeviceId, { readonly n: number; readonly node: number }[]>();
+  nodes.forEach((c, i) => {
     let seqs = have.get(c.device);
     if (!seqs) have.set(c.device, (seqs = new Set()));
     seqs.add(c.seq);
+    const list = ofDevice.get(c.device);
+    if (list) list.push(i);
+    else ofDevice.set(c.device, [i]);
+    for (const [d, k] of Object.entries(c.knew ?? {})) {
+      const entries = byKnew.get(d);
+      if (entries) entries.push({ n: k, node: i });
+      else byKnew.set(d, [{ n: k, node: i }]);
+    }
+  });
+  for (const list of ofDevice.values()) {
+    list.sort((a, b) => (nodes[a] as Change).seq - (nodes[b] as Change).seq);
   }
+  for (const entries of byKnew.values()) entries.sort((a, b) => a.n - b.n);
   const reach = new Map<DeviceId, number>();
   const reachOf = (device: DeviceId): number => {
     let r = reach.get(device);
@@ -572,66 +609,97 @@ function unsupportedErasures(
     if (list) list.push(c);
     else byRecord.set(key, [c]);
   }
-  const queue: Change[] = [];
-  const alive = new Set<Change>();
   const aliveCount = new Map<string, number>();
-  const ofDevice = new Map<DeviceId, Change[]>();
-  const byKnew = new Map<DeviceId, { readonly n: number; readonly del: Change }[]>();
-  const ofDevicePos = new Map<DeviceId, number>();
-  const byKnewPos = new Map<DeviceId, number>();
-
-  const deletions = base
-    .filter((c) => c.kind === 'delete' && c.seq > seenIn(state.vector, c.device))
-    .sort((a, b) => a.seq - b.seq);
-  for (const del of deletions) {
-    if (!byRecord.has(recordKey(del))) continue;
-    const named = Object.entries(del.knew ?? {});
-    if (del.seq > reachOf(del.device) || named.some(([d, n]) => n > reachOf(d))) continue;
-    alive.add(del);
-    aliveCount.set(recordKey(del), (aliveCount.get(recordKey(del)) ?? 0) + 1);
-    const list = ofDevice.get(del.device);
-    if (list) list.push(del);
-    else ofDevice.set(del.device, [del]);
-    for (const [d, n] of named) {
-      const entries = byKnew.get(d);
-      if (entries) entries.push({ n, del });
-      else byKnew.set(d, [{ n, del }]);
-    }
+  for (const c of nodes) {
+    if (c.kind !== 'delete' || !byRecord.has(recordKey(c))) continue;
+    aliveCount.set(recordKey(c), (aliveCount.get(recordKey(c)) ?? 0) + 1);
   }
-  for (const entries of byKnew.values()) entries.sort((a, b) => a.n - b.n);
 
-  const kill = (del: Change): void => {
-    if (!alive.delete(del)) return;
-    const key = recordKey(del);
-    const left = (aliveCount.get(key) ?? 1) - 1;
-    aliveCount.set(key, left);
-    if (left === 0) queue.push(...(byRecord.get(key) ?? []));
+  // The changes sorted by clock, as a list of the living ones; every position from `cut` on is dead.
+  const order = nodes
+    .map((_, i) => i)
+    .sort((a, b) => (nodes[a] as Change).clock - (nodes[b] as Change).clock);
+  const position = new Int32Array(n);
+  order.forEach((node, p) => (position[node] = p));
+  const before = new Int32Array(n);
+  const after = new Int32Array(n);
+  for (let p = 0; p < n; p += 1) {
+    before[p] = p - 1;
+    after[p] = p + 1;
+  }
+  const clockAt = (p: number): number => (nodes[order[p] as number] as Change).clock;
+  let cut = n;
+  const dead = new Uint8Array(n);
+  const work: number[] = [];
+
+  const kill = (node: number): void => {
+    if (dead[node] === 1) return;
+    dead[node] = 1;
+    work.push(node);
+    const p = position[node] as number;
+    const a = before[p] as number;
+    const b = after[p] as number;
+    if (a >= 0) after[a] = b;
+    if (b < n) before[b] = a;
+    if (p >= cut || b >= cut) return;
+    const below = a >= 0 ? Math.max(state.clock, clockAt(a)) : state.clock;
+    if (clockAt(b) <= below + MAX_CLOCK_JUMP) return;
+    const old = cut;
+    cut = b;
+    for (let q = b; q < old;) {
+      const next = after[q] as number;
+      kill(order[q] as number);
+      q = next;
+    }
   };
+  // Cuts a device at `to` (never above its reach): its later changes and every change whose `knew`
+  // names one of them die.
   const lower = (device: DeviceId, to: number): void => {
-    reach.set(device, to);
+    const at = Math.min(to, reachOf(device));
+    reach.set(device, at);
     const list = ofDevice.get(device);
-    if (list) {
-      let at = ofDevicePos.get(device) ?? list.length - 1;
-      while (at >= 0 && (list[at] as Change).seq > to) kill(list[at--] as Change);
-      ofDevicePos.set(device, at);
+    while (list && list.length > 0 && (nodes[list[list.length - 1] as number] as Change).seq > at) {
+      kill(list.pop() as number);
     }
     const entries = byKnew.get(device);
-    if (entries) {
-      let at = byKnewPos.get(device) ?? entries.length - 1;
-      while (at >= 0 && (entries[at] as { n: number }).n > to) {
-        kill((entries[at--] as { del: Change }).del);
-      }
-      byKnewPos.set(device, at);
+    while (entries && entries.length > 0 && (entries[entries.length - 1] as { n: number }).n > at) {
+      kill((entries.pop() as { node: number }).node);
+    }
+  };
+  const doom = (key: string): void => {
+    for (const e of byRecord.get(key) ?? []) {
+      if (doomed.has(e)) continue;
+      doomed.add(e);
+      const node = nodeOf.get(e);
+      if (node !== undefined) kill(node);
     }
   };
 
-  for (const [key, list] of byRecord) if ((aliveCount.get(key) ?? 0) === 0) queue.push(...list);
-  while (queue.length > 0) {
-    const c = queue.pop() as Change;
-    if (doomed.has(c)) continue;
-    doomed.add(c);
-    if (c.seq > seenIn(state.vector, c.device) && c.seq - 1 < reachOf(c.device)) {
-      lower(c.device, c.seq - 1);
+  let top = state.clock;
+  for (let p = 0; p < n; p += 1) {
+    const clock = clockAt(p);
+    if (clock > top + MAX_CLOCK_JUMP || (noJumps && clock > state.clock + MAX_CLOCK_JUMP)) {
+      cut = p;
+      break;
+    }
+    top = Math.max(top, clock);
+  }
+  for (let p = cut; p < n; p += 1) kill(order[p] as number);
+  nodes.forEach((c, i) => {
+    // without what the author knew `merge` never applies a write or a deletion
+    if (c.kind !== 'redacted' && !c.knew) kill(i);
+  });
+  // what lies past a device's reach can never apply
+  for (const device of new Set([...ofDevice.keys(), ...byKnew.keys()]))
+    lower(device, reachOf(device));
+  for (const [key] of byRecord) if ((aliveCount.get(key) ?? 0) === 0) doom(key);
+  while (work.length > 0) {
+    const c = nodes[work.pop() as number] as Change;
+    lower(c.device, c.seq - 1);
+    if (c.kind === 'delete' && byRecord.has(recordKey(c))) {
+      const left = (aliveCount.get(recordKey(c)) ?? 1) - 1;
+      aliveCount.set(recordKey(c), left);
+      if (left === 0) doom(recordKey(c));
     }
   }
   return doomed;
@@ -643,8 +711,13 @@ function unsupportedErasures(
  * An erased change fills the gap of its own number (so a deletion right after it applies), but one
  * whose deletion merge holds back (a gap, a missing `knew`, a clock jump) is left out, and so is
  * every deletion that only applied by the help of an erased change that was left out. The cascade is
- * found by one linear pass over the dependencies (`unsupportedErasures`), the exact result by a few
- * merges: a chain of erased changes that each need the next one no longer costs one merge per link.
+ * found by one O(n log n) pass over the dependencies, clock reach included (`unsupportedErasures`),
+ * the exact result by a few merges: a chain of erased changes that each need the next one, directly
+ * or through the clock, no longer costs one merge per link. Only a cascade through clock support
+ * that the pass cannot see as missing (a change that lifts the clock but applies only after what it
+ * lifts) can need more rounds; after `ERASURE_ROUNDS` the pass stops counting on clock support from
+ * the batch, so the result is still consistent (every erased change it names has its deletion
+ * applied) but may leave out erased changes that would count: they wait and come again.
  */
 function appliedErasures(
   state: Replica,
@@ -652,8 +725,8 @@ function appliedErasures(
   candidates: readonly Change[],
 ): Set<Change> {
   let erased = candidates;
-  for (;;) {
-    const doomed = unsupportedErasures(state, base, erased);
+  for (let round = 0; ; round += 1) {
+    const doomed = unsupportedErasures(state, base, erased, round >= ERASURE_ROUNDS);
     const live = doomed.size === 0 ? erased : erased.filter((c) => !doomed.has(c));
     const now = merge(state, [...base, ...live]).replica;
     const next = live.filter((c) => isDeletedIn(now, c));

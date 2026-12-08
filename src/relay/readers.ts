@@ -153,8 +153,17 @@ export type DropEntry =
  * recipient. A refusal word this version does not know is kept as its token (the caller treats it as
  * "not stored"). The German sentence `fehler` is checked for size and then dropped.
  */
+/**
+ * Largest drop answer in characters: per refusal `{"geraet":"<id>","ok":false,"art":"<word>","fehler":"<text>"}`
+ * with a 40-character word and a `fehler` of 200 characters written as 6-character escapes (1200), about
+ * 100 of framing, and the id once more; plus 2000 for the envelope.
+ */
+const DROP_ENTRY_CHARS = 1_400;
+export const dropAnswerChars = (asked: readonly string[]): number =>
+  2_000 + asked.reduce((n, id) => n + DROP_ENTRY_CHARS + id.length, 0);
+
 export function readDropAnswer(text: unknown, asked: readonly string[]): DropEntry[] | undefined {
-  const o = object(text, MAX_SMALL_TEXT + asked.length * 400);
+  const o = object(text, dropAnswerChars(asked));
   if (!o || !members(o, ['ergebnisse'])) return undefined;
   const list = o['ergebnisse'];
   if (!Array.isArray(list) || list.length !== asked.length) return undefined;

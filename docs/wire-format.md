@@ -267,10 +267,18 @@ changes, and a device whose key was once vouched for stays checkable whether or 
 removed or has fallen out of trust since (`tests/trust/round4.test.ts`, F1: removal first, after, or
 hidden behind a causal hold). A key source whose answer depends on the replica for other reasons
 (not the trust layer's) is not covered by this sentence. The set of erased
-changes that count is the greatest set consistent with itself; it is found with one linear pass over
+changes that count is the greatest set consistent with itself; it is found with one O(n log n) pass over
 the dependencies (an erased change whose record has no deletion that can still apply is dropped, which
-opens a gap that kills the later deletions of its author, and so on) and a few merges, so a chain of
-erased changes that each need the next one costs linear time (`tests/log/review4.test.ts`, N6). The sender's choice of what to leave out (an erased change whose deletion is not sent, and everything later of its author; a `knew` that names something not sent) is linear as well, also for a chain of such cuts (`tests/log/prune.test.ts`).
+opens a gap that kills the later changes of its author and the changes whose `knew` names past the gap;
+a change that dies no longer lifts the clock, which kills the changes only it brought within
+`MAX_CLOCK_JUMP`; and so on) and a few merges, so a chain of erased changes that each need the next
+one, directly or through a clock jump, costs O(n log n) (`tests/log/review4.test.ts`, N6;
+`tests/log/audit69.test.ts`: a chain of 400 clock-jump levels takes 3 merges). The pass counts a change
+as lifting the clock even when it could only apply after what it lifts; a cascade built on such
+cycles (signed clock jumps of more than `MAX_CLOCK_JUMP`, never in honest input) is cut after 8
+rounds: from then on no change counts on clock support from the batch, so the erased changes taken
+are still consistent (each has its deletion applied) but some that would count wait and come again
+(at most about 11 merges per batch). The sender's choice of what to leave out (an erased change whose deletion is not sent, and everything later of its author; a `knew` that names something not sent) is linear as well, also for a chain of such cuts (`tests/log/prune.test.ts`).
 
 **Verdicts.** `checked`: taken. `pending`: neither taken nor forwarded, it comes again. `false`:
 forgery. `readChanges` judges the batch (`admit`, then `settle`, which repeats while taken changes
