@@ -109,7 +109,14 @@ export function addDevice(
   if (!parseIntroduction(who, valid)) {
     return { ok: false, reason: introductionFault(who, valid) };
   }
+  // Whatever the app's predicates allow, the log must take the texts (no lone surrogate, within the
+  // text limit): refuse them here with their own codes instead of an opaque `write-refused`.
+  if (!checkFields({ name: who.name }, resolveLimits()).ok)
+    return { ok: false, reason: 'bad-name' };
   if (role !== undefined && !valid.role(role)) return { ok: false, reason: 'bad-role' };
+  if (role !== undefined && !checkFields({ role }, resolveLimits()).ok) {
+    return { ok: false, reason: 'bad-role' };
+  }
   const isPrivate = extra.private === true;
   if (isPrivate && role !== undefined && !valid.privateRoles(role)) {
     return { ok: false, reason: 'private-role' };
@@ -184,6 +191,7 @@ export function renameDevice(
   if (typeof name !== 'string' || name !== name.trim() || !resolveValidators(o.valid).name(name)) {
     return { ok: false, reason: 'bad-name' };
   }
+  if (!checkFields({ name }, resolveLimits()).ok) return { ok: false, reason: 'bad-name' };
   const old = findRecord(replica, collectionOf(o), device);
   if (!old || old.deleted || isHidden(old)) return { ok: false, reason: 'not-entered' };
   if (ownWord(replica, old, 'name') === name) return { ok: true, replica };
