@@ -341,8 +341,15 @@ export async function issueGrants(params: IssueParams): Promise<IssueResult> {
     const sg = k.signers ?? [];
     return sg.length === 0 || sg.some((id) => !gone.has(id));
   };
-  const keys = params.which === 'all' ? state.keys.filter(live) : [current];
+  // A key whose AUTHOR is removed is never forwarded: `acceptGrant` refuses it (`author-removed`), so the
+  // audience must not grow for it (the recipient would be reported as a holder without having the key).
+  // Rotate instead (`rotateGroup` makes a key authored by a live device).
+  const fine = (k: GroupKey): boolean => !gone.has(k.author);
+  const keys = (params.which === 'all' ? state.keys.filter(live) : [current]).filter(fine);
   const skipped: string[] = [];
+  if (keys.length === 0 && recipients.length > 0) {
+    return { ok: true, state, grants: [], skipped: sortedIds(targets) };
+  }
   let active = recipients as { device: string; dh: string; sig: string }[];
   // One audience per held key for every grant of it (the held audience and every recipient that really
   // gets a grant), so the recipients each see the others as holders. A recipient whose grant cannot be

@@ -56,7 +56,11 @@ const CASES: readonly { docFile: string; srcFile: string; codes: readonly string
     srcFile: 'transfer/direct-network.ts',
     codes: ['same-network', 'translated'],
   },
-  { docFile: 'group.md', srcFile: 'sync/groupAdapter.ts', codes: ['not-lead', 'not-needed'] },
+  {
+    docFile: 'group.md',
+    srcFile: 'sync/groupAdapter.ts',
+    codes: ['not-lead', 'not-needed', 'no-key'],
+  },
 ];
 
 describe('reason codes are written in the documents', () => {

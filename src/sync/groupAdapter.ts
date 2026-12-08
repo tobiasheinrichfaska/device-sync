@@ -47,7 +47,7 @@ export type RotationOutcome =
       readonly grants: readonly IssuedGrant[];
       readonly rotated: { readonly epoch: number; readonly kid: string };
     }
-  | { readonly ok: false; readonly reason: GroupRefusal | 'not-needed' | 'not-lead' };
+  | { readonly ok: false; readonly reason: GroupRefusal | 'not-needed' | 'not-lead' | 'no-key' };
 
 export interface RotateAfterRemovalParams {
   readonly appId: string;
@@ -61,11 +61,12 @@ export interface RotateAfterRemovalParams {
 
 /**
  * Makes the next key for the trusted devices only, when the current key was given to a removed
- * device (`needsRotation`). Refuses with `not-needed` when nothing calls for it and with `not-lead`
+ * device (`needsRotation`). Refuses with `no-key` when the state holds no key (a group is started with `rotateGroup`), with `not-needed` when nothing calls for it and with `not-lead`
  * when another trusted holder has the lower id (pass `force` when that device is gone: concurrent
  * rotations converge, see docs/group.md).
  */
 export async function rotateAfterRemoval(p: RotateAfterRemovalParams): Promise<RotationOutcome> {
+  if (p.state.keys.length === 0) return { ok: false, reason: 'no-key' };
   const status = rotationStatus(p.state, p.trust, p.own.device);
   if (!status.needed) return { ok: false, reason: 'not-needed' };
   if (!status.lead && p.force !== true) return { ok: false, reason: 'not-lead' };

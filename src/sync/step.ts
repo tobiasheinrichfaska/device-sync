@@ -377,7 +377,7 @@ async function hostileRelay<T>(
   }
 }
 
-/** The elements of an array-like answer as a fresh array, or undefined: no array, a hole, a throw, or a length over `cap`. */
+/** The elements of an array-like answer as a fresh array, or undefined: no array, a hole or a throw; a length over `cap` is cut to the first `cap` elements. */
 function copyList(value: unknown, cap: number): unknown[] | undefined {
   try {
     if (!Array.isArray(value)) return undefined;
