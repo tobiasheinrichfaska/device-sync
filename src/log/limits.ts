@@ -13,7 +13,7 @@ export interface Limits {
   readonly maxText: number;
   /** One field value as JSON text may be at most this long (also bounds the work of reading it). */
   readonly maxValueChars: number;
-  /** Most nested lists/objects inside one field value (the value itself counts as level one). At most 64 (`MAX_JSON_DEPTH`): a larger override is lowered to it. */
+  /** Most nested lists/objects inside one field value (the value itself counts as level one). At most 56 (`MAX_VALUE_DEPTH`, the readers' JSON depth 64 minus the 8 levels of the deepest wrapper, an exchange file): a larger override is lowered to it. */
   readonly maxDepth: number;
   /** Most entries in one list or object of a value. */
   readonly maxEntries: number;
@@ -95,6 +95,13 @@ export const LIMITS: Limits = Object.freeze({
   maxId: 200,
 });
 
+/**
+ * The deepest value a limit can allow: the text readers refuse more than `MAX_JSON_DEPTH` nested brackets
+ * and the deepest wrapper around a field value is an exchange file (file, sets, set, pieces, piece,
+ * changes, change, fields = 8 levels; a sync message, stored replica and snapshot need 4, a packet 5).
+ */
+export const MAX_VALUE_DEPTH = MAX_JSON_DEPTH - 8;
+
 /** The default piece size, as a name of its own. */
 export const PIECE_BYTES = LIMITS.pieceBytes;
 
@@ -106,7 +113,7 @@ export const PIECE_BYTES = LIMITS.pieceBytes;
 export function resolveLimits(override?: Partial<Limits>): Limits {
   if (!override) return LIMITS;
   const out = overrideNumbers({ ...LIMITS }, override);
-  // A value nested deeper than the readers' JSON depth (`MAX_JSON_DEPTH`, also well under the canonical
-  // form's own ceiling) can neither be read from text nor signed: the depth limit never goes above it.
-  return out.maxDepth > MAX_JSON_DEPTH ? { ...out, maxDepth: MAX_JSON_DEPTH } : out;
+  // A value nested deeper than the readers' JSON depth minus the wrapper around it can neither be read
+  // from text nor signed: the depth limit never goes above `MAX_VALUE_DEPTH`.
+  return out.maxDepth > MAX_VALUE_DEPTH ? { ...out, maxDepth: MAX_VALUE_DEPTH } : out;
 }

@@ -2,7 +2,7 @@
 
 **Status of this package: not security-reviewed by a human.** Many adversarial AI audit rounds were run
 (early rounds on core primitives, log and trust, then a pass on session, file, envelope, post, relay, push,
-transfer and browser, followed by audit rounds over the whole package; section 8 lists what is covered); they found real problems (section 5), which is a reason to expect more, not a sign of safety. Nothing
+transfer and browser, followed by audit rounds over the whole package); they found real problems (section 5), which is a reason to expect more, not a sign of safety. Nothing
 here is an approval. This guide is written for a cryptographer or application-security engineer who has
 never seen the code. It says where to look first, what the code claims, which tests guard each claim, and
 what is known to be missing. Every path in backticks was checked to exist (`tests/review-guide.test.ts`
@@ -428,19 +428,21 @@ wire-format and layer documents. They are accepted for now; a reviewer may of co
 13. **Process.** Beyond the review of the code, would you review the documents (`docs/wire-format.md`,
     `docs/relay-protocol.md`) as the specification and treat a mismatch between the two as a finding?
 
-## 8. Layers with no review round yet
+## 8. Review state and what is least tested
 
-Review rounds so far (AI only): core primitives, log, trust. **No review round of any kind has covered:**
+Every layer has been covered by AI review: five early review rounds (core primitives, log, trust, then
+session, file, envelope, post, relay, push, transfer, browser), followed by more than 70 full-coverage AI
+audit rounds over the whole package (see `CHANGELOG.md`). **No layer has had a human security review.** The
+parts below have the least outside evidence:
 
-| Layer or part                                                 | Where                                  | Notes                                                                                      |
-| ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ |
-| End-to-end session                                            | `src/core/session.ts`                  | New after the four rounds; tests and an independent reference exist, no adversarial review |
-| Encrypted file                                                | `src/core/file.ts`                     | Same                                                                                       |
-| Sealed envelope                                               | `src/core/envelope.ts`                 | Same                                                                                       |
-| Mailbox and per-day exchange                                  | `src/post/`                            | Same                                                                                       |
-| Relay client, framing, conformance runner, protocol document  | `src/relay/`, `docs/relay-protocol.md` | Never run against the real servers                                                         |
-| Push encryption, VAPID, ring request, service worker template | `src/push/`, `docs/push.md`            | RFC vectors pass; no real push service                                                     |
-| Browser layer                                                 | `src/browser/`, `docs/browser.md`      | Only the opt-in real-Chromium suite; no other browser                                      |
-| Transfer (QR, audio, direct connection)                       | `src/transfer/`, `docs/transfer.md`    | Reviewed in round 5 and later audits; no real camera, speaker or network                   |
+| Layer or part                                                 | Where                                  | Notes                                                          |
+| ------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------- |
+| End-to-end session, encrypted file, sealed envelope           | `src/core/`                            | Independent reference derivations exist; AI audits only        |
+| Mailbox and per-day exchange                                  | `src/post/`                            | Same                                                           |
+| Relay client, framing, conformance runner, protocol document  | `src/relay/`, `docs/relay-protocol.md` | Run against the real relay server only in the opt-in suite     |
+| Push encryption, VAPID, ring request, service worker template | `src/push/`, `docs/push.md`            | RFC vectors pass; no real push service                         |
+| Browser layer                                                 | `src/browser/`, `docs/browser.md`      | Only the opt-in real-Chromium suite; no other browser          |
+| Transfer (QR, audio, direct connection)                       | `src/transfer/`, `docs/transfer.md`    | No real camera, speaker or network                             |
+| Group, lock, sync, channel, snapshot, approval, review        | `src/group/` and others                | Newer layers, covered by the audit rounds, never run in an app |
 
 The earlier rounds also did not review how the layers are composed (the sync driver composes them; see `docs/sync.md`).

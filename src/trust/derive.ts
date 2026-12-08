@@ -723,9 +723,20 @@ export function* derive(
   direct: readonly KnownDevice[],
   o: TrustOptions,
 ): Gen<Derived> {
-  const sorted = [...direct].sort((a, b) =>
-    a.device < b.device ? -1 : a.device > b.device ? 1 : 0,
-  );
+  // One entry per device id, whatever the order of `direct`: an id with different keys is dropped (which
+  // keys are right is unknowable, as in `parseKnownList`); equal keys keep the smallest spelling.
+  const byId = new Map<string, { entry: KnownDevice; text: string } | null>();
+  for (const e of direct) {
+    const text = JSON.stringify(e);
+    const seen = byId.get(e.device);
+    if (seen === undefined) byId.set(e.device, { entry: e, text });
+    else if (seen !== null && (seen.entry.sig !== e.sig || seen.entry.dh !== e.dh)) {
+      byId.set(e.device, null);
+    } else if (seen !== null && text < seen.text) byId.set(e.device, { entry: e, text });
+  }
+  const sorted = [...byId.values()]
+    .flatMap((v) => (v === null ? [] : [v.entry]))
+    .sort((a, b) => (a.device < b.device ? -1 : a.device > b.device ? 1 : 0));
   const ctx: Ctx = {
     replica,
     own: replica.device,

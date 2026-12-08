@@ -1,9 +1,9 @@
+import { isDay } from '../core/day.ts';
 import { guarded } from '../core/hook.ts';
 import { resolveValidators } from './ids.ts';
 import type { Introduction, KnownDevice, Validators } from './types.ts';
 import { isPlain, parseIntroduction } from './wire.ts';
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CHECK_CODE = /^\d{4}( \d{4}){4}$/;
 
 /** Order by name (case-insensitive), then exactly, then id: the same everywhere, no locale involved. */
@@ -66,7 +66,7 @@ export function rememberDevice(
     };
   }
   // A new entry: what `parseKnownList` would drop must not be written: a device met in person is a trust root.
-  if (typeof since !== 'string' || !DATE.test(since)) return { ok: false, reason: 'bad-since' };
+  if (!isDay(since)) return { ok: false, reason: 'bad-since' };
   if (typeof checkCode !== 'string' || !CHECK_CODE.test(checkCode)) {
     return { ok: false, reason: 'bad-check-code' };
   }
@@ -149,7 +149,7 @@ function knownEntryOf(entry: unknown, valid: Validators): KnownDevice[] {
   if (!intro || !isPlain(entry)) return [];
   const { role, since, checkCode, relayId } = entry;
   if (role !== undefined && !(typeof role === 'string' && valid.role(role))) return [];
-  if (typeof since !== 'string' || !DATE.test(since)) return [];
+  if (!isDay(since)) return [];
   if (typeof checkCode !== 'string' || !CHECK_CODE.test(checkCode)) return [];
   // a broken relay id is left out alone (the entry stays)
   return [

@@ -1,6 +1,7 @@
 // Camera and audio behind narrow interfaces. Nothing here codes or decodes a QR code or a tone: the later
 // transfer layer takes a `CameraSource` / `AudioSource` / `AudioSink` and the two strict readers below.
 import { BROWSER_LIMITS, fail, pass, type BrowserResult } from './limits.ts';
+import { isFloat32Array, isUint8ClampedArray } from '../core/bytes.ts';
 import { errorName } from './idb.ts';
 import type { TimerLike } from './listener.ts';
 
@@ -275,15 +276,14 @@ export function readCameraFrame(x: unknown): FrameLike | undefined {
   const { width, height, data } = x as { width?: unknown; height?: unknown; data?: unknown };
   const side = (n: unknown): n is number =>
     Number.isInteger(n) && (n as number) >= 1 && (n as number) <= BROWSER_LIMITS.frameSideMax;
-  if (!side(width) || !side(height) || !(data instanceof Uint8ClampedArray)) return undefined;
+  if (!side(width) || !side(height) || !isUint8ClampedArray(data)) return undefined;
   if (data.length !== width * height * 4) return undefined;
   return { width, height, data };
 }
 
 /** Strict reader of audio samples (returns a copy: the caller may reuse its buffer): 1 to `samplesMax` finite values in [-1, 1], rate 8000 to 192000 Hz. */
 export function readSamples(x: unknown, sampleRate: unknown): Float32Array | undefined {
-  if (!(x instanceof Float32Array) || x.length < 1 || x.length > BROWSER_LIMITS.samplesMax)
-    return undefined;
+  if (!isFloat32Array(x) || x.length < 1 || x.length > BROWSER_LIMITS.samplesMax) return undefined;
   if (
     !Number.isInteger(sampleRate) ||
     (sampleRate as number) < 8_000 ||

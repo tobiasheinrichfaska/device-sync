@@ -10,7 +10,7 @@ issuing device's signing key (core `signText`, ECDSA P-256, low-s), a message is
 HKDF-derived key. An independent `node:crypto` derivation (`tests/group/reference.ts`) and the vectors
 `tests/vectors/group.json` pin every byte.
 
-**Not security-reviewed by a human.** No review round has covered this layer yet.
+**Not security-reviewed by a human.** AI audit rounds have covered it; no human review has.
 
 ## What is built
 

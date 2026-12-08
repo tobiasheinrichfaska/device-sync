@@ -4,7 +4,7 @@
 // `length | payload | check` (the check is 16 bits of a CRC-32 over the app's domain marker, length and
 // payload), sent `plan.repeats` times. Pure: samples in and out (Float32Array), the sample rate and the
 // plan are parameters, the plans are data so the band can change without touching the code.
-import { isUint8Array } from '../core/bytes.ts';
+import { isFloat32Array, isUint8Array } from '../core/bytes.ts';
 import { BROWSER_LIMITS } from '../browser/limits.ts';
 import { crc32, domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
@@ -328,7 +328,7 @@ export function findMessage(appId: string, bytes: readonly number[]): Uint8Array
 }
 
 function samplesOk(samples: unknown): samples is Float32Array {
-  if (!(samples instanceof Float32Array)) return false;
+  if (!isFloat32Array(samples)) return false;
   if (samples.length < 1 || samples.length > BROWSER_LIMITS.samplesMax) return false;
   for (let i = 0; i < samples.length; i++) if (!Number.isFinite(samples[i])) return false;
   return true;

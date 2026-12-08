@@ -383,7 +383,8 @@ async function expand(value: unknown, env: Env): Promise<unknown> {
   if (typeof value === 'string') return expandText(value, env);
   if (Array.isArray(value)) return Promise.all(value.map((v) => expand(v, env)));
   if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {};
+    // No prototype: a case member named `__proto__` stays an own member (and is serialised).
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [k, v] of Object.entries(value)) out[k] = await expand(v, env);
     return out;
   }

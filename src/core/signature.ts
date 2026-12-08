@@ -31,6 +31,11 @@ export async function signText(privateKey: CryptoKey, text: string): Promise<str
   if (typeof text !== 'string' || LONE_SURROGATE.test(text)) {
     throw new TypeError('signText: lone surrogate in a text');
   }
+  const curve = (privateKey as { algorithm?: { namedCurve?: unknown } } | null)?.algorithm
+    ?.namedCurve;
+  if (curve !== undefined && curve !== 'P-256') {
+    throw new TypeError('signText: the key is not on curve P-256');
+  }
   const signature = new Uint8Array(await crypto.subtle.sign(ECDSA, privateKey, utf8.encode(text)));
   const s = bigintOf(signature.slice(32));
   if (s > HALF_ORDER) signature.set(bytesOf(ORDER - s), 32);

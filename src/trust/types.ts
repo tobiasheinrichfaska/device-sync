@@ -24,9 +24,9 @@ export interface DeviceEntry extends Introduction {
 export interface KnownDevice extends Introduction {
   readonly role?: string;
   readonly relayId?: string;
-  /** Date it was taken in, `YYYY-MM-DD`. */
+  /** Date it was taken in, `YYYY-MM-DD` (a real calendar day). */
   readonly since: string;
-  /** The check code of the device (five groups of four digits, see `checkCode`). */
+  /** The check code of the device (five groups of four digits, see `checkCode`). The list stores only the 5-group code; a stronger code (8 or more groups) is for the live comparison only. */
   readonly checkCode: string;
 }
 

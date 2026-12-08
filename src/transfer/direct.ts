@@ -4,7 +4,7 @@
 // limits. Receiving starts the moment the channel exists (a message that arrives before anybody reads is
 // kept in a bounded inbox, never lost: a ping that came while the other side still read its statistics
 // was lost in an earlier implementation).
-import { isUint8Array } from '../core/bytes.ts';
+import { isArrayBuffer, isUint8Array } from '../core/bytes.ts';
 import type { TimerLike } from '../browser/listener.ts';
 import { ChunkAssembler, chunkMessage, type ChunkReason } from './chunks.ts';
 import { chosenPath, candidatesOfSdp, type ChosenPath } from './direct-network.ts';
@@ -272,7 +272,7 @@ export class DirectConnection {
   private onMessage(ev: unknown): void {
     const data = (ev as { data?: unknown } | null)?.data;
     let bytes: Uint8Array | undefined;
-    if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+    if (isArrayBuffer(data)) bytes = new Uint8Array(data);
     else if (ArrayBuffer.isView(data))
       bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     if (!bytes) return; // text messages are not part of this protocol

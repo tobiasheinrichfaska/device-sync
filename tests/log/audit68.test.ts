@@ -1,7 +1,7 @@
 // audit 68: `Limits.maxDepth` has a ceiling (the readers' JSON depth), so a raised override can no
 // longer let a value through that the canonical form (and so signing and judging) throws on.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { generateDeviceKeys, MAX_JSON_DEPTH } from '../../src/core/index.ts';
+import { generateDeviceKeys } from '../../src/core/index.ts';
 import {
   LIMITS,
   emptyReplica,
@@ -15,6 +15,7 @@ import {
   type JudgeOptions,
   type Change,
 } from '../../src/log/index.ts';
+import { MAX_VALUE_DEPTH } from '../../src/log/limits.ts';
 import { written } from './helpers.ts';
 
 const nested = (depth: number): unknown => {
@@ -32,8 +33,8 @@ describe('audit 68: maxDepth ceiling', () => {
   it('resolveLimits lowers an override above the JSON depth and keeps the default', () => {
     expect(LIMITS.maxDepth).toBe(6);
     expect(resolveLimits().maxDepth).toBe(6);
-    expect(resolveLimits({ maxDepth: 1000 }).maxDepth).toBe(MAX_JSON_DEPTH);
-    expect(resolveLimits({ maxDepth: MAX_JSON_DEPTH }).maxDepth).toBe(MAX_JSON_DEPTH);
+    expect(resolveLimits({ maxDepth: 1000 }).maxDepth).toBe(MAX_VALUE_DEPTH);
+    expect(resolveLimits({ maxDepth: MAX_VALUE_DEPTH }).maxDepth).toBe(MAX_VALUE_DEPTH);
     expect(resolveLimits({ maxDepth: 10 }).maxDepth).toBe(10);
   });
 
@@ -54,7 +55,7 @@ describe('audit 68: maxDepth ceiling', () => {
       emptyReplica('a'),
       'items',
       'y',
-      { f: nested(MAX_JSON_DEPTH) },
+      { f: nested(MAX_VALUE_DEPTH) },
       {},
       {
         limits: { maxDepth: 1000 },

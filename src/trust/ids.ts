@@ -3,8 +3,8 @@ import type { RelayInvitationContext, Validators } from './types.ts';
 
 /** Default device id: `device-` and 32 lower-case hex digits (128 random bits). */
 export const DEVICE_ID = /^device-[0-9a-f]{32}$/;
-/** Default display name: 1 to 40 letters, digits, spaces, dot, underscore, hyphen. */
-export const DEVICE_NAME = /^[\p{L}\p{N} ._-]{1,40}$/u;
+/** Default display name: 1 to 40 letters, digits, spaces, dot, underscore, hyphen; no space at either end. */
+export const DEVICE_NAME = /^(?! )[\p{L}\p{N} ._-]{1,40}(?<! )$/u;
 /** Default role: starts with a lower-case letter, then up to 79 of `a-z 0-9 : _ -`. */
 export const ROLE = /^[a-z][a-z0-9:_-]{0,79}$/;
 const CONTROL = /[\p{Cc}\p{Cs}]/u;

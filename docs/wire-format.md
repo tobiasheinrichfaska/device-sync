@@ -23,7 +23,7 @@ the vectors in `tests/core/` pin the behaviour.
 
 Only plain JSON is canonical. Anything else throws a `TypeError` instead of being read as something
 other than what a receiver gets from the JSON text: `Date`, `Map`, `Set`, class instances (anything
-whose prototype is not `Object.prototype` or null), objects with a `toJSON`, functions, symbols,
+whose prototype is not `Object.prototype` or null), functions (so a `toJSON` member that is a function throws; any other `toJSON` member is an ordinary member), symbols,
 `bigint`, `NaN`, `Infinity`, `undefined` in an array, cycles, and nesting deeper than 512 levels.
 
 `checkValue(value)` = base64url(SHA-256(UTF-8(canonical(value)))), always 43 characters.
@@ -428,27 +428,27 @@ exactly the shape, and never throw (a throwing getter, a revoked proxy or a thro
 One object, `LIMITS`, holds every default; the parsers, `pieces` and the session functions take
 `{ limits: Partial<Limits> }` to override some of them for one call.
 
-| Limit                | Default   | Meaning                                                                                         |
-| -------------------- | --------- | ----------------------------------------------------------------------------------------------- |
-| `maxFields`          | 40        | Fields in one `set` change                                                                      |
-| `maxText`            | 2000      | Characters of one text inside a value                                                           |
-| `maxValueChars`      | 16000     | JSON characters of one field value                                                              |
-| `maxDepth`           | 6         | Nested lists/objects in one value (an override above 64 is lowered to 64)                       |
-| `maxEntries`         | 200       | Entries in one list or object of a value                                                        |
-| `maxDevices`         | 50        | Devices in one `knew` (concurrent heads of a field)                                             |
-| `maxStandDevices`    | 10000     | Devices in the vector of a `stand` or `done` and in its `tips` (over: session ends, no refusal) |
-| `maxChanges`         | 500       | Changes in one message                                                                          |
-| `pieceBytes`         | 12000     | Size at which a piece is cut (UTF-8 bytes of JSON)                                              |
-| `maxMessageChars`    | 1000000   | One `changes` message as JSON text (all its changes together); more is refused                  |
-| `maxSessionChanges`  | 100000    | Changes one session carries: a sender cuts its answer here, a receiver ends reading here        |
-| `maxSessionChars`    | 16000000  | JSON characters of the changes one session carries (same: cut, not refusal)                     |
-| `maxGroupChanges`    | 400000    | `maxSessionChanges` while an erased change waits for its deletion (indivisible group)           |
-| `maxGroupChars`      | 64000000  | `maxSessionChars` while an erased change waits for its deletion                                 |
-| `maxPendingChanges`  | 2000      | Changes still unverifiable AFTER the key-learning rounds of a session (cut, not refusal)        |
-| `maxSnapshotChanges` | 400000    | Retained changes in one snapshot (`docs/snapshot.md`): more is refused, never cut               |
-| `maxSnapshotChars`   | 128000000 | One snapshot as JSON text (UTF-16 units): more is refused, never cut                            |
-| `maxName`            | 120       | Field name, `by`, keys inside a value                                                           |
-| `maxId`              | 200       | Collection name and record id                                                                   |
+| Limit                | Default   | Meaning                                                                                                                                                |
+| -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxFields`          | 40        | Fields in one `set` change                                                                                                                             |
+| `maxText`            | 2000      | Characters of one text inside a value                                                                                                                  |
+| `maxValueChars`      | 16000     | JSON characters of one field value                                                                                                                     |
+| `maxDepth`           | 6         | Nested lists/objects in one value (an override above 56 is lowered to 56: the readers' depth 64 minus the 8 levels of an exchange file around a value) |
+| `maxEntries`         | 200       | Entries in one list or object of a value                                                                                                               |
+| `maxDevices`         | 50        | Devices in one `knew` (concurrent heads of a field)                                                                                                    |
+| `maxStandDevices`    | 10000     | Devices in the vector of a `stand` or `done` and in its `tips` (over: session ends, no refusal)                                                        |
+| `maxChanges`         | 500       | Changes in one message                                                                                                                                 |
+| `pieceBytes`         | 12000     | Size at which a piece is cut (UTF-8 bytes of JSON)                                                                                                     |
+| `maxMessageChars`    | 1000000   | One `changes` message as JSON text (all its changes together); more is refused                                                                         |
+| `maxSessionChanges`  | 100000    | Changes one session carries: a sender cuts its answer here, a receiver ends reading here                                                               |
+| `maxSessionChars`    | 16000000  | JSON characters of the changes one session carries (same: cut, not refusal)                                                                            |
+| `maxGroupChanges`    | 400000    | `maxSessionChanges` while an erased change waits for its deletion (indivisible group)                                                                  |
+| `maxGroupChars`      | 64000000  | `maxSessionChars` while an erased change waits for its deletion                                                                                        |
+| `maxPendingChanges`  | 2000      | Changes still unverifiable AFTER the key-learning rounds of a session (cut, not refusal)                                                               |
+| `maxSnapshotChanges` | 400000    | Retained changes in one snapshot (`docs/snapshot.md`): more is refused, never cut                                                                      |
+| `maxSnapshotChars`   | 128000000 | One snapshot as JSON text (UTF-16 units): more is refused, never cut                                                                                   |
+| `maxName`            | 120       | Field name, `by`, keys inside a value                                                                                                                  |
+| `maxId`              | 200       | Collection name and record id                                                                                                                          |
 
 Where the two earlier implementations differed, the larger value is the default (fields per change,
 text per value). The check value (43) and signature (86) lengths are fixed by the core layer.
@@ -721,6 +721,7 @@ What the derivation does not decide (limits an app handles):
   relay ids, removals by unreachable or removed devices), not a trusted administrator's choice of a
   name or a role.
 - Removing a device does not stop it from writing (see "What a removal means").
+- The list of devices met in person stores only the 5-group check code (`rememberDevice` refuses any other form); a stronger code (8 or more groups) is for the live comparison only.
 - The check code (`checkCode`) carries about 13.3 bits per group; use `groups` of 8 or more where it
   is the only protection against a modified invitation link.
 

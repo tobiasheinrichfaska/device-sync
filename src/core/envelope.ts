@@ -333,6 +333,7 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
     signing === null ||
     signing.type !== 'private' ||
     signing.algorithm?.name !== 'ECDSA' ||
+    (signing.algorithm as { namedCurve?: unknown }).namedCurve !== 'P-256' ||
     !signing.usages?.includes('sign')
   ) {
     return refuse('bad-author');
