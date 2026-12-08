@@ -275,7 +275,9 @@ describe('requests with a certificate carry the proof of possession; with an old
     expect(headerOf(call, 'Authorization')).toBe(`Bearer ${cert}`);
     expect(headerOf(call, 'x-relay-protocol')).toBe('2');
     const [t, sig] = (headerOf(call, 'x-relay-signature') as string).split('.');
-    expect(Number(t)).toBe(Math.floor(h.server.now() / 1000));
+    // the clock is real: the second can turn between signing and this read
+    expect(Math.floor(h.server.now() / 1000) - Number(t)).toBeGreaterThanOrEqual(0);
+    expect(Math.floor(h.server.now() / 1000) - Number(t)).toBeLessThanOrEqual(1);
     const text = `v1\nPOST\n/v1/abholen\n${t}\n${createHash('sha256')
       .update(call.init.body as string)
       .digest('base64url')}\n${cert}`;
