@@ -151,12 +151,24 @@ export function streamSource<T>(o: StreamSourceOptions<T>): {
         return fail('failed');
       }
       stream = got;
+      let undo: (() => void) | undefined;
       try {
-        detach = o.attach(got, guard(emit));
+        undo = o.attach(got, guard(emit));
       } catch {
         stop();
         return fail('failed');
       }
+      if (state !== 'starting') {
+        // stop() ran while attach was still running (a synchronous first emit): it could not undo
+        // anything yet and has stopped the tracks; undo the attach now.
+        try {
+          undo?.();
+        } catch {
+          // the tracks are stopped in any case
+        }
+        return fail('stopped');
+      }
+      detach = undo;
       state = 'running';
       return pass(null);
     },

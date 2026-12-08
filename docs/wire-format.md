@@ -699,7 +699,12 @@ reasons }`): `key-conflict`, `key-mismatch`, `relay-conflict`, `removed`, `not-v
 `listDevices` is only a display of the raw entries (what some device wrote last, whoever it was, a
 device writing its own role included): never use it for authorization. `addDevice` and `removeDevice`
 (`removeDevice` of an id with no entry here answers `not-entered`, never a silent ok: repeat it once the entry has arrived; of the device's OWN id it answers `self`, since a write into one's own entry counts for nothing; a HIDDEN, i.e. soft-deleted, entry is removed like any other and stays hidden, because the derivation ignores hiding: `listDevices` does not show such an entry although it may still be trusted, so ask `computeTrust`/`deviceStatus`; `renameDevice` and `setDevicePrivate` answer `not-entered` for a hidden entry)
-decide against the derived state, not against the raw entry. `deviceKeySource` gives the key of every
+decide against the derived state, not against the raw entry; so does `addDevice` of the device's OWN
+entry (audit 75): it answers `removed` when the derivation counts a removal of this device
+(`Trust.selfRemoved`) or when a `removed: true` in its entry comes from a writer the derivation cannot
+place (not in `checkable`, e.g. while `direct` names nobody: fail safe); a `removed: true` written by a
+placed device that does not count (a plain member, a removed device) does not lock the device out of
+its own entry. `deviceKeySource` gives the key of every
 checkable device (rule 5: not only T), derives once per replica state, and lists the device
 collection in `neverErase`.
 
@@ -1378,7 +1383,10 @@ allowed to acknowledge can make carriers drop envelopes early (a denial of servi
 `readReceipts` reads receipts from untrusted data strictly (fresh copies).
 
 The receipt record in the app's data (`writeReceiptRecord`, `receiptsOf`): one field per day with the sorted ids of
-that day. One field of the log holds at most 200 ids (default limits), so a day with more ids continues in the same
+that day, read only from the author's own records (`device`, `device~k`; a field written into another device's
+record counts for nobody), and carried forward by `writeReceiptRecord` only from fields whose newest write is this
+device's own (a planted field is treated as empty and replaced, so its ids are never signed again: audit 75). One
+field of the log holds at most 200 ids (default limits), so a day with more ids continues in the same
 field of the next record of the device (`device~1`, ...): at most `maxReceiptIds` (400) ids a day in all. Ids once
 written stay (no flapping); new ids are added in sorted order until the day is full, the rest is not acknowledged
 and its envelopes stay with the carriers until they expire. `receiptsOf(replica, { mayAcknowledge })` applies the

@@ -349,8 +349,12 @@ device that sees the removal sends the notice; there is no election.
 `{"m":"<app>-removal:1","changes":[<change>,...]}`. The changes are the signed `set` writes to the device
 list found backwards from the removed device's entry: the writes into it (the removal itself and the entry
 of its introduction), then the writes into the entries of the devices that wrote those, and so on, down to
-the devices the receiver can know in person. The removed device's own writes and the entries of devices
-that are not in that chain are left out. They are **sparse** (the earlier numbers of their devices are not
+the devices the receiver can know in person. Per entry, writer and field only the writes the trust
+derivation can count are taken: the newest write whose value the derivation accepts (for `sig`/`dh` the
+newest 8 distinct keys, `MAX_CANDIDATE_KEYS`; for `removed` the newest `true`); older or unaccepted writes
+of the same writer never decide anything and stay out (audit 75: before, a plain member that renamed the
+target 2100 times made the notice `too-large`, so the device was never told). The removed device's own
+writes and the entries of devices that are not in that chain are left out. They are **sparse** (the earlier numbers of their devices are not
 sent), ascending by device and number without a repeat. The reader (`readRemovalNotice`) is strict: the
 text is exactly what `JSON.stringify` writes, every change goes through the log's strict change parser,
 only signed `set` writes to the device list are accepted, at most 2000 changes and 1 000 000 bytes
@@ -374,12 +378,13 @@ whatever the number of peers; one peer reaches only its own share, so it cannot 
 A notice is only taken from a peer (the transport filter above); a relay or a stranger that forges one
 gets `unknown-sender` before anything is read.
 
-**Limits of the proof.** (1) A voucher can write into an entry again and again (renames): when the writes
-that prove a removal come to more than `maxChanges` (2000), the notice is never built (`notice-too-large`) for
-as long as those writes stay in the entry, and nothing can be done about it from the package (only the
-newest write of a field matters to the value, but the receiver's judgement needs the signed chain of the
-vouching devices and the sender cannot tell which older write it can leave out). The removed device then
-learns of its removal only through the app's lock by time; `tests/trust/removal.test.ts` pins this. (2) The
+**Limits of the proof.** (1) Repeated writes into an entry (renames, by a voucher or by any device whose
+writes are in the log) add at most one write per writer and field to the notice, so they cannot make it
+`notice-too-large` (`tests/trust/removal.test.ts` N1, `tests/trust/audit75.test.ts`); only a chain of more than
+about 2000 distinct writers and fields is too large, and then the removed device learns of its removal only
+through the app's lock by time. Leaving out an older write of a writer can only hide a key conflict the
+sender saw (an older `sig` beyond the newest 8): the receiver may then trust a little more than the sender,
+which a sparse notice already allows (a sender chooses what it sends). (2) The
 notice is judged against the receiver's own replica plus the notice: a notice that was true when it was sent
 can say `no-proof` at a receiver whose replica holds later writes that change the outcome (a stale notice),
 and it never overrides what the receiver's replica shows. Every trusted device that sees the removal sends

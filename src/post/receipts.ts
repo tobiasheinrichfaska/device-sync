@@ -43,6 +43,11 @@ export interface ReceiptOptions {
   readonly mayAcknowledge?: (by: string) => boolean;
 }
 
+/** Whether `record` is one of `device`'s receipt records: `device` itself or `device~k` (k = 1, 2, ...). */
+const ownRecord = (record: string, device: string): boolean =>
+  record === device ||
+  (record.startsWith(`${device}~`) && /^[1-9][0-9]{0,5}$/.test(record.slice(device.length + 1)));
+
 /** The id of the `k`-th record of a device's receipts: the first is the device itself, then `device~1`, ... */
 const recordOf = (device: string, k: number): string => (k === 0 ? device : `${device}~${k}`);
 
@@ -82,9 +87,23 @@ export function writeReceiptRecord(
     { length: parts },
     (_, k) => replica.collections[collection]?.[recordOf(replica.device, k)],
   );
+  // Only what THIS device signed is carried forward (audit 75): a field whose newest write is another
+  // device's (ids planted into a record named after this device) counts as empty, and this write
+  // replaces it. Otherwise the planted ids would be signed again here and count as this device's.
+  const ownField = (k: number, day: string) => {
+    const field = records[k]?.fields[day];
+    return field?.device === replica.device ? field : undefined;
+  };
   const oldPart = (day: string, k: number): readonly string[] => {
-    const value = records[k]?.fields[day]?.value;
+    const value = ownField(k, day)?.value;
     return Array.isArray(value) ? (value as unknown[]).filter(isId) : [];
+  };
+  const headIs = (day: string, k: number, chunk: readonly string[]): boolean => {
+    const field = records[k]?.fields[day];
+    if (field === undefined) return chunk.length === 0;
+    return (
+      field.device === replica.device && JSON.stringify(oldPart(day, k)) === JSON.stringify(chunk)
+    );
   };
   const old = (day: string): string[] =>
     records.flatMap((_, k) => oldPart(day, k)).filter((x, i, all) => all.indexOf(x) === i);
@@ -103,10 +122,9 @@ export function writeReceiptRecord(
     const all = [...kept, ...added.slice(0, Math.max(0, capacity - kept.length))];
     for (let k = 0; k < parts; k++) {
       const chunk = all.slice(k * perDay, (k + 1) * perDay).sort();
-      if (
-        JSON.stringify(oldPart(day, k)) !== JSON.stringify(chunk) &&
-        (chunk.length > 0 || k === 0)
-      )
+      // written when the head is not exactly this device's chunk (another device's head is replaced,
+      // an empty overflow part only where something stands in it)
+      if (!headIs(day, k, chunk) && (chunk.length > 0 || k === 0 || records[k]?.fields[day]))
         (fields[k] as Record<string, unknown>)[day] = chunk;
     }
   }
@@ -114,6 +132,7 @@ export function writeReceiptRecord(
     for (const [name, field] of Object.entries(record?.fields ?? {})) {
       if (
         !fresh.has(name) &&
+        field.device === replica.device &&
         field.value !== null &&
         (!isDay(name) || !inWindow(name, today, lim))
       ) {
@@ -148,12 +167,15 @@ export function receiptsOf(replica: Replica, options: ReceiptOptions = {}): Rece
   const lim = resolvePostLimits(options.limits);
   const records = replica.collections[options.collection ?? RECEIPT_COLLECTION] ?? {};
   const byAuthor = new Map<string, Set<string>>();
-  for (const record of Object.values(records)) {
+  for (const [recordId, record] of Object.entries(records)) {
     if (record.deleted) continue;
     for (const [name, field] of Object.entries(record.fields)) {
       if (!isDay(name) || !Array.isArray(field.value)) continue;
       // An id with `~` cannot be a writer of receipt records (see `writeReceiptRecord`): ignored.
       if (field.device.includes('~')) continue;
+      // Only a device's own records (`device`, `device~k`) hold its receipts (audit 75): what a device
+      // wrote into a record named after another device is not a receipt of anybody.
+      if (!ownRecord(recordId, field.device)) continue;
       const set = byAuthor.get(field.device) ?? new Set<string>();
       for (const id of field.value as unknown[]) if (isId(id)) set.add(id);
       byAuthor.set(field.device, set);

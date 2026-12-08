@@ -138,7 +138,22 @@ export function addDevice(
   let stands: Record<string, unknown> | undefined;
   if (who.device === replica.device) {
     const raw = (field: string): unknown => old?.fields[field]?.value;
-    if (raw('removed') === true) return { ok: false, reason: 'removed' };
+    // Removed as the derivation decides (audit 75): a `removed: true` written into this entry by a
+    // device the derivation places (a member of `checkable`: vouched for, removed or not) counts only
+    // when the derivation counts it (`selfRemoved`), so a plain member cannot lock this device out of
+    // its own entry. A `removed: true` by a writer the derivation cannot place (for example while
+    // `direct` names nobody) still refuses, failing safe as before.
+    const derived = deriveSync(replica, o.direct ?? [], o);
+    if (derived.trust.selfRemoved) return { ok: false, reason: 'removed' };
+    const claims = entryIndex(replica, collectionOf(o)).targets.get(who.device)?.get('removed');
+    if (
+      claims?.some(
+        (w) =>
+          w.value === true && w.device !== who.device && !derived.trust.checkableById.has(w.device),
+      )
+    ) {
+      return { ok: false, reason: 'removed' };
+    }
     if (raw('sig') !== undefined) {
       stands = Object.fromEntries(
         ['name', 'sig', 'dh', 'role', 'relayId', 'private'].map((f) => [f, raw(f)]),

@@ -131,7 +131,11 @@ The device that took envelopes in writes a **receipt record** into data the carr
 a collection (default `receipt`), one field per DAY of the carried window with the sorted ids of that day
 (at most 200 with the default log limits), days that left the window cleared (`null`), nothing written when it
 stands so. `receiptsOf(replica)` reads them back in the shape `applyReceipts` takes, with `by` = **the device that
-signed the write of the field**, never a name in the data. Which devices may acknowledge is the app's
+signed the write of the field**, never a name in the data, and only from that device's OWN records (`device`,
+`device~k`): a field another device wrote into a record named after it is no receipt of anybody, and
+`writeReceiptRecord` carries forward only ids of fields whose newest write is this device's own (a field another
+device planted is treated as empty and replaced), so planted ids are never signed again by the acknowledging
+device (audit 75, receipt laundering). Which devices may acknowledge is the app's
 (`mayAcknowledge`): a compromised allowed device can make carriers drop early, nothing worse
 (`docs/wire-format.md`, "Mailbox"). The sync driver applies receipts itself (`docs/sync.md`).
 

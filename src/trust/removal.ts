@@ -12,7 +12,8 @@
 // repeat, at most `REMOVAL_LIMITS.maxChanges`, at most `maxBytes` bytes; the text is exactly what
 // `JSON.stringify` writes. Errors are codes, never sentences.
 import { isAppId } from '../core/appid.ts';
-import { guarded } from '../core/hook.ts';
+import { allowsOnly, guarded } from '../core/hook.ts';
+import { isPoint } from '../core/keys.ts';
 import { hasDuplicateKeys } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
@@ -24,7 +25,7 @@ import {
   type ParseOptions,
   type Replica,
 } from '../log/index.ts';
-import { DEVICE_COLLECTION, deriveSync, entryIndex } from './derive.ts';
+import { DEVICE_COLLECTION, MAX_CANDIDATE_KEYS, deriveSync, entryIndex } from './derive.ts';
 import {
   computeTrust,
   deviceKeySource,
@@ -32,7 +33,7 @@ import {
   type LocalTrustOptions,
 } from './devices.ts';
 import { resolveValidators } from './ids.ts';
-import type { KnownDevice, TrustOptions } from './types.ts';
+import type { KnownDevice, TrustOptions, Validators } from './types.ts';
 
 export const REMOVAL_LIMITS = Object.freeze({
   /** Writes in one notice (a longer chain cannot be told: `too-large`). */
@@ -69,11 +70,32 @@ const isNoticeChange = (c: Change, collection: string): boolean =>
   typeof c.sig === 'string' &&
   typeof c.check === 'string';
 
+/** Which values of a field of an entry the derivation counts (the same tests as `derive`). */
+const acceptOf = (field: string, valid: Validators): ((value: unknown) => boolean) => {
+  switch (field) {
+    case 'name':
+      return (v) => typeof v === 'string' && allowsOnly(() => valid.name(v));
+    case 'sig':
+    case 'dh':
+      return (v) => isPoint(v);
+    case 'role':
+      return (v) => typeof v === 'string' && allowsOnly(() => valid.role(v));
+    case 'relayId':
+      return (v) => typeof v === 'string' && allowsOnly(() => valid.relayId(v));
+    case 'removed':
+      return (v) => v === true;
+    default:
+      return () => true;
+  }
+};
+
 /**
- * The notice for `target`, from this replica: every signed write to the device list that proves the
+ * The notice for `target`, from this replica: the signed writes to the device list that prove the
  * removal, found backwards from the target's entry (the writes into it, then the writes into the
  * entries of the devices that wrote those, and so on; the target's own writes are left out, they count
- * for nothing). Other devices' entries stay out of it. Only for a device whose removal counts in this
+ * for nothing). Per entry, writer and field only the writes the derivation can count are taken: the
+ * newest accepted value (for `sig`/`dh` the newest `MAX_CANDIDATE_KEYS` distinct keys, for `removed`
+ * the newest `true`), so repeated writes into an entry cannot push the notice over its limits. Other devices' entries stay out of it. Only for a device whose removal counts in this
  * replica (`derive`: the target is among `Trust.removed`). Synchronous: the replica counts as judged.
  */
 export function removalNotice(
@@ -88,14 +110,28 @@ export function removalNotice(
   }
   const targets = entryIndex(replica, collection).targets;
   if (!targets.has(target)) return { ok: false, reason: 'not-entered' };
+  const valid = resolveValidators(o.valid);
   const picked = new Map<string, Change>();
   const visited = new Set<string>([target]);
   const queue = [target];
   while (queue.length > 0) {
     const id = queue.pop() as string;
-    for (const writes of targets.get(id)?.values() ?? []) {
-      for (const { change } of writes) {
+    for (const [field, writes] of targets.get(id) ?? []) {
+      // Only what the derivation can count (audit 75): per writer the newest write of the field whose
+      // value the derivation accepts (the newest `MAX_CANDIDATE_KEYS` distinct keys for `sig`/`dh`, the
+      // newest `removed: true`). A device that writes an entry again and again (a plain member's renames
+      // of the target, a voucher's) adds at most one write per field, so it cannot make the notice
+      // `too-large`; older or unaccepted writes of the same writer never decide anything.
+      const accept = acceptOf(field, valid);
+      const room = field === 'sig' || field === 'dh' ? MAX_CANDIDATE_KEYS : 1;
+      const taken = new Map<string, unknown[]>();
+      for (const { change, value } of writes) {
         if (change.device === target || !isNoticeChange(change, collection)) continue;
+        if (!accept(value)) continue;
+        const values = taken.get(change.device) ?? [];
+        if (values.length >= room || values.includes(value)) continue;
+        values.push(value);
+        taken.set(change.device, values);
         picked.set(`${change.device}#${change.seq}`, change);
         if (picked.size > REMOVAL_LIMITS.maxChanges) return { ok: false, reason: 'too-large' };
         if (!visited.has(change.device)) {

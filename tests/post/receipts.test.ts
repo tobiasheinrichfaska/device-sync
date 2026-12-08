@@ -101,7 +101,7 @@ describe('the receipt record', () => {
     expect(writeReceiptRecord(emptyReplica('o'), [], 'bad', {})).toMatchObject({ ok: false });
   });
 
-  it('`receiptsOf` names the device that wrote the field, not a name in the data, and drops what is no receipt', () => {
+  it("`receiptsOf` names the device that wrote the field, not a name in the data, and drops what is no receipt (also a field written into another device's record)", () => {
     let office = rec(emptyReplica('office'), [{ id: id(1), day: TODAY }]);
     // another device writes a field into the office's record (a forged claim) and a non-day field
     let other = merge(emptyReplica('other'), office.log).replica;
@@ -114,10 +114,9 @@ describe('the receipt record', () => {
     other = forged.replica;
     office = merge(office, other.log).replica;
     const receipts = receiptsOf(office);
-    expect(receipts).toEqual([
-      { by: 'office', ids: [id(1)] },
-      { by: 'other', ids: [id(9)] },
-    ]);
+    // what `other` wrote into the office's record is no receipt of anybody (audit 75: only a
+    // device's own records `device`, `device~k` hold its receipts)
+    expect(receipts).toEqual([{ by: 'office', ids: [id(1)] }]);
     // the strict reader takes exactly this shape
     expect(readReceipts(JSON.parse(JSON.stringify(receipts)))).toEqual(receipts);
   });

@@ -449,8 +449,8 @@ describe('seeded scenarios with the real trust layer', () => {
 
 void SET;
 
-describe('N1: a voucher can make the notice too large (accepted, pinned)', () => {
-  it('more than maxChanges renames of one entry by a voucher give `too-large` for good', async () => {
+describe('N1: repeated renames by a voucher no longer make the notice too large (audit 75)', () => {
+  it('more than maxChanges renames of one entry by a voucher: the notice keeps the newest per field and proves the removal', async () => {
     const [a, b, c] = [await dev('A'), await dev('B'), await dev('C')];
     let ra = await enter(a, emptyOf(a), b, 'admin', O);
     ra = await enter(a, ra, c, 'member', O);
@@ -463,8 +463,14 @@ describe('N1: a voucher can make the notice too large (accepted, pinned)', () =>
     ra = await signed(ra, a);
     const rb = await drop(b, merge(emptyOf(b), ra.log).replica, c, O);
     const atA = merge(ra, rb.log).replica;
-    // the removal counts, yet it cannot be told (sparse proof of this size is never sent);
-    // the app's lock by time is then the only thing that stops C. Documented in docs/sync.md.
-    expect(removalNotice(atA, c.id, O)).toEqual({ ok: false, reason: 'too-large' });
+    // only the newest accepted write per writer and field is taken, so the notice stays small
+    const out = removalNotice(atA, c.id, O);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.changes.length).toBeLessThan(20);
+    expect(await judgeRemovalNotice(emptyOf(c), [known(a, 'admin')], out.changes, O)).toEqual({
+      selfRemoved: true,
+      reason: 'removed',
+    });
   }, 60_000);
 });
