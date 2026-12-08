@@ -226,6 +226,9 @@ export async function snapshot(
   const limits = resolveLimits(options.limits);
   if (!isAppId(options.appId) || !label(options.dataSet, limits.maxName))
     return { ok: false, reason: 'bad-input' };
+  // The reader (`parseVector`) refuses a vector over `maxStandDevices`: never make one it cannot read.
+  if (Object.keys(replica.vector).length > limits.maxStandDevices)
+    return { ok: false, reason: 'too-large' };
   const retained = condense(replica);
   if (typeof retained === 'string') return { ok: false, reason: retained };
   if (retained.length > limits.maxSnapshotChanges) return { ok: false, reason: 'too-large' };

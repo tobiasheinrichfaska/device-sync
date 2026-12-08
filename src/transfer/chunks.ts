@@ -2,6 +2,7 @@
 // and put together again, with limits. The channel is ordered, so the reader takes the chunks in order and
 // refuses anything else.
 // Chunk: version 1 | message id u32 | index u16 | count u16 | data. All chunks but the last are full.
+import { isUint8Array } from '../core/bytes.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
 
 export type ChunkReason =
@@ -15,7 +16,7 @@ export function chunkMessage(
 ): TransferResult<Uint8Array<ArrayBuffer>[], ChunkReason> {
   if (!Number.isInteger(messageId) || messageId < 0 || messageId > 0xffffffff)
     return fail('bad-id');
-  if (!(message instanceof Uint8Array)) return fail('bad-message');
+  if (!isUint8Array(message)) return fail('bad-message');
   if (message.length > L.messageBytesMax) return fail('too-large');
   const count = Math.max(1, Math.ceil(message.length / DATA));
   const out: Uint8Array<ArrayBuffer>[] = [];
@@ -50,7 +51,7 @@ export function readChunk(bytes: unknown): TransferResult<Chunk, 'bad-chunk'> {
 }
 
 function readChunkOf(bytes: unknown): TransferResult<Chunk, 'bad-chunk'> {
-  if (!(bytes instanceof Uint8Array)) return fail('bad-chunk');
+  if (!isUint8Array(bytes)) return fail('bad-chunk');
   if (bytes.length < L.chunkHeaderBytes || bytes.length > L.chunkBytes || bytes[0] !== 1)
     return fail('bad-chunk');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

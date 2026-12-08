@@ -1072,7 +1072,7 @@ the optional extra members of `GET /gesund` (`v`, `faehigkeiten`, `verfahren`, `
 - A `control` step member is `{ "advanceTime": ms }`, `{ "setLimits": {...} }` or `{ "setPushResult": ... }`.
 
 **Revision 2** has its own file, `tests/relay/conformance/cases-r2.json` (the same format; every case's `spec`
-begins `Revision 2`, every case needs `reset`, two need `limits`). Its fixture adds `developerKeys` (key pairs
+begins `Revision 2`, every case but the preflight header case needs `reset`, two need `limits`). Its fixture adds `developerKeys` (key pairs
 by name: `main` is the one the server holds the public half of, `other` a wrong one), `developerPasswords` (the
 passwords the server must hold: app, group, text, end, most uses, whether the group may have devices), `headers`
 (the two header names; for a server that spells them differently the caller changes this member) and, per app,

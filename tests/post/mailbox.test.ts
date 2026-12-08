@@ -624,7 +624,7 @@ describe('hostile ids are keys like any other', () => {
 });
 
 describe('linear in the size of the mailbox', () => {
-  const timed = (work: () => unknown, runs = 2): number => {
+  const timed = (work: () => unknown, runs = 5): number => {
     let best = Infinity;
     for (let run = 0; run < runs; run += 1) {
       const t = performance.now();
@@ -639,13 +639,14 @@ describe('linear in the size of the mailbox', () => {
     const all = Array.from({ length: 8000 }, (_, i) => fake(`2026-11-0${1 + (i % 9)}`));
     const made = sizes.map((n) => all.slice(0, n));
     const limits = { maxEnvelopes: 8000, maxChars: 1_000_000_000, maxPerSupplier: 8000 };
-    // warm up
+    // warm up (both sizes), then every row is the best of several runs
     add(EMPTY_MAILBOX, made[0] as Envelope[], { from: A, limits });
+    add(EMPTY_MAILBOX, made[1] as Envelope[], { from: A, limits });
     const rows: Record<string, [number, number]> = {};
     const measure = (
       name: string,
       prepare: (n: number, list: Envelope[]) => () => unknown,
-      runs = 2,
+      runs = 5,
     ): void => {
       const [small, large] = sizes.map((n, i) => timed(prepare(n, made[i] as Envelope[]), runs));
       rows[name] = [small as number, large as number];
@@ -657,7 +658,7 @@ describe('linear in the size of the mailbox', () => {
         const flat = list.map(plain);
         return () => add(EMPTY_MAILBOX, flat, { from: A, limits });
       },
-      1,
+      3,
     );
     measure('trim', (_n, list) => {
       const box = mailboxOf(...list);

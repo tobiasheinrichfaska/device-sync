@@ -4,6 +4,7 @@
 // limits. Receiving starts the moment the channel exists (a message that arrives before anybody reads is
 // kept in a bounded inbox, never lost: a ping that came while the other side still read its statistics
 // was lost in an earlier implementation).
+import { isUint8Array } from '../core/bytes.ts';
 import type { TimerLike } from '../browser/listener.ts';
 import { ChunkAssembler, chunkMessage, type ChunkReason } from './chunks.ts';
 import { chosenPath, candidatesOfSdp, type ChosenPath } from './direct-network.ts';
@@ -453,7 +454,7 @@ export class DirectConnection {
   /** Sends one message (up to `messageBytesMax`), chunked; sends are queued, never interleaved. */
   send(message: Uint8Array): Promise<Result<null>> {
     // copy now: the caller may reuse its buffer as soon as `send` returns
-    const copy = message instanceof Uint8Array ? new Uint8Array(message) : message;
+    const copy = isUint8Array(message) ? new Uint8Array(message) : message;
     const run = this.sendChain.then(() => this.sendNow(copy));
     this.sendChain = run.then(
       (r) => {

@@ -7,6 +7,7 @@ import { allowsOnly } from '../core/hook.ts';
 // be 1..n without a gap and the stored vector must name exactly n (docs/channel.md, "Replica at rest").
 import { hasDuplicateKeys } from '../core/json.ts';
 import { readApprovalState } from './approval.ts';
+import { resolveLimits } from './limits.ts';
 import { merge, mergeRetained } from './merge.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import type { ApprovalState, Change, Replica, VersionVector } from './types.ts';
@@ -303,10 +304,18 @@ export type StoreReplicaResult =
 export async function storeReplica(
   write: (text: string) => Promise<void> | void,
   replica: Replica,
-  options: { readonly maxChars?: number } = {},
+  options: { readonly maxChars?: number; readonly limits?: ParseOptions['limits'] } = {},
 ): Promise<StoreReplicaResult> {
   let text: string;
   try {
+    // The reader refuses a vector (or base) over `maxStandDevices` (`bad-vector`): never write one.
+    const cap = resolveLimits(options.limits).maxStandDevices;
+    if (
+      Object.keys(replica.vector).length > cap ||
+      (replica.base !== undefined && Object.keys(replica.base).length > cap)
+    ) {
+      return { ok: false, reason: 'too-large', chars: 0 };
+    }
     text = JSON.stringify(replicaToStored(replica));
   } catch {
     return { ok: false, reason: 'write-failed', chars: 0 };

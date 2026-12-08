@@ -6,6 +6,7 @@
 // FountainFrame: version 1 | transfer id u32 | seq u32 | blocks u16 | length u32 | payload check u32 | block | frame check u32
 // (all big endian). The check values are CRC-32 over a domain marker of the app, so they catch damage and
 // frames of another app; they do not authenticate anything (see docs/transfer.md).
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url, fromBase64url } from '../core/encoding.ts';
 import { crc32, domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
@@ -112,7 +113,7 @@ export function createFountainSender(
   const domainPayload = domainBytes(o.appId, 'qrdata');
   const domainFrame = domainBytes(o.appId, 'qr');
   if (!domainPayload || !domainFrame) return fail('bad-app-id');
-  if (!(o.payload instanceof Uint8Array)) return fail('bad-payload');
+  if (!isUint8Array(o.payload)) return fail('bad-payload');
   if (o.payload.length > L.payloadMax) return fail('too-large');
   if (!isU32(o.transferId)) return fail('bad-transfer-id');
   if (!Number.isInteger(o.blockBytes) || o.blockBytes < 1 || o.blockBytes > L.blockBytesMax)
@@ -162,7 +163,7 @@ export function parseFrame(
 ): TransferResult<FountainFrame, FrameReason> {
   const domain = domainBytes(appId, 'qr');
   if (!domain) return fail('bad-app-id');
-  if (!(bytes instanceof Uint8Array)) return fail('too-short');
+  if (!isUint8Array(bytes)) return fail('too-short');
   if (bytes.length > L.frameBytesMax) return fail('too-long');
   if (bytes.length < L.frameHeaderBytes + 1 + L.frameCheckBytes) return fail('too-short');
   if (bytes[0] !== L.frameVersion) return fail('bad-version');

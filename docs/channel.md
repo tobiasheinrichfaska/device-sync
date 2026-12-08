@@ -175,7 +175,7 @@ are **rebuilt from the log** on reading, so a stored value that disagrees with i
 
 Signatures are **not** checked again: this is local state that was judged before it was stored, and a store an
 attacker can write to is not protected here. `storeReplica(write, replica, { maxChars })` writes the text and
-answers `{ ok, chars }`, `too-large` (nothing is written; the replica is never halved, it is somebody's data)
+answers `{ ok, chars }`, `too-large` (also for a vector or base of more than `maxStandDevices` devices, which `readReplica` would refuse as `bad-vector`; nothing is written; the replica is never halved, it is somebody's data)
 or `write-failed` (a full store: the old stored state stays). The app decides what to do with a replica that is
 too large for its store (a snapshot and a new device id, `rehome`).
 

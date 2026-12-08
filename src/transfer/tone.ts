@@ -4,6 +4,7 @@
 // `length | payload | check` (the check is 16 bits of a CRC-32 over the app's domain marker, length and
 // payload), sent `plan.repeats` times. Pure: samples in and out (Float32Array), the sample rate and the
 // plan are parameters, the plans are data so the band can change without touching the code.
+import { isUint8Array } from '../core/bytes.ts';
 import { BROWSER_LIMITS } from '../browser/limits.ts';
 import { crc32, domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
@@ -186,7 +187,7 @@ export function messageBytes(
 ): TransferResult<Uint8Array, ToneReason> {
   const domain = domainBytes(appId, 'tone');
   if (!domain) return fail('bad-app-id');
-  if (!(payload instanceof Uint8Array) || payload.length < 1 || payload.length > L.toneMessageMax)
+  if (!isUint8Array(payload) || payload.length < 1 || payload.length > L.toneMessageMax)
     return fail('bad-payload');
   const body = new Uint8Array(1 + payload.length);
   body[0] = payload.length;

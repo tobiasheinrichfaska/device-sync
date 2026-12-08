@@ -28,7 +28,7 @@ export interface LockManagerLike {
 
 /**
  * The handler type is bivariant on purpose: the DOM's `BroadcastChannel.onmessage` takes a `MessageEvent`,
- * and a real channel must fit `ChannelLike` without a cast (`tests/browser/types.test.ts`).
+ * and a real channel must fit `ChannelLike` without a cast (`tests/dom-types.test.ts`).
  */
 type MessageHandler = { bivarianceHack(ev: { data: unknown }): void }['bivarianceHack'];
 
