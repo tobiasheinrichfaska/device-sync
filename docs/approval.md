@@ -76,6 +76,8 @@ only exists for a write (`set`). What follows from this:
   everything later of that device with it. A device that never saw the change gets it from a device
   that applied it, not from the rejecter. Another device's changes that name it in `knew` are cut as
   well, since the receiver could not apply them;
+  this holds after the replica was stored and read back (the rule is the erased change of a record that
+  is not deleted, not the approval state);
 - the rejecter's stand still claims the number (it holds it as an erased change), so peers do not
   send it again;
 - a rejecting device and an approving device end with different data. They are not refused or forced to

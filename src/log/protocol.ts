@@ -419,12 +419,11 @@ function answerFor(
   // A replica that uses an approval hook may hold an erased change of a record that is not deleted
   // (a rejected one): peers would refuse it, so it and what follows it from its author stay here.
   const servable = servableTo(replica, vector);
-  const rejected = replica.approval ? rejectedHere(replica) : undefined;
+  // Tested whatever `replica.approval` says: a stored replica drops an empty approval state, and the
+  // erased change of a rejected write stays in the log. One record lookup per erased change.
+  const rejected = rejectedHere(replica);
   // A replica that started from a snapshot cannot hand out what lies below its base (`Replica.base`).
-  const unsendable =
-    replica.base || rejected
-      ? (change: Change): boolean => !servable(change) || rejected?.(change) === true
-      : undefined;
+  const unsendable = (change: Change): boolean => !servable(change) || rejected(change);
   const sendable = pruneAnswer(
     missing,
     options.signedOnly !== false,

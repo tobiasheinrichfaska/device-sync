@@ -5,7 +5,7 @@ devices, and the small pieces an app needs around it. Pure: every function takes
 keys as parameters and never throws on foreign input; refusals are codes. Contract: writers and the low-level strict wire readers of the other layers throw `invalid appId` on an invalid app id (a programming error, see `docs/wire-format.md`); only the drivers (`syncOnce`, `makeExchangeFile`, `takeExchangeFile`, `openChannel`, `snapshot`, `checkReply`, `checkMeetingCode`, `rotateGroup`, `issueGrants`, `acceptGrant`, `sealRotationRequest`, `openRotationRequest`, `encryptGroup`, `decryptGroup`, `sealChannel`, `sealGroupState`, `openGroupState`) and the predicates (`looksLike*`) answer a code or `false`. `openChannel` for an invalid `appId` takes nothing and counts every envelope as `skipped` (no envelope is for this app; the result has no code for the caller's mistake), and an envelope with an empty channel name is `rejected` as `bad-body`.
 
 **Not security-reviewed by a human.** New; tested with real keys and signatures and the repository's reference
-relay, never run in a real browser.
+relay, never run in a real browser (the group state at rest was verified in the in-memory IndexedDB and in real Chromium).
 
 ## What a channel is
 

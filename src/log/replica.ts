@@ -284,9 +284,22 @@ export function missingFor(replica: Replica, vector: VersionVector): Change[] {
   // a stand that is no object is no stand (a peer that holds nothing is not assumed)
   if (typeof vector !== 'object' || vector === null) return [];
   const servable = servableTo(replica, vector);
-  return replica.log
+  const missing = replica.log
     .filter((c) => c.seq > seen(vector, c.device) && servable(c))
     .sort(byDeviceThenSeq);
+  // An erased change of a record that is not deleted here (a rejected write) is not sent, nor is
+  // anything later of its author (peers would refuse it).
+  const stopped = new Set<string>();
+  const kept: Change[] = [];
+  for (const c of missing) {
+    if (stopped.has(c.device)) continue;
+    if (c.kind === 'redacted' && replica.collections[c.collection]?.[c.id]?.deleted !== true) {
+      stopped.add(c.device);
+      continue;
+    }
+    kept.push(c);
+  }
+  return kept;
 }
 
 /**

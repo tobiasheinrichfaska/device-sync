@@ -35,16 +35,20 @@ Intended deployment, as the documents describe it:
 - **Web Push** helpers (`src/push/`) build a content-free "ring" so a sleeping device looks at the relay.
 - A **browser layer** (`src/browser/`) stores keys as non-extractable `CryptoKey` objects in IndexedDB and
   elects one listener per tab.
-- A **transfer** layer (QR, audio, direct connection) is being added concurrently and is not part of what
-  this guide covers; treat it as unreviewed and unfinished.
+- A **transfer** layer (`src/transfer/`, `docs/transfer.md`: fountain QR frames, tone messages, direct
+  connection by exchanged texts), a **group** layer (`src/group/`, `docs/group.md`: shared keys per data set,
+  grants, `rotateGroup` on removal) and a **sync** driver (`src/sync/`, `docs/sync.md`: pull rounds over the
+  relay) exist. Transfer was reviewed in round 5 and later audits; group and sync are newer. None was
+  reviewed by a human.
 
 Layers and the parameters-instead-of-constants design: `docs/architecture.md`. Wire formats:
 `docs/wire-format.md` (core, log, trust, session, file, envelope, mailbox, cross-language notes),
 `docs/relay-protocol.md`, `docs/push.md`, `docs/browser.md`.
 
-How the layers fit together is the app's job today: there is no integration layer yet that runs a log
-exchange inside a session over a relay. `tests/trust/fullstack.test.ts` composes log, signing and trust;
-no test composes session or envelope with the log exchange.
+The layers are composed by the sync driver (`src/sync/`, `docs/sync.md`), which runs the log exchange
+inside end-to-end sessions over the relay; it is tested with the repository's reference relay, a chaotic
+relay and seeded schedules, not against a real relay. `tests/trust/fullstack.test.ts` composes log,
+signing and trust.
 
 ## 2. Threat model
 
@@ -59,15 +63,15 @@ no test composes session or envelope with the log exchange.
 
 ### Attackers
 
-| Attacker                                  | Can do                                                                                                                                    | Defended by                                                                                                                                                                      |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Malicious relay or carrier device         | Drop, delay, duplicate, reorder, replace; see ids, sizes, timing; for a relay holder of its signing secret, enrol or impersonate a device | End-to-end encryption and signatures; counters and strict ordering in the session; idempotence required of apps; envelope hides sender and readers from carriers                 |
-| Network attacker                          | The same on the path, replace a hello                                                                                                     | Keys bound to both identities and both hellos; a replaced hello gives a session that fails, never one that accepts forged messages                                               |
-| Compromised member device (still trusted) | Sign any change as itself, vouch for others, remove devices it can reach, flood                                                           | Derivation rules limit what survives (key conflicts, removal by rank); hooks `mayWrite`, `quota`, `allowFinalDelete`; **not** prevented: a trusted voucher's choices (section 6) |
-| Removed device                            | Keep signing; keep any keys it ever held                                                                                                  | Standing as voucher ends; its changes stay checkable on purpose. **The package does not revoke its ability to write, and group keys do not exist yet** (section 6)               |
-| XSS or hostile script in an app's origin  | Use (not export) the non-extractable keys while the page runs; read the stored relay credential                                           | Non-extractable keys, credential kept short-lived. Not defended beyond that (`docs/browser.md`, "What IndexedDB protects and what it does not")                                  |
-| Hostile input at every parser             | Malformed, oversized, ambiguous, deeply nested, duplicate-key, prototype-polluting, non-canonical text                                    | One spelling per text, rebuilt-and-compared; size checks before parsing; null-prototype containers; never throw on foreign input; limits as data                                 |
-| Hostile member with valid keys (resource) | Many valid small changes, huge stands, many keys per entry, signature-check amplification                                                 | Limits and partial sessions (`src/log/limits.ts`), per-author `quota` hook, candidate-key cap in the derivation; the log itself stays unbounded unless the app bounds it         |
+| Attacker                                  | Can do                                                                                                                                    | Defended by                                                                                                                                                                                                         |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Malicious relay or carrier device         | Drop, delay, duplicate, reorder, replace; see ids, sizes, timing; for a relay holder of its signing secret, enrol or impersonate a device | End-to-end encryption and signatures; counters and strict ordering in the session; idempotence required of apps; envelope hides sender and readers from carriers                                                    |
+| Network attacker                          | The same on the path, replace a hello                                                                                                     | Keys bound to both identities and both hellos; a replaced hello gives a session that fails, never one that accepts forged messages                                                                                  |
+| Compromised member device (still trusted) | Sign any change as itself, vouch for others, remove devices it can reach, flood                                                           | Derivation rules limit what survives (key conflicts, removal by rank); hooks `mayWrite`, `quota`, `allowFinalDelete`; **not** prevented: a trusted voucher's choices (section 6)                                    |
+| Removed device                            | Keep signing; keep any keys it ever held                                                                                                  | Standing as voucher ends; its changes stay checkable on purpose. **The package does not revoke its ability to write; group keys exist (`rotateGroup`, `docs/group.md`) but rotation is the app's call** (section 6) |
+| XSS or hostile script in an app's origin  | Use (not export) the non-extractable keys while the page runs; read the stored relay credential                                           | Non-extractable keys, credential kept short-lived. Not defended beyond that (`docs/browser.md`, "What IndexedDB protects and what it does not")                                                                     |
+| Hostile input at every parser             | Malformed, oversized, ambiguous, deeply nested, duplicate-key, prototype-polluting, non-canonical text                                    | One spelling per text, rebuilt-and-compared; size checks before parsing; null-prototype containers; never throw on foreign input; limits as data                                                                    |
+| Hostile member with valid keys (resource) | Many valid small changes, huge stands, many keys per entry, signature-check amplification                                                 | Limits and partial sessions (`src/log/limits.ts`), per-author `quota` hook, candidate-key cap in the derivation; the log itself stays unbounded unless the app bounds it                                            |
 
 ### Explicit non-goals
 
@@ -328,7 +332,8 @@ These are taken from the repository's project notes (known limitations) and from
 wire-format and layer documents. They are accepted for now; a reviewer may of course disagree.
 
 - **No human review yet; public but unreviewed**; no npm release and no tag for use before the review.
-- **Group keys and transfer are not implemented.** Removal does not rotate any key; the package never
+- **Group keys and transfer are new.** Removal does not rotate a key by itself (`rotateGroup` does it when
+  the app calls it, `docs/group.md`); the package never
   revokes a removed device's ability to write; an app must stop exchanging with it, treat its data as
   untrusted at presentation, restrict it with `mayWrite` / `allowFinalDelete` (hooks that look at state
   can answer differently on two devices) and a removed id stays removed (re-admission is a new id).
@@ -364,14 +369,14 @@ wire-format and layer documents. They are accepted for now; a reviewer may of co
 - **Relay.** The relay sees app, device ids, sizes, timing and the push endpoint of a ring and can drop,
   delay, duplicate or reorder; whoever holds its signing secret can enrol or impersonate a device; a
   collect whose answer is lost has already deleted its messages; a drop is never repeated after an
-  unclear outcome; version 1 only (the later admission revision is not implemented); open points of
+  unclear outcome; version 1 and the admission revision 2 are implemented; open points of
   version 1 are listed in `docs/relay-protocol.md`; the reference server and the conformance cases were
-  written from the document and the server source, **not run against the real servers**; 9 of 70
-  conformance cases need the optional test interface.
+  written from the document and the server source, **not run against the real servers**; version 1 has 81
+  conformance cases (some need the optional test interface), revision 2 has 59.
 - **Push.** The push service sees timing, endpoint and body size; anyone holding a subscription can send a
   push to it; no replay protection; the salt is a caller parameter; one record only; **nothing was run
   against a real push service**; the service worker was tested only in a `node:vm` sandbox.
-- **Browser.** **Never run in a real browser.** No key backup or export; a cleared store means a lost
+- **Browser.** **Run only in 25 opt-in real-Chromium tests (`npm run test:browser`); not in Firefox, Safari, mobile browsers or WebView2.** No key backup or export; a cleared store means a lost
   device; any script of the origin can use (not export) the keys while the page runs; nothing is encrypted
   at rest; no persistent-storage request; a database written by a newer schema is refused; the channel
   election fallback is a sketch tested by simulation, prefer Web Locks.
@@ -434,7 +439,7 @@ Review rounds so far (AI only): core primitives, log, trust. **No review round o
 | Mailbox and per-day exchange                                  | `src/post/`                            | Same                                                                                       |
 | Relay client, framing, conformance runner, protocol document  | `src/relay/`, `docs/relay-protocol.md` | Never run against the real servers                                                         |
 | Push encryption, VAPID, ring request, service worker template | `src/push/`, `docs/push.md`            | RFC vectors pass; no real push service                                                     |
-| Browser layer                                                 | `src/browser/`, `docs/browser.md`      | Never run in a real browser                                                                |
-| Transfer (QR, audio, direct connection)                       | being added                            | Not part of this guide; unreviewed and unfinished                                          |
+| Browser layer                                                 | `src/browser/`, `docs/browser.md`      | Only the opt-in real-Chromium suite; no other browser                                      |
+| Transfer (QR, audio, direct connection)                       | `src/transfer/`, `docs/transfer.md`    | Reviewed in round 5 and later audits; no real camera, speaker or network                   |
 
-The earlier rounds also did not review how the layers are composed (no integration layer exists yet).
+The earlier rounds also did not review how the layers are composed (the sync driver composes them; see `docs/sync.md`).

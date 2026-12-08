@@ -4,7 +4,7 @@
 what it does not protect, and the numbers and codes the tests hold the code to
 (`tests/browser/docs.test.ts`). Everything was tested against small fakes written for this repository (an
 in-memory IndexedDB, a Web Locks manager, a broadcast channel, a virtual clock, a `MediaDevices` with counted
-tracks). No Chrome, Firefox or Safari was involved; where this text says what a browser does, it says what
+tracks). Apart from the opt-in real-Chromium suite, no Chrome, Firefox or Safari was involved; where this text says what a browser does, it says what
 the specifications say, not what was observed.
 
 The layer touches no global at import time. Every browser API is a parameter: an `IDBFactory`, a lock manager
@@ -255,7 +255,7 @@ for grants again. There is no migration at 0.0.0.
 
 ## What is NOT covered
 
-- **Not run in a real browser.** IndexedDB transaction timing, `onversionchange` ordering, structured clone
+- **Not run in a real browser, except the opt-in real-Chromium suite.** IndexedDB transaction timing, `onversionchange` ordering, structured clone
   of `CryptoKey` in every browser (Node 24 was used for the tests), Web Locks behaviour for frozen or
   back-forward-cached pages, `BroadcastChannel` delivery, `getUserMedia` error names in every browser: all
   per specification, none observed.
