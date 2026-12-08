@@ -575,54 +575,54 @@ went, slow (`idleMs`) otherwise, and after a failed collect 2, 4, 8 ... seconds 
 
 ## Codes
 
-| Code                    | Kind     | Meaning                                                                                                                                    |
-| ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `unknown-sender`        | inbound  | the relay id is no trusted peer's (not on the list, or no relay id in the entry)                                                           |
-| `removed-sender`        | inbound  | the relay id belongs to a device whose removal counts                                                                                      |
-| `frame-refused`         | inbound  | the frame is malformed or over the framing limits                                                                                          |
-| `duplicate-frame`       | inbound  | a frame that was already taken (counted, not an error)                                                                                     |
-| `not-a-file`            | inbound  | the assembled bytes are not exactly a file of this app                                                                                     |
-| `wrong-recipient`       | inbound  | the file is addressed to another device                                                                                                    |
-| `sender-mismatch`       | inbound  | the file names another sender than the relay id says (a forged or misrouted `from`)                                                        |
-| `sender-not-trusted`    | inbound  | the sender named in the file is no peer now                                                                                                |
-| `cannot-open`           | inbound  | the file does not open with the sender's agreement key (damaged, forged, wrong key)                                                        |
-| `bad-packet`            | inbound  | the file opened but its payload is not exactly a sync packet                                                                               |
-| `ignored-message`       | inbound  | a `done` message (never sent by this layer)                                                                                                |
-| `ask-rate-limited`      | inbound  | more asks from one peer than the window allows                                                                                             |
-| `duplicate-ask`         | inbound  | a repeat of an ask that was answered                                                                                                       |
-| `stale-round`           | inbound  | an answer for no round of ours (late, repeated, another peer's, or the app made a fresh `SyncState` per step)                              |
-| `duplicate-piece`       | inbound  | a piece of the round that was already taken                                                                                                |
-| `unknown-set`           | inbound  | the packet names a data set that is not registered here                                                                                    |
-| `set-not-allowed`       | inbound  | the set (or the mailbox) may not be exchanged with this peer (the app's `mayExchange` / `mayCarry`)                                        |
-| `post-disabled`         | inbound  | a mailbox packet while no envelope traffic is configured                                                                                   |
-| `post-refused`          | round    | a mailbox exchange ended: a message out of order, unreadable or over a limit (detail: the reason)                                          |
-| `round-timeout`         | round    | a round got no complete answer in time; it is asked again                                                                                  |
-| `round-overflow`        | round    | too many pieces in one round                                                                                                               |
-| `round-refused`         | round    | the log layer refused the round (detail: refusal and reason); nothing of it was taken                                                      |
-| `diverged`              | round    | tips contradict our log, asked or answered (no culprit named, `detail` is the device whose history differs); also in `SyncReport.diverged` |
-| `stand-too-large`       | round    | an ask whose vector is over the log's limit                                                                                                |
-| `answer-too-large`      | round    | an answer does not fit `maxFramesPerAnswer` even at the smallest budget                                                                    |
-| `seal-failed`           | outbound | sealing or framing a message failed (detail: the reason code)                                                                              |
-| `outbox-full`           | outbound | the peer's queue is full                                                                                                                   |
-| `outbox-expired`        | outbound | a queued message waited longer than `outboxMs`                                                                                             |
-| `drop-failed`           | outbound | the relay call failed (detail: kind); the message is gone, the round repeats                                                               |
-| `drop-refused`          | outbound | the relay refused this recipient (detail: kind, e.g. `recipient-full`)                                                                     |
-| `recipient-not-trusted` | outbound | queued for a device that is no peer any more: dropped, never sent                                                                          |
-| `no-relay-id`           | roster   | a trusted device whose entry has no usable relay id: it cannot be reached                                                                  |
-| `relay-id-clash`        | roster   | two trusted devices name one relay id: both are left out                                                                                   |
-| `self-removed`          | step     | this device's own removal counts, or a notice proved it: the step does nothing else                                                        |
-| `collect-failed`        | step     | the collect failed (detail: kind; `malformed` when the relay object threw or answered with a wrong shape)                                  |
-| `collect-interrupted`   | step     | a later collect call failed; what was collected is used                                                                                    |
-| `bad-notice`            | inbound  | a removal notice that does not read exactly as the format above                                                                            |
-| `notice-refused`        | inbound  | a notice with a change that failed judgement (detail: the log's reason) or that is malformed                                               |
-| `notice-no-proof`       | inbound  | a valid notice that does not show this device removed (about another device, partial, untrusted)                                           |
-| `notice-rate-limited`   | inbound  | more notices in one step than `maxNoticesPerStep` (per peer) or `maxNoticesPerStepTotal` (all peers)                                       |
-| `snapshot-disabled`     | inbound  | a snapshot packet while `SyncConfig.snapshot` is not set                                                                                   |
-| `snapshot-refused`      | round    | a snapshot not made or not taken (detail: `catchUp` reason, `wrong-producer` or the producer's reason)                                     |
-| `snapshot-rate-limited` | inbound  | a `want` inside `snapshotWindowMs`, or more snapshots in one step than `maxSnapshotsPerStep`                                               |
-| `snapshot-blocked`      | round    | a snapshot refused for approval (detail: reason), or a new `want` held back for it (detail: `approval`)                                    |
-| `snapshot-too-large`    | outbound | the snapshot is over `maxSnapshotChars` or `maxSnapshotChanges`: not made                                                                  |
-| `notice-too-large`      | outbound | the chain that proves a removal is over the notice limits: the device cannot be told                                                       |
+| Code                    | Kind     | Meaning                                                                                                                                                                     |
+| ----------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unknown-sender`        | inbound  | the relay id is no trusted peer's (not on the list, or no relay id in the entry)                                                                                            |
+| `removed-sender`        | inbound  | the relay id belongs to a device whose removal counts                                                                                                                       |
+| `frame-refused`         | inbound  | the frame is malformed or over the framing limits                                                                                                                           |
+| `duplicate-frame`       | inbound  | a frame that was already taken (counted, not an error)                                                                                                                      |
+| `not-a-file`            | inbound  | the assembled bytes are not exactly a file of this app                                                                                                                      |
+| `wrong-recipient`       | inbound  | the file is addressed to another device                                                                                                                                     |
+| `sender-mismatch`       | inbound  | the file names another sender than the relay id says (a forged or misrouted `from`)                                                                                         |
+| `sender-not-trusted`    | inbound  | the sender named in the file is no peer now                                                                                                                                 |
+| `cannot-open`           | inbound  | the file does not open with the sender's agreement key (damaged, forged, wrong key)                                                                                         |
+| `bad-packet`            | inbound  | the file opened but its payload is not exactly a sync packet                                                                                                                |
+| `ignored-message`       | inbound  | a `done` message (never sent by this layer), or a `want` message this device cannot serve (snapshot configured, but its base is not above the asker's stand): detail `want` |
+| `ask-rate-limited`      | inbound  | more asks from one peer than the window allows                                                                                                                              |
+| `duplicate-ask`         | inbound  | a repeat of an ask that was answered                                                                                                                                        |
+| `stale-round`           | inbound  | an answer for no round of ours (late, repeated, another peer's, or the app made a fresh `SyncState` per step)                                                               |
+| `duplicate-piece`       | inbound  | a piece of the round that was already taken                                                                                                                                 |
+| `unknown-set`           | inbound  | the packet names a data set that is not registered here                                                                                                                     |
+| `set-not-allowed`       | inbound  | the set (or the mailbox) may not be exchanged with this peer (the app's `mayExchange` / `mayCarry`)                                                                         |
+| `post-disabled`         | inbound  | a mailbox packet while no envelope traffic is configured                                                                                                                    |
+| `post-refused`          | round    | a mailbox exchange ended: a message out of order, unreadable or over a limit (detail: the reason)                                                                           |
+| `round-timeout`         | round    | a round got no complete answer in time; it is asked again                                                                                                                   |
+| `round-overflow`        | round    | too many pieces in one round                                                                                                                                                |
+| `round-refused`         | round    | the log layer refused the round (detail: refusal and reason); nothing of it was taken                                                                                       |
+| `diverged`              | round    | tips contradict our log, asked or answered (no culprit named, `detail` is the device whose history differs); also in `SyncReport.diverged`                                  |
+| `stand-too-large`       | round    | an ask whose vector is over the log's limit                                                                                                                                 |
+| `answer-too-large`      | round    | an answer does not fit `maxFramesPerAnswer` even at the smallest budget                                                                                                     |
+| `seal-failed`           | outbound | sealing or framing a message failed (detail: the reason code)                                                                                                               |
+| `outbox-full`           | outbound | the peer's queue is full                                                                                                                                                    |
+| `outbox-expired`        | outbound | a queued message waited longer than `outboxMs`                                                                                                                              |
+| `drop-failed`           | outbound | the relay call failed (detail: kind); the message is gone, the round repeats                                                                                                |
+| `drop-refused`          | outbound | the relay refused this recipient (detail: kind, e.g. `recipient-full`)                                                                                                      |
+| `recipient-not-trusted` | outbound | queued for a device that is no peer any more: dropped, never sent                                                                                                           |
+| `no-relay-id`           | roster   | a trusted device whose entry has no usable relay id: it cannot be reached                                                                                                   |
+| `relay-id-clash`        | roster   | two trusted devices name one relay id: both are left out                                                                                                                    |
+| `self-removed`          | step     | this device's own removal counts, or a notice proved it: the step does nothing else                                                                                         |
+| `collect-failed`        | step     | the collect failed (detail: kind; `malformed` when the relay object threw or answered with a wrong shape)                                                                   |
+| `collect-interrupted`   | step     | a later collect call failed; what was collected is used                                                                                                                     |
+| `bad-notice`            | inbound  | a removal notice that does not read exactly as the format above                                                                                                             |
+| `notice-refused`        | inbound  | a notice with a change that failed judgement (detail: the log's reason) or that is malformed                                                                                |
+| `notice-no-proof`       | inbound  | a valid notice that does not show this device removed (about another device, partial, untrusted)                                                                            |
+| `notice-rate-limited`   | inbound  | more notices in one step than `maxNoticesPerStep` (per peer) or `maxNoticesPerStepTotal` (all peers)                                                                        |
+| `snapshot-disabled`     | inbound  | a snapshot packet while `SyncConfig.snapshot` is not set                                                                                                                    |
+| `snapshot-refused`      | round    | a snapshot not made or not taken (detail: `catchUp` reason, `wrong-producer` or the producer's reason)                                                                      |
+| `snapshot-rate-limited` | inbound  | a `want` inside `snapshotWindowMs`, or more snapshots in one step than `maxSnapshotsPerStep`                                                                                |
+| `snapshot-blocked`      | round    | a snapshot refused for approval (detail: reason), or a new `want` held back for it (detail: `approval`)                                                                     |
+| `snapshot-too-large`    | outbound | the snapshot is over `maxSnapshotChars` or `maxSnapshotChanges`: not made                                                                                                   |
+| `notice-too-large`      | outbound | the chain that proves a removal is over the notice limits: the device cannot be told                                                                                        |
 
 ## Calling `syncOnce`: one replica, one `SyncState`, one call at a time
 

@@ -29,18 +29,21 @@ cut by size (first guess from the fan, a part that does not fit is halved again)
 for all readers at once and signed by the author inside (`docs/wire-format.md`, "Envelope"). `readers` are the
 agreement keys of the devices that may read it, as the trust layer verified them (the app chooses by role).
 
-| Code               | Meaning                                                                       |
-| ------------------ | ----------------------------------------------------------------------------- |
-| `no-reader`        | there is something to send but the list of readers is empty: said, not silent |
-| `too-many-readers` | more readers than the envelope's fan holds (`maxFans`, 64)                    |
-| `bad-reader`       | a reader that is no agreement key                                             |
-| `bad-author`       | the signing key is no ECDSA private key (checked before anything is signed)   |
-| `bad-channel`      | the channel is empty or not a device-like text                                |
-| `bad-day`          | the day is not `YYYY-MM-DD`                                                   |
-| `bad-input`        | readers is not a list, or `appId` is not a valid app id                       |
-| `wrong-device`     | the replica belongs to another device than the author                         |
-| `change-too-large` | one change alone does not fit an envelope                                     |
-| `crypto-failure`   | WebCrypto failed                                                              |
+| Code               | Meaning                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| `no-reader`        | there is something to send but the list of readers is empty: said, not silent       |
+| `too-many-readers` | more readers than the envelope's fan holds (`maxFans`, 64)                          |
+| `bad-reader`       | a reader that is no agreement key                                                   |
+| `bad-author`       | the signing key is no ECDSA private key (checked before anything is signed)         |
+| `bad-channel`      | the channel is empty or not a device-like text                                      |
+| `bad-day`          | the day is not `YYYY-MM-DD`                                                         |
+| `bad-input`        | readers is not a list, or `appId` is not a valid app id                             |
+| `wrong-device`     | the replica belongs to another device than the author                               |
+| `change-too-large` | one change alone does not fit an envelope                                           |
+| `stand-too-large`  | the stand (the whole version vector, in every envelope) leaves no room for a change |
+| `crypto-failure`   | WebCrypto failed                                                                    |
+
+The stand is written whole into every envelope and counted in the size budget; the reader reports it as the author's stand, so it is never cut down to a part. From about 80 to 140 devices in the replica's vector at the default `maxEnvelopeBytes` (11000; the fan of readers takes room too) every seal answers `stand-too-large` instead of `change-too-large`: raise `maxEnvelopeBytes` (the receiver's limits too) or keep a channel's device count below that.
 
 Nothing to send (the readers lack nothing) is `{ ok: true, envelopes: [] }`. The caller keeps the returned
 `replica` (its own changes are signed now) and remembers the stand the reader reports (`ChannelEntry.stand`

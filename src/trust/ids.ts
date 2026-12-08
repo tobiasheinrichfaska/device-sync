@@ -7,7 +7,7 @@ export const DEVICE_ID = /^device-[0-9a-f]{32}$/;
 export const DEVICE_NAME = /^[\p{L}\p{N} ._-]{1,40}$/u;
 /** Default role: starts with a lower-case letter, then up to 79 of `a-z 0-9 : _ -`. */
 export const ROLE = /^[a-z][a-z0-9:_-]{0,79}$/;
-const CONTROL = /\p{Cc}/u;
+const CONTROL = /[\p{Cc}\p{Cs}]/u;
 /** The longest relay invitation text an invitation link carries (an `e2` is about 250 characters). */
 export const MAX_RELAY_INVITATION = 400;
 

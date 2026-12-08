@@ -38,6 +38,7 @@ export type SealChannelRefusal =
   | 'bad-input'
   | 'wrong-device'
   | 'change-too-large'
+  | 'stand-too-large'
   | 'crypto-failure';
 
 export type SealChannelResult =
@@ -81,7 +82,10 @@ export interface SealChannelParams {
 /**
  * Signs the author's own unsigned changes of the channel, takes what the readers lack and seals it into
  * as many envelopes as the envelope limit needs (a part that does not fit is halved again; a single
- * change that does not fit alone is `change-too-large`). Nothing to send: `{ ok: true, envelopes: [] }`.
+ * change that does not fit alone is `change-too-large`; a stand (the whole version vector, written into
+ * every envelope) that leaves no room, or the reason a change fits only without it, is
+ * `stand-too-large`: about 80 to 140 devices at the default limit, fewer readers leave more room).
+ * Nothing to send: `{ ok: true, envelopes: [] }`.
  * Something to send and no reader: `no-reader` (said, not silent: nobody may read it yet).
  */
 export async function sealChannel(params: SealChannelParams): Promise<SealChannelResult> {
@@ -134,8 +138,13 @@ export async function sealChannel(params: SealChannelParams): Promise<SealChanne
   if (distinct.length === 0) return refuse('no-reader', replica);
   if (distinct.length > lim.maxFans) return refuse('too-many-readers', replica);
   const fan = Math.ceil(distinct.length / FAN_GROUP) * FAN_GROUP;
-  // What fits, first guess: the envelope text minus the fan (64 characters a slot) and the head.
-  const budget = Math.max(200, Math.floor(((lim.maxEnvelopeBytes - 900 - fan * 64) * 3) / 4) - 300);
+  // What fits, first guess: the envelope text minus the fan (64 characters a slot) and the head, and
+  // minus the stand, which every envelope carries whole (the reader reports it as the author's stand,
+  // so a part of it would say less than the author held).
+  const room = Math.floor(((lim.maxEnvelopeBytes - 900 - fan * 64) * 3) / 4) - 300;
+  const standSize = JSON.stringify(params.replica.vector).length;
+  if (room - standSize < 200) return refuse('stand-too-large', replica);
+  const budget = room - standSize;
   const envelopes: Envelope[] = [];
   const stand = replica.vector;
   const sealPart = async (part: readonly Change[]): Promise<SealChannelRefusal | undefined> => {
@@ -154,7 +163,10 @@ export async function sealChannel(params: SealChannelParams): Promise<SealChanne
       return undefined;
     }
     if (sealed.reason === 'too-large') {
-      if (part.length === 1) return 'change-too-large';
+      if (part.length === 1) {
+        // Would it fit without the stand? Then the stand is what stands in the way.
+        return JSON.stringify(part[0]).length + 60 < room ? 'stand-too-large' : 'change-too-large';
+      }
       const half = Math.ceil(part.length / 2);
       return (await sealPart(part.slice(0, half))) ?? (await sealPart(part.slice(half)));
     }

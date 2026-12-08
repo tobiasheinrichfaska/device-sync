@@ -152,6 +152,8 @@ device (`Session.withheld` counts it, `needsSnapshot(replica, stand)` names the 
 must start from a snapshot too, or exchange with a device that holds the whole log. `missingFor`
 leaves such changes out the same way.
 
+The changes `catchUp` takes are put into the log in causal order (each change after its predecessor and after the changes its `knew` names), not sorted by device: an answer to a stand is cut at the first change whose `knew` is not sent with it, so a device-sorted log would hold back a change that depends on a device sorting later, with the rest of its author's changes, until another session.
+
 ## What a snapshot cannot prove
 
 **The condensed part is believed on its producer's word.** The retained changes are each true (signed

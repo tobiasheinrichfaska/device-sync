@@ -2,6 +2,7 @@ import { importPublicKey } from '../core/index.ts';
 import {
   findRecord,
   isHidden,
+  resolveLimits,
   visibleRecords,
   write,
   type DeviceId,
@@ -9,6 +10,7 @@ import {
   type Origin,
   type Replica,
 } from '../log/index.ts';
+import { checkFields } from '../log/validate.ts';
 import { DEVICE_COLLECTION, deriveAsync, deriveSync, entryIndex } from './derive.ts';
 import { resolveValidators } from './ids.ts';
 import type {
@@ -115,6 +117,11 @@ export function addDevice(
   if (extra.relayId !== undefined && !valid.relayId(extra.relayId)) {
     return { ok: false, reason: 'bad-relay-id' };
   }
+  // Whatever the app's predicate allows, the log must take the value (no lone surrogate, within the
+  // text limit): refuse it here with its own code instead of an opaque `write-refused`.
+  if (extra.relayId !== undefined && !checkFields({ relayId: extra.relayId }, resolveLimits()).ok) {
+    return { ok: false, reason: 'bad-relay-id' };
+  }
   const old = findRecord(replica, collectionOf(o), who.device);
   if (old?.deleted) return { ok: false, reason: 'record-deleted' };
   const wanted: Record<string, unknown> = { name: who.name, sig: who.sig, dh: who.dh };
@@ -213,10 +220,13 @@ export function setDevicePrivate(
  * (`deviceStatus`) and rotates its group keys. Writes `removed: true`. Nothing is written when this
  * device's own word is already "removed" (what the device itself or a non-voucher wrote into the
  * entry counts for nothing, so it does not make the removal unnecessary). A device id with no entry
- * in this replica answers `not-entered` (never a silent ok: a removal ordered before the entry
+ * in this replica (or one finally deleted) answers `not-entered` (never a silent ok: a removal ordered before the entry
  * arrived would be lost; the app repeats it once the entry is here). A device cannot remove ITSELF:
  * the derivation ignores a write of a device into its own entry, so the call would be a silent no-op;
- * it answers `self`.
+ * it answers `self`. A HIDDEN (soft-deleted) entry is removed like any other (`removed: true` is written
+ * and the entry stays hidden): the derivation ignores hiding, so refusing here would let a hidden entry
+ * block the removal of a device that is still trusted. `renameDevice` and `setDevicePrivate` still answer
+ * `not-entered` for a hidden entry.
  */
 export function removeDevice(
   replica: Replica,
@@ -226,7 +236,9 @@ export function removeDevice(
 ): DeviceResult {
   if (device === replica.device) return { ok: false, reason: 'self' };
   const old = findRecord(replica, collectionOf(o), device);
-  if (!old || old.deleted || isHidden(old)) return { ok: false, reason: 'not-entered' };
+  // A hidden (soft-deleted) entry is still an entry the derivation trusts (hiding ends nothing), so the
+  // removal is written into it all the same; the entry stays hidden. Only a final deletion refuses.
+  if (!old || old.deleted) return { ok: false, reason: 'not-entered' };
   const mine = entryIndex(replica, collectionOf(o))
     .targets.get(device)
     ?.get('removed')

@@ -226,7 +226,7 @@ function read(raw: unknown, options: ReadReplicaOptions): ReadReplicaResult {
  * Stable: the stored order is kept wherever it already is causal; a cycle (a hostile file) is
  * appended in stored order, the judging of a session handles it.
  */
-function causalOrder(log: readonly Change[]): Change[] {
+export function causalOrder(log: readonly Change[]): Change[] {
   const index = new Map<string, number>();
   log.forEach((c, i) => index.set(`${c.device}\u0000${c.seq}`, i));
   const waiting = new Array<number>(log.length).fill(0);

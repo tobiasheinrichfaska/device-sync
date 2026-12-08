@@ -5,6 +5,7 @@ import { heldIn } from './chain.ts';
 import { changeLink } from './check.ts';
 import { resolveLimits, type Limits } from './limits.ts';
 import { mergeRetained } from './merge.ts';
+import { causalOrder } from './readReplica.ts';
 import { parseChange, parseVector, type ParseOptions } from './parse.ts';
 import { fingerprint } from './protocol.ts';
 import { reviewRetention } from './review.ts';
@@ -465,7 +466,8 @@ export async function catchUp(
       return { ok: false, reason: 'held-change' };
     }
   }
-  const taken = (): Replica => mergeRetained(replica, news, vector, snap.clock, base);
+  const taken = (): Replica =>
+    mergeRetained(replica, causalOrder(news), vector, snap.clock, base, true);
   const judge: JudgeOptions =
     options.fieldRules && !options.judge.fieldRules
       ? { ...options.judge, fieldRules: options.fieldRules }

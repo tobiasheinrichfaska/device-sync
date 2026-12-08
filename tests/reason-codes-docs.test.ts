@@ -50,6 +50,7 @@ const CASES: readonly { docFile: string; srcFile: string; codes: readonly string
     codes: ['bad-since', 'bad-check-code', 'bad-name'],
   },
   { docFile: 'sync.md', srcFile: 'trust/removal.ts', codes: ['not-removed'] },
+  { docFile: 'channel.md', srcFile: 'channel/seal.ts', codes: ['stand-too-large'] },
   { docFile: 'sync.md', srcFile: 'sync/wire.ts', codes: ['stale-snapshot'] },
   {
     docFile: 'transfer.md',
