@@ -19,7 +19,14 @@ export type RememberResult =
   | { readonly ok: true; readonly list: readonly KnownDevice[]; readonly added: boolean }
   | {
       readonly ok: false;
-      readonly reason: 'own-device' | 'bad-role' | 'other-keys' | 'bad-since' | 'bad-check-code';
+      readonly reason:
+        | 'own-device'
+        | 'bad-role'
+        | 'other-keys'
+        | 'bad-since'
+        | 'bad-check-code'
+        | 'bad-introduction'
+        | 'bad-name';
     };
 
 /**
@@ -39,6 +46,14 @@ export function rememberDevice(
   if (met.device === ownDevice) return { ok: false, reason: 'own-device' };
   if (role !== undefined && !resolveValidators(valid).role(role)) {
     return { ok: false, reason: 'bad-role' };
+  }
+  const valids = resolveValidators(valid);
+  if (!parseIntroduction(met, valids)) {
+    const name = isPlain(met) ? met.name : undefined;
+    return {
+      ok: false,
+      reason: typeof name !== 'string' || !valids.name(name) ? 'bad-name' : 'bad-introduction',
+    };
   }
   const known = list.find((b) => b.device === met.device);
   if (known) {
@@ -70,12 +85,16 @@ export function rememberDevice(
 export const forgetDevice = (list: readonly KnownDevice[], device: string): KnownDevice[] =>
   list.filter((b) => b.device !== device);
 
-/** A known device under a new name (the list stays sorted). */
+/** A known device under a new name (the list stays sorted); a name the list reader would refuse changes nothing. */
 export const renameKnown = (
   list: readonly KnownDevice[],
   device: string,
   name: string,
-): KnownDevice[] => list.map((b) => (b.device === device ? { ...b, name } : b)).sort(byName);
+  valid?: Partial<Validators>,
+): KnownDevice[] =>
+  typeof name !== 'string' || !resolveValidators(valid).name(name)
+    ? [...list]
+    : list.map((b) => (b.device === device ? { ...b, name } : b)).sort(byName);
 
 /** Notes the relay id of a known device; a broken id or an unknown device leaves the list as it is. */
 export function noteRelayId(

@@ -487,19 +487,19 @@ same question and gets the same prefix again, so a refused prefix can be refused
 `maxAsksPerWindow` and the round limits, never by progress). The app decides what to do with a peer whose
 prefix is refused again and again (stop exchanging with it, raise the receiver's limits).
 
-| Limit                | Default   | Meaning                                                                                        |
-| -------------------- | --------- | ---------------------------------------------------------------------------------------------- |
-| `roundMs`            | 30_000    | a pull round waits this long for its answer, then it is dropped and asked again                |
-| `idleRoundMs`        | 30_000    | a peer that is in sync is asked again after this long (finds what a lost message left behind)  |
-| `outboxMs`           | 25_000    | a queued message the relay did not take within this time is dropped (the relay keeps one 30 s) |
-| `maxQueuedFrames`    | 200       | frames waiting for one peer; a message that does not fit is dropped (`outbox-full`)            |
-| `maxDropsPerStep`    | 12        | `drop` calls of one step (each carries one frame per recipient, at most 50 recipients)         |
-| `maxCollectCalls`    | 5         | `collect` calls of one step                                                                    |
-| `maxMessagesPerStep` | 500       | messages one step takes in                                                                     |
-| `maxCollectBytes`    | 8_388_608 | content bytes one step takes in                                                                |
-| `maxPiecesPerRound`  | 200       | pieces one round takes before it is ended as hostile (`round-overflow`)                        |
-| `maxAsksPerWindow`   | 8         | asks of one peer answered per window; more are dropped (`ask-rate-limited`)                    |
-| `askWindowMs`        | 10_000    | the window of the line above                                                                   |
+| Limit                | Default   | Meaning                                                                                                                             |
+| -------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `roundMs`            | 30_000    | a pull round waits this long for its answer, then it is dropped and asked again                                                     |
+| `idleRoundMs`        | 30_000    | a peer that is in sync is asked again after this long (finds what a lost message left behind)                                       |
+| `outboxMs`           | 25_000    | a queued message the relay did not take within this time is dropped (the relay keeps one 30 s)                                      |
+| `maxQueuedFrames`    | 200       | frames waiting for one peer; a message that does not fit is dropped (`outbox-full`)                                                 |
+| `maxDropsPerStep`    | 12        | `drop` calls of one step (each carries one frame per recipient, at most 50 recipients)                                              |
+| `maxCollectCalls`    | 5         | `collect` calls of one step                                                                                                         |
+| `maxMessagesPerStep` | 500       | messages one step takes in: stops further collect calls; one relay answer of up to 100 messages per call is still processed in full |
+| `maxCollectBytes`    | 8_388_608 | content bytes one step takes in                                                                                                     |
+| `maxPiecesPerRound`  | 200       | pieces one round takes before it is ended as hostile (`round-overflow`)                                                             |
+| `maxAsksPerWindow`   | 8         | asks of one peer answered per window; more are dropped (`ask-rate-limited`)                                                         |
+| `askWindowMs`        | 10_000    | the window of the line above                                                                                                        |
 
 An asker keeps its own asks to one peer and set below `maxAsksPerWindow - 2` per `askWindowMs` (it asks a little later instead of having an ask dropped silently and its round stay open for `roundMs`), so honest devices writing every second converge in a few seconds; a peer that ignores this is still limited by the answerer.
 | `rememberedAsks` | 16 | round ids of answered asks remembered per peer (`duplicate-ask`) |

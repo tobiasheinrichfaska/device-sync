@@ -1569,9 +1569,10 @@ Codes of the log limits, the trust layer and the key export that are not named e
 | `write-refused`        | `addDevice` and the other device-list writes | the log refused the record write (a limit, a name or a value rule)                                                             |
 | `no-invitation`        | `checkReply`                                 | there is no open invitation to check the reply against                                                                         |
 | `wrong-inviter`        | `checkReply`                                 | the reply is addressed to another device than this one                                                                         |
-| `bad-introduction`     | `checkReply`                                 | the introduction inside the reply is not a valid introduction                                                                  |
+| `bad-introduction`     | `checkReply`, `rememberDevice`               | the introduction inside the reply, or the met introduction, is not a valid introduction (id, keys)                             |
 | `own-device`           | `checkReply`, `rememberDevice`               | the introduction names this device itself                                                                                      |
 | `bad-time`             | `createInvitation`                           | the clock reading is not a finite non-negative number (a fractional one is floored)                                            |
 | `bad-since`            | `rememberDevice`                             | `since` is not a date `YYYY-MM-DD` (the reader of the list would drop the entry)                                               |
 | `bad-check-code`       | `rememberDevice`                             | the check code is not exactly five groups of four digits (the reader of the list would drop the entry)                         |
+| `bad-name`             | `rememberDevice`                             | the met device's name is not valid (`renameKnown` leaves the list unchanged for such a name)                                   |
 | `bad-proof`            | `checkReply`                                 | the proof (or the invitation code) is not well formed, its HMAC does not verify, or the app id is not valid (asked first)      |

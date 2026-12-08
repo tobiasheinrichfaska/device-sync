@@ -4,6 +4,7 @@ import { allowsOnly } from '../core/hook.ts';
 // device MAY give orders is a predicate the caller must pass (there is no default). Strict reader: one
 // spelling (compact JSON, fixed member order), bounded, versioned. Nothing here throws on foreign input.
 import { marker } from '../core/markers.ts';
+import { base64url, fromBase64url } from '../core/encoding.ts';
 import { signText, verifyText } from '../core/signature.ts';
 import { field, hasMembers, isDeviceText, isPlain, parseJson } from '../core/secure.ts';
 import { isUsable, type LockState } from './state.ts';
@@ -86,6 +87,16 @@ export async function signLockOrder(p: SignOrderParams): Promise<SignedOrder> {
   }
 }
 
+/** Canonical unpadded base64url of exactly 64 bytes (one spelling). */
+function isCanonicalSig(text: string): boolean {
+  try {
+    const raw = fromBase64url(text);
+    return raw.length === 64 && base64url(raw) === text;
+  } catch {
+    return false;
+  }
+}
+
 /** The strict reader: undefined for anything but exactly the text `signLockOrder` writes for this app. */
 export function readLockOrder(text: unknown, appId: string): LockOrder | undefined {
   try {
@@ -100,7 +111,8 @@ export function readLockOrder(text: unknown, appId: string): LockOrder | undefin
       (v.op !== 'lock' && v.op !== 'unlock') ||
       !isCounter(v.n) ||
       typeof v.sig !== 'string' ||
-      v.sig.length !== SIGNATURE_CHARS
+      v.sig.length !== SIGNATURE_CHARS ||
+      !isCanonicalSig(v.sig)
     ) {
       return undefined;
     }

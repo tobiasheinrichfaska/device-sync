@@ -46,7 +46,7 @@ const CASES: readonly { docFile: string; srcFile: string; codes: readonly string
   {
     docFile: 'wire-format.md',
     srcFile: 'trust/known.ts',
-    codes: ['bad-since', 'bad-check-code'],
+    codes: ['bad-since', 'bad-check-code', 'bad-name'],
   },
   { docFile: 'sync.md', srcFile: 'trust/removal.ts', codes: ['not-removed'] },
   { docFile: 'sync.md', srcFile: 'sync/wire.ts', codes: ['stale-snapshot'] },
