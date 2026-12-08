@@ -903,7 +903,9 @@ async function run(
       (set, round) => state.peers.get(peer.device)?.sets.get(set)?.snapWait?.id === round,
     );
     if (!packet) return note('bad-packet', peer.device);
-    if (packet.kind === 'stale-snapshot') return note('stale-round', peer.device);
+    if (packet.kind === 'stale-snapshot') {
+      return note(cfg.snapshot ? 'stale-round' : 'snapshot-disabled', peer.device);
+    }
     if (packet.kind === 'post') return takePost(peer, packet.round, transfer, packet.text);
     const ctx = ctxs.get(packet.set);
     if (!ctx) return note('unknown-set', peer.device);

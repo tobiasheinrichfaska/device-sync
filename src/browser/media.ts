@@ -102,6 +102,12 @@ export function streamSource<T>(o: StreamSourceOptions<T>): {
   let state: 'idle' | 'starting' | 'running' | 'stopped' = 'idle';
   let stream: MediaStreamLike | undefined;
   let detach: (() => void) | undefined;
+  // A value the audio graph or frame loop still emits after stop() must not reach the handler.
+  const guard =
+    (emit: (value: T) => void) =>
+    (value: T): void => {
+      if (state === 'running' || state === 'starting') emit(value);
+    };
   const stop = (): void => {
     const was = state;
     state = 'stopped';
@@ -145,7 +151,7 @@ export function streamSource<T>(o: StreamSourceOptions<T>): {
       }
       stream = got;
       try {
-        detach = o.attach(got, emit);
+        detach = o.attach(got, guard(emit));
       } catch {
         stop();
         return fail('failed');
