@@ -40,6 +40,9 @@ export function isRawPublicKey(v: unknown): v is string {
 
 const utf8 = new TextEncoder();
 
+/** The largest time in a possession header: 12 digits. */
+const MAX_POSSESSION_SECONDS = 999_999_999_999;
+
 /** SHA-256 of a UTF-8 body, base64url (the empty body gives the well-known `47DEQp...`). */
 export async function bodyHash(body: string): Promise<string> {
   return base64url(
@@ -71,7 +74,8 @@ export async function possessionValue(o: {
 }): Promise<string | undefined> {
   try {
     const t = Math.floor(o.nowMs / 1000);
-    if (!Number.isSafeInteger(t) || t < 1) return undefined;
+    // at most 12 digits (the protocol document): a clock in microseconds or beyond is a signer fault
+    if (!Number.isSafeInteger(t) || t < 1 || t > MAX_POSSESSION_SECONDS) return undefined;
     const text = possessionText(o.method, o.path, t, await bodyHash(o.body), o.certificate);
     const signature = await o.signer.sign(utf8.encode(text));
     if (!(signature instanceof Uint8Array) || signature.length !== 64) return undefined;

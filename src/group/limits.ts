@@ -53,9 +53,13 @@ export function resolveGroupLimits(override?: Partial<GroupLimits>): GroupLimits
 /** Longest text of an id list: every id as long as allowed, with quotes, escapes and a comma. */
 const idsChars = (count: number): number => count * (2 * MAX_DEVICE_ID + 4);
 
-/** The most characters of a key grant payload under these limits. */
+/**
+ * The most characters of a key grant payload under these limits: the audience, the four ids outside
+ * it (set, author, from, to: each up to `2 * MAX_DEVICE_ID + 2` characters when full of escapes) and
+ * the fixed framing (markers, epoch, key id, key, signature).
+ */
 export const maxGrantChars = (lim: GroupLimits): number =>
-  idsChars(lim.maxAudience) + 6 * MAX_DEVICE_ID + 500;
+  idsChars(lim.maxAudience) + 4 * (2 * MAX_DEVICE_ID + 2) + 400;
 
 /** The most characters of a stored state under these limits. */
 export const maxStateChars = (lim: GroupLimits): number =>

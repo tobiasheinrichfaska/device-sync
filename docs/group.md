@@ -346,7 +346,7 @@ export function takeGrant(p: {
 | `maxFirstEpoch`         | 1 048 576                | a first grant into a state without keys: the highest epoch accepted, above its floor            |
 | `maxPlaintextBytes`     | 1 048 576                | the largest plaintext of `encryptGroup`                                                         |
 
-A grant file is read only up to `3 * maxGrantChars` payload bytes (about 160 kB at the defaults; a
+A grant payload is at most `maxGrantChars` characters (the audience at its longest, four more ids of up to 402 characters each when full of escapes, and 400 of framing); a grant file is read only up to `3 * maxGrantChars` payload bytes (about 160 kB at the defaults; a
 request payload at most 1512 characters, `MAX_REQUEST_CHARS`), a
 message up to `ceil((maxPlaintextBytes + 16) * 4 / 3)` plus a header, a state up to `maxStateChars`;
 longer texts are refused before any WebCrypto call. The context is at most 512 characters.

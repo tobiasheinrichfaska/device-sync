@@ -744,7 +744,8 @@ async function run(
     state.outbox.delete(device);
   };
   const purge = (): void => {
-    for (const device of [...state.peers.keys()]) if (!roster.peers.has(device)) forget(device);
+    // the outbox first: a queued file or grant for a device that left is noted before its peer
+    // state (and with it the outbox entry) is deleted
     for (const device of [...state.outbox.keys()]) {
       if (!roster.peers.has(device)) {
         const queued = state.outbox.get(device) ?? [];
@@ -755,6 +756,8 @@ async function run(
         else state.outbox.set(device, keep);
       }
     }
+    for (const device of [...state.peers.keys()])
+      if (!roster.peers.has(device)) state.peers.delete(device);
   };
 
   // 3. A removed device does nothing: no collect (its messages are not its to take), no sending.
