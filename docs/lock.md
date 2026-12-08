@@ -22,6 +22,8 @@ Functions (names as exported from the package; the internal module `lock/state` 
 
 ## Sources of time
 
+For kind `remote` the device-clock reading `local` is REQUIRED (audit 59): `lockStart(config, at, local)` and `recordLockContact(state, source, at, local)` for the lock's own source answer `bad-input` without it, because the server's time is not a reading of the device clock (a server clock ahead of the device would put itself into `local`/`high` and lock the device as `clock` at once). For kind `device` and for contacts from another source `local` stays optional.
+
 The state names the one `source` whose contacts move the deadline. A contact from another source is only
 noted (`others`, at most 7 names, information only), so a server lock is never advanced by a time a peer
 claims: a contact from another source without an explicit device-clock reading `local` (which then defaults to the

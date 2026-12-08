@@ -133,6 +133,7 @@ describe('audit 53 item 3: a peer-claimed time is no clock reading', () => {
     const start = lockStart(
       { kind: 'remote', source: 'server', maxDays: 30, warnDays: 5 },
       1_000_000,
+      1_000_000,
     );
     if (!start.ok) throw new Error(start.reason);
     const r = recordLockContact(start.state, 'peer', 50 * DAY);

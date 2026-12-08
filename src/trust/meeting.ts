@@ -74,13 +74,15 @@ export async function signMeetingCode(
   if (!isCount(time)) throw new Error('invalid time');
   if (isPrivate && !valid.privateRoles(role)) throw new Error('role may not be private');
   const proof = await signText(signingKey, meetingSigningText(o.appId, who, role, time, isPrivate));
-  return encode(o.appId, {
+  const bytes = encode(o.appId, {
     introduction: who,
     role,
     time,
     ...(isPrivate ? { private: true as const } : {}),
     proof,
   });
+  if (bytes.length > MAX_BYTES) throw new Error('meeting code too large');
+  return bytes;
 }
 
 /** A scanned code, strictly read; undefined for anything that is not exactly the shape. Never throws. */

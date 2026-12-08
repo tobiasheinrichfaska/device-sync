@@ -40,6 +40,7 @@ export const deviceNeverErase = (collection: string = DEVICE_COLLECTION): readon
 export type DeviceError =
   | 'bad-id'
   | 'bad-name'
+  | 'bad-keys'
   | 'bad-role'
   | 'bad-relay-id'
   | 'bad-value'
@@ -68,6 +69,23 @@ function put(
   return out.ok ? { ok: true, replica: out.replica } : { ok: false, reason: 'write-refused' };
 }
 
+/** Why an introduction was refused: `bad-id`, `bad-name`, else the keys (`bad-keys`: not points, or equal). */
+function introductionFault(
+  who: Introduction,
+  valid: ReturnType<typeof resolveValidators>,
+): DeviceError {
+  const raw = who as unknown;
+  if (typeof raw !== 'object' || raw === null) return 'bad-id';
+  const { device, name } = raw as { device?: unknown; name?: unknown };
+  try {
+    if (typeof device !== 'string' || !valid.deviceId(device)) return 'bad-id';
+    if (typeof name !== 'string' || !valid.name(name)) return 'bad-name';
+  } catch {
+    return 'bad-id';
+  }
+  return 'bad-keys';
+}
+
 /**
  * Enters a device this device took in. It decides against the DERIVED state (what the log vouches
  * for, `docs/wire-format.md` "Trust derivation"), not against the raw entry: what a device that does
@@ -87,7 +105,7 @@ export function addDevice(
 ): DeviceResult {
   const valid = resolveValidators(o.valid);
   if (!parseIntroduction(who, valid)) {
-    return { ok: false, reason: valid.deviceId(who.device) ? 'bad-name' : 'bad-id' };
+    return { ok: false, reason: introductionFault(who, valid) };
   }
   if (role !== undefined && !valid.role(role)) return { ok: false, reason: 'bad-role' };
   const isPrivate = extra.private === true;

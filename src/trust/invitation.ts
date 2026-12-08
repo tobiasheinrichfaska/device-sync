@@ -66,7 +66,8 @@ export type InviteError =
   | 'bad-role'
   | 'bad-name'
   | 'private-role'
-  | 'bad-relay-invitation';
+  | 'bad-relay-invitation'
+  | 'too-large';
 
 export type Creation =
   | { readonly ok: true; readonly invitation: Invitation; readonly open: OpenInvitation }
@@ -140,8 +141,14 @@ export function createInvitation(
     until,
     ...(isPrivate ? { private: true as const } : {}),
   };
+  // The link must be readable again: its payload may not pass what `parseInvitation` accepts.
+  if (encodedLength(invitationJson(o.appId, invitation)) > MAX_PAYLOAD) {
+    return { ok: false, reason: 'too-large' };
+  }
   return { ok: true, invitation, open };
 }
+
+const encodedLength = (json: string): number => base64url(utf8.encode(json)).length;
 
 const MEMBERS = [
   'm',
@@ -178,6 +185,8 @@ function invitationJson(appId: string, e: Invitation): string {
 /** The link: the page without its fragment, then `#join=` and the invitation as base64url JSON. */
 export function invitationLink(appId: string, page: string, e: Invitation): string {
   const base = page.split('#')[0] ?? page;
+  if (encodedLength(invitationJson(appId, e)) > MAX_PAYLOAD)
+    throw new Error('invitation too large');
   return `${base}${FRAGMENT}${base64url(utf8.encode(invitationJson(appId, e)))}`;
 }
 
@@ -313,7 +322,9 @@ function replyJson(appId: string, r: Reply): string {
 
 /** The answer as text (base64url JSON): the new device's introduction and its proof, for the inviter named. */
 export function replyText(appId: string, r: Reply): string {
-  return base64url(utf8.encode(replyJson(appId, r)));
+  const text = base64url(utf8.encode(replyJson(appId, r)));
+  if (text.length > MAX_PAYLOAD) throw new Error('reply too large');
+  return text;
 }
 
 /** An answer from a pasted text, strictly read, else undefined. Never throws. */

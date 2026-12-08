@@ -26,6 +26,7 @@ const CASES: readonly { docFile: string; srcFile: string; codes: readonly string
       'bad-inviter',
       'bad-proof',
       'bad-relay-invitation',
+      'too-large',
       'bad-time',
       'no-invitation',
       'own-device',
@@ -36,7 +37,7 @@ const CASES: readonly { docFile: string; srcFile: string; codes: readonly string
   {
     docFile: 'wire-format.md',
     srcFile: 'trust/devices.ts',
-    codes: ['bad-relay-id', 'write-refused'],
+    codes: ['bad-relay-id', 'write-refused', 'bad-keys'],
   },
   {
     docFile: 'sync.md',

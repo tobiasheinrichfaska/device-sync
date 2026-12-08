@@ -130,9 +130,11 @@ export const isSourceName = (s: unknown): s is string => typeof s === 'string' &
  * A new lock state. Enrolment counts as the first contact: `at` is the time of the source, `local` the
  * device clock now (equal for kind `device`).
  */
-export function lockStart(config: LockConfig, at: number, local: number = at): LockResult {
+export function lockStart(config: LockConfig, at: number, local?: number): LockResult {
+  // A `remote` lock needs the device clock reading: `at` is the server's clock and must never stand in for it.
+  if (local === undefined && config?.kind === 'remote') return { ok: false, reason: 'bad-input' };
   at = whole(at) as number;
-  local = whole(local) as number;
+  local = whole(local === undefined ? at : local) as number;
   if (!isTime(at) || !isTime(local)) return { ok: false, reason: 'bad-input' };
   if (
     !isSourceName(config.source) ||
@@ -363,6 +365,10 @@ export function recordContact(
 ): ContactResult {
   if (!isUsable(state)) return { ok: false, reason: 'not-a-state' };
   at = whole(at) as number;
+  // For a `remote` lock the server's time is no device-clock reading: it is required (audit 59).
+  if (localReading === undefined && state.kind === 'remote' && state.source === source) {
+    return { ok: false, reason: 'bad-input' };
+  }
   const local = whole(localReading === undefined ? at : localReading) as number;
   if (typeof info !== 'object' || info === null) return { ok: false, reason: 'bad-input' };
   if (info.created !== undefined) info = { ...info, created: whole(info.created) as number };
