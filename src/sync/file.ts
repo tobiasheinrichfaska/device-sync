@@ -474,7 +474,7 @@ export async function makeExchangeFile(
         deviceId: valid.deviceId,
         ...(name === dataSet ? (cfg.approval ? { approval: cfg.approval } : {}) : {}),
       };
-      const known = params.memory?.[params.to]?.[name] ?? {};
+      const known = ownEntry(ownEntry(params.memory, params.to), name) ?? {};
       const answer = onSyncMessage(
         startSession(replica).session,
         replica,
