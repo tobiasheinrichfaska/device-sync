@@ -166,7 +166,8 @@ export function condense(replica: Replica): readonly Change[] | SnapshotFailure 
     for (const name of Object.keys(change.fields ?? {})) {
       let field = rec.fields.get(name);
       if (!field) rec.fields.set(name, (field = { last: new Map(), best: new Map(), sets: [] }));
-      field.last.set(change.device, change);
+      const held = field.last.get(change.device);
+      if (!held || change.seq > held.seq) field.last.set(change.device, change);
       field.sets.push(change);
       for (const [device, n] of Object.entries(change.knew ?? {})) {
         if (n > (field.best.get(device)?.n ?? 0)) field.best.set(device, { n, change });

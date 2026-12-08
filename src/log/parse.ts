@@ -13,7 +13,7 @@ export type SyncMessage =
   | {
       readonly t: 'stand';
       readonly vector: VersionVector;
-      /** Per device the link (check value) of the change at the vector's position, see `tipsOf`. */
+      /** Per device the link (hash of the signed head) of the change at the vector's position, see `tipsOf`. */
       readonly tips: Readonly<Record<DeviceId, string>>;
     }
   | {

@@ -66,7 +66,7 @@ export function tipConflict(
  */
 export function needsSnapshot(replica: Replica, vector: VersionVector): DeviceId[] {
   return Object.entries(replica.base ?? {})
-    .filter(([device, base]) => seen(vector, device) < base)
+    .filter(([device, base]) => seen(vector, device) + 1 < base)
     .map(([device]) => device)
     .sort();
 }

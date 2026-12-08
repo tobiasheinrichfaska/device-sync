@@ -105,7 +105,9 @@ export class IndexEditor {
     record.positions.push(position);
     for (const name of Object.keys(change.fields ?? {})) {
       const field = this.field(record, name);
-      field.last.set(change.device, change);
+      // log order is not always seq order (a stored replica with a base): keep the highest seq
+      const held = field.last.get(change.device);
+      if (!held || change.seq > held.seq) field.last.set(change.device, change);
       for (const [device, seq] of Object.entries(change.knew ?? {})) {
         if (seq > (field.maxKnew.get(device) ?? 0)) field.maxKnew.set(device, seq);
       }

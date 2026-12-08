@@ -146,7 +146,8 @@ and the way out is to decide that entry (`approve` or `reject`) and call `catchU
 
 `Replica.base` (new, optional, plain JSON) remembers per device the number up to which the log is
 condensed. It is why a caught-up replica behaves a little differently as a sender: it can hand out
-only what lies above its base. A peer whose stand is below it for some device gets nothing of that
+only what lies above its base. A peer whose stand is more than one below it for some device (it lacks a change below the base;
+the change AT the base is held) gets nothing of that
 device (`Session.withheld` counts it, `needsSnapshot(replica, stand)` names the devices): that peer
 must start from a snapshot too, or exchange with a device that holds the whole log. `missingFor`
 leaves such changes out the same way.
