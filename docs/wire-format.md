@@ -629,12 +629,15 @@ itself is always a root and its own writes always count.
    verified identity field (`name`, `sig`, `dh`, `role`, `relayId`, `private`) of the entry of `w`.
 3. **Removals**, rank by rank (rank ascending), all devices of one rank acting at the same time.
    A device `r` of P that is reachable acts when it is NOT removed by a device of a STRICTLY lower
-   rank (this device itself never loses the right to remove: it holds its own log) and it vouches:
-   then for every device `t` into whose entry `r` wrote a **verified** `removed: true` (an
+   rank (this device itself never loses the right to remove: it holds its own log), it vouches,
+   and it is reachable from the roots inside P by a chain that passes no device removed so far (by
+   a strictly lower rank; this device itself is never cut off): a device whose every chain passes
+   through a removed device carries no authority, although it stays in P and checkable. Then for
+   every device `t` into whose entry `r` wrote a **verified** `removed: true` (an
    unverifiable write does not shadow a verified one, whatever the order; a write of the device into
    its own entry and a later `removed: false` count for nothing), the removal is **effective** when
-   `r` is reachable from the roots inside P by a chain that does not pass through `t`; `t` is then
-   removed. There is **no tie-break by device id** (a joining device chooses its own id): two devices
+   `r` is reachable from the roots inside P by a chain that passes neither through `t` nor through a
+   device removed so far; `t` is then removed. There is **no tie-break by device id** (a joining device chooses its own id): two devices
    of EQUAL rank that remove each other are both removed, whichever id is smaller (for a viewer that
    holds BOTH removal records: a transport that stops exchanging with a device it sees removed can keep
    one record from a viewer, and then the viewers end in different states, `docs/sync.md`). What follows,
@@ -644,17 +647,25 @@ itself is always a root and its own writes always count.
    rank); (b) any voucher can remove the devices it can reach (inherent in the voucher strategy: the
    app chooses `vouchRoles`, and who may hold the role); (c) a removed device cannot be restored:
    it comes back as a NEW device id; (d) a compromised voucher cannot make its own removal void by
-   tampering with the remover's entry. The result is a function of the viewer's `direct`: a viewer
+   tampering with the remover's entry; (e) a device whose every chain passes through a device
+   removed by a rank LOWER than its own (a puppet a compromised voucher entered, the voucher then
+   removed by an administrator above it) cannot remove anybody, whatever order the changes arrive
+   in; if the voucher is removed only by the puppet's rank or a higher one, the puppet's removals
+   persist as in (a); a voucher that was not removed vouching for the puppet again gives it its
+   authority back (audit 67, `tests/trust/audit67.test.ts`). The result is a function of the viewer's `direct`: a viewer
    who met B in person gives B rank 0, and a removal by B then acts before a removal by a device
    of rank 1 (so two honest viewers with different met devices can disagree about who is trusted;
    `tests/trust/round4.test.ts`, F6, states the exact outcomes). `direct` is per viewer by design.
 4. **Key consistency**, after the removals: for every device `d`, all values ever written for its
-   `sig` and `dh` by devices of P that vouch and are NOT removed (the whole history, signatures
-   checked, not only the newest) are collected. More than one distinct `sig` or `dh`: `d` is not
+   `sig` and `dh` by the devices that vouch in **T0**, rule 1 run again without the removed devices
+   (the trust after the removals, before key conflicts; the whole history, signatures checked
+   under the keys T0 gives the writer, not only the newest) are collected. A device that is in P only
+   through a removed voucher is not in T0, so the keys it writes carry no authority. More than one distinct `sig` or `dh`: `d` is not
    trusted through the chain (reason `key-conflict`); a met device keeps the keys learned in person,
    a conflicting vouch is ignored and reported (`key-mismatch`). More than one distinct `relayId`: the
    relay id is dropped (`relay-conflict`), the device stays trusted. **What a removed device wrote
-   carries no authority for key conflicts, and a removed device does not vouch** (what it introduced
+   carries no authority for key conflicts, nor does what a device in P only through a removed device
+   wrote, and a removed device does not vouch** (what it introduced
    later joins nothing, and what it wrote into other entries is not read as vouching). It does
    have effect on removals made in rank order: a removal it made persists while it is not removed by
    a device of lower rank (rule 3). Keys of an id never

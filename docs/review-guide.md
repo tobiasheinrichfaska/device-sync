@@ -174,7 +174,8 @@ to the code (`tests/docs.test.ts`, `tests/core/docs-session.test.ts`, `tests/pos
 - **Claim.** Trust is a function of the set of changes and of the devices met in person, independent of
   arrival order. Potential trust grows by vouching from met devices; removals are evaluated rank by rank
   (all devices of a rank at once, no tie-break by device id); a voucher cannot replace another device's
-  keys; what a removed device wrote carries no authority for conflicts; a device whose key was ever
+  keys; what a removed device, or a device that hangs only from one, wrote carries no authority for
+  removals and conflicts; a device whose key was ever
   validly vouched for stays _checkable_ (its signed changes verify) even when no longer trusted.
 - **Code.** `src/trust/derive.ts` (one engine, a generator that asks for signature checks),
   `src/trust/devices.ts` (`computeTrust`, `deviceKeySource`, `addDevice`, `removeDevice`),

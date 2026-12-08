@@ -442,7 +442,9 @@ export class DirectConnection {
 
   /** Sends one message (up to `messageBytesMax`), chunked; sends are queued, never interleaved. */
   send(message: Uint8Array): Promise<Result<null>> {
-    const run = this.sendChain.then(() => this.sendNow(message));
+    // copy now: the caller may reuse its buffer as soon as `send` returns
+    const copy = message instanceof Uint8Array ? new Uint8Array(message) : message;
+    const run = this.sendChain.then(() => this.sendNow(copy));
     this.sendChain = run.then(
       (r) => {
         if (!r.ok) {

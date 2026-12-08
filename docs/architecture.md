@@ -89,7 +89,8 @@ a rank per device (distance from the met devices), removals processed rank by ra
 rank act at once; no tie-break by device id: equal-rank mutual removals remove both; a removal
 persists after its maker is removed by an equal or higher rank), a key consistency rule among the
 vouchers that were not removed (a voucher cannot replace another device's keys; what a removed device
-wrote carries no authority for conflicts), and reachability from the met devices. The exact rules
+wrote carries no authority for conflicts), and reachability from the met devices (a device that hangs
+only from a removed voucher can neither remove nor cause a key conflict). The exact rules
 are in `docs/wire-format.md`, "Trust derivation".
 
 **What a removal means.** It ends a device's standing as a voucher and as introduced through the

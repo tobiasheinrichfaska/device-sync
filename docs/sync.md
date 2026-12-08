@@ -313,7 +313,9 @@ device that sees the removal sends the notice; there is no election.
 > the removal, `rotateAfterRemoval` makes the new group key for **0 devices** (`grants` is empty): the key is
 > NOT rotated for C and D, and B keeps working with them. The same happens when B removes its inviter A
 > and only a B-introduced device sits in between. Nothing is wrong with the derivation; the
-> removal simply cuts off what hung from the removed voucher.
+> removal simply cuts off what hung from the removed voucher. In A's view C and D also lose the
+> authority to remove devices and to write conflicting keys (they hang only from B) until A vouches
+> for them again.
 > **What the app must do:** before (or right after) removing a voucher that introduced others, run
 > `addDevice` on the removing device for each device downstream (C and D, with their `Introduction`s
 > and roles; ask the devices or read them from `listDevices`), sign and let it sync. Then A trusts C

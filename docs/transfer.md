@@ -139,7 +139,7 @@ the connection** (`closeReason()` is `protocol` or `overflow`). Text messages on
 
 Receiving starts the moment the channel exists, and what arrives before anybody calls `receive` waits in the
 bounded inbox: in an earlier implementation a ping that came while the other side still read its statistics
-was lost. Sending is queued (two `send` calls never interleave their chunks), waits while the channel's buffer
+was lost. `send` copies the caller's buffer when it is called, so the caller may reuse or overwrite it at once. Sending is queued (two `send` calls never interleave their chunks), waits while the channel's buffer
 is above the high-water mark, and `drain()` first waits for the sends queued before it, then until everything left the device (the buffer is
 at 0): closing earlier drops what still waits there. A channel that is no longer open with data still unsent (`bufferedAmount` above 0), or a queued send that failed because the connection closed (`closed`) or the send threw (`send-failed`), answers `{ ok: false, reason }` instead of `ok`; a failed send is reported once, by the next `drain`. A closed channel with nothing unsent and no failed send stays `ok`. Sends and `drain` share the channel's one low-water
 threshold: it is kept at the lowest target waited for and every wake-up (the event, or a poll each second)

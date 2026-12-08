@@ -378,12 +378,14 @@ const NONE: ReadonlySet<string> = new Set();
  * potential trust that is reachable from the met devices (and this device) gets a RANK, its distance
  * in the vouching graph (met devices and this device: 0). The ranks act in ascending order, and all
  * devices of one rank act at the same time. A device acts when it is not removed by a device of a
- * STRICTLY lower rank, when it vouches and when it is reachable by a chain that does not pass through
- * the target: it removes every device it wrote a verified `removed: true` into. There is no
- * tie-break by device id (a joining device chooses its own id): two devices of one rank that remove
- * each other are both removed. A removal persists after the remover itself is removed by a device of
- * the same or a higher rank; only a device of lower rank can undo it (by removing the remover first).
- * This device itself never loses the right to remove (it holds its own log).
+ * STRICTLY lower rank, when it vouches and when it is reachable by a chain that passes neither
+ * through the target nor through a device already removed by a lower rank: it removes every device
+ * it wrote a verified `removed: true` into. A device whose every chain passes through a removed
+ * device carries no authority (audit 67). There is no tie-break by device id (a joining device
+ * chooses its own id): two devices of one rank that remove each other are both removed. A removal
+ * persists after the remover itself is removed by a device of the same or a higher rank; only a
+ * device of lower rank can undo it (by removing the remover first). This device itself never loses
+ * the right to remove (it holds its own log).
  */
 function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
   const adjacent = new Map<string, string[]>();
@@ -444,14 +446,17 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
   }
 
   /**
-   * "Is `r` still reachable from the roots without passing through `t`?" for any pair, from ONE
-   * dominator tree of the vouching graph (Lengauer-Tarjan, near-linear): `r` is reachable avoiding `t`
-   * exactly when `t` does not dominate `r`. Built on first use.
+   * Reachability of the vouching graph without the `blocked` devices (this device is never blocked):
+   * `alive(r)`: is `r` reachable from the roots at all; `dominates(t, r)`: is `t` on every chain to
+   * `r` (so `r` is not reachable avoiding `t`). ONE dominator tree (Lengauer-Tarjan, near-linear)
+   * answers every pair.
    */
-  let dominance: ((t: string, r: string) => boolean) | undefined;
-  function* dominates(): Gen<(t: string, r: string) => boolean> {
-    if (dominance) return dominance;
-    const ids = [...rankOf.keys()];
+  interface Reach {
+    readonly alive: (r: string) => boolean;
+    readonly dominates: (t: string, r: string) => boolean;
+  }
+  function* reach(blocked: ReadonlySet<string>): Gen<Reach> {
+    const ids = [...rankOf.keys()].filter((id) => !blocked.has(id));
     const n = ids.length + 1; // node 0 is a virtual root above all roots
     const index = new Map<string, number>(ids.map((id, i) => [id, i + 1]));
     const succ: number[][] = Array.from({ length: n }, () => []);
@@ -460,7 +465,10 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
       (succ[from] as number[]).push(to);
       (pred[to] as number[]).push(from);
     };
-    for (const id of roots) link(0, index.get(id) as number);
+    for (const id of roots) {
+      const at = index.get(id);
+      if (at !== undefined) link(0, at);
+    }
     for (const id of ids) {
       if (!vouches(id)) continue;
       for (const w of yield* edges(id)) {
@@ -560,13 +568,34 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
         walkStack.pop();
       }
     }
-    dominance = (t, r) => {
-      const a = index.get(t);
-      const b = index.get(r);
-      if (a === undefined || b === undefined || a === b) return false;
-      return (tin[a] as number) <= (tin[b] as number) && (tout[b] as number) <= (tout[a] as number);
+    return {
+      alive: (r) => {
+        const b = index.get(r);
+        return b !== undefined && (dfn[b] as number) >= 0;
+      },
+      dominates: (t, r) => {
+        const a = index.get(t);
+        const b = index.get(r);
+        if (a === undefined || b === undefined || a === b) return false;
+        if ((dfn[a] as number) < 0 || (dfn[b] as number) < 0) return false;
+        return (
+          (tin[a] as number) <= (tin[b] as number) && (tout[b] as number) <= (tout[a] as number)
+        );
+      },
     };
-    return dominance;
+  }
+  /** The reachability for the devices removed so far (rebuilt only when a removal was added). */
+  let full: Reach | undefined;
+  let current: Reach | undefined;
+  let currentFor = -1;
+  function* reachNow(removed: ReadonlySet<string>): Gen<Reach> {
+    const blocked = new Set([...removed].filter((id) => id !== ctx.own));
+    if (blocked.size === 0) return (full ??= yield* reach(NONE));
+    if (currentFor !== removed.size) {
+      current = yield* reach(blocked);
+      currentFor = removed.size;
+    }
+    return current as Reach;
   }
 
   // The `removed: true` writes per writer and target (a write by the target itself counts for nothing).
@@ -597,7 +626,14 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
     for (const r of (byRank.get(level) as string[]).sort()) {
       if (r !== ctx.own && removed.has(r)) continue;
       if (!vouches(r)) continue;
-      for (const [t, writes] of claims.get(r) ?? []) {
+      const mine = claims.get(r);
+      if (!mine) continue;
+      // A device whose every chain passes through a device removed at a lower rank carries no
+      // authority (its standing came only through that device).
+      const now = yield* reachNow(removed);
+      if (!now.alive(r)) continue;
+      const cut = now !== full;
+      for (const [t, writes] of mine) {
         if (removed.has(t)) continue;
         let said = false;
         // Only a verified write counts: an unverifiable newer one does not shadow a verified older one.
@@ -607,10 +643,11 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
             break;
           }
         }
-        // A shortest chain to r only passes devices of a lower rank than r, so a target of rank
-        // >= r's can never be on it. For a lower-rank target the removal counts unless the target
-        // dominates r (is on every chain to r): one dominator tree answers every such question.
-        if (said && ((rankOf.get(t) ?? Infinity) >= level || !(yield* dominates())(t, r))) {
+        // Without removals so far, a shortest chain to r only passes devices of a lower rank than
+        // r, so a target of rank >= r's can never be on it. Otherwise (and for a lower-rank target)
+        // the removal counts unless the target dominates r (is on every chain to r that avoids the
+        // removed devices): one dominator tree answers every such question.
+        if (said && ((!cut && (rankOf.get(t) ?? Infinity) >= level) || !now.dominates(t, r))) {
           effective.push(t);
         }
       }
@@ -627,9 +664,10 @@ interface Analysis {
 }
 
 /**
- * Rule 4: all values vouching devices that were not removed ever wrote for the keys and the relay id
- * of each entry. A device that is removed, or whose removal this derivation could not see, carries no
- * authority: what a removed device wrote does not count for a conflict.
+ * Rule 4: all values ever written for the keys and the relay id of each entry by the devices that
+ * vouch in `members`, the potential trust run again without the removed devices (T before key
+ * conflicts). A device that is removed, or that is in P only through a removed device, carries no
+ * authority: what it wrote does not count for a conflict (audit 67).
  */
 function* analyse(ctx: Ctx, members: Members, removed: ReadonlySet<string>): Gen<Analysis> {
   const out: Analysis = {
@@ -703,10 +741,12 @@ export function* derive(
   const p0 = yield* closure(ctx, NONE);
   const removals = yield* removalsOf(ctx, p0);
   const removedIds = [...removals].filter((id) => id !== ctx.own).sort();
-  const analysis = yield* analyse(ctx, p0, removals);
+  // Authority for key conflicts comes from the trust after the removals (T before key conflicts).
+  const t0 = removedIds.length === 0 ? p0 : yield* closure(ctx, new Set(removedIds));
+  const analysis = yield* analyse(ctx, t0, removals);
   const t =
-    removedIds.length === 0 && analysis.keyConflict.size === 0
-      ? p0
+    analysis.keyConflict.size === 0
+      ? t0
       : yield* closure(ctx, new Set([...analysis.keyConflict, ...removedIds]));
 
   const dropRelay = (id: string, e: TrustedDevice): TrustedDevice => {

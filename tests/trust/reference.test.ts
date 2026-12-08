@@ -222,16 +222,21 @@ function reference(
   const edgesOf = (u: string): string[] =>
     [...p0.keys()].filter((w) => w !== u && wroteIdentity(u, w));
   const roots = [own, ...met.map((m) => m.device)].filter((id) => id === own || p0.has(id));
-  const walk = (avoid: string | undefined): Map<string, number> => {
+  /**
+   * Distances from the roots in P, passing neither the `target` nor any of the `removedSoFar` devices
+   * (this device never loses its standing by a removal, but it can be the target).
+   */
+  const walk = (removedSoFar: ReadonlySet<string>, target?: string): Map<string, number> => {
+    const blocked = (id: string): boolean => id === target || (id !== own && removedSoFar.has(id));
     const dist = new Map<string, number>();
-    let frontier = roots.filter((id) => id !== avoid);
+    let frontier = roots.filter((id) => !blocked(id));
     for (const id of frontier) dist.set(id, 0);
     for (let d = 0; frontier.length > 0; d += 1) {
       const next: string[] = [];
       for (const u of frontier) {
         if (!vouchesIn(u)) continue;
         for (const w of edgesOf(u)) {
-          if (w !== avoid && !dist.has(w)) {
+          if (!blocked(w) && !dist.has(w)) {
             dist.set(w, d + 1);
             next.push(w);
           }
@@ -241,9 +246,11 @@ function reference(
     }
     return dist;
   };
-  const rank = walk(undefined);
+  const rank = walk(new Set());
   // Rule 3: one rank after the other; all devices of a rank act at once (no tie-break by id): a
-  // device acts unless a device of a STRICTLY lower rank removed it.
+  // device acts unless a device of a STRICTLY lower rank removed it or every chain to it passes a
+  // device so removed; a removal counts when the remover is reachable avoiding the target and the
+  // devices removed so far.
   const removed = new Set<string>();
   const ranks = [...new Set(rank.values())].sort((a, b) => a - b);
   for (const level of ranks) {
@@ -251,17 +258,19 @@ function reference(
     for (const r of [...rank.keys()].filter((id) => rank.get(id) === level)) {
       if (r !== own && before.has(r)) continue;
       if (!vouchesIn(r)) continue;
+      if (!walk(before).has(r)) continue;
       const said = writes.filter(
         (w) => w.writer === r && w.field === 'removed' && w.value === true && w.target !== r,
       );
       for (const t of new Set(said.map((w) => w.target))) {
-        if (!before.has(t) && walk(t).has(r)) removed.add(t);
+        if (!before.has(t) && walk(before, t).has(r)) removed.add(t);
       }
     }
   }
   const removedIds = [...removed].filter((id) => id !== own).sort();
 
-  // --- rule 4: key consistency among the vouchers that were not removed
+  // --- rule 4: key consistency among the devices that vouch in P run again without the removed ones
+  const t0 = closure(new Set(removedIds));
   const conflict = new Set<string>();
   const mismatch = new Set<string>();
   const relayConflict = new Set<string>();
@@ -274,7 +283,7 @@ function reference(
             w.field === field &&
             w.writer !== t &&
             ok(w.value) &&
-            (w.writer === own || (p0.get(w.writer)?.vouches === true && !removed.has(w.writer))),
+            (w.writer === own || t0.get(w.writer)?.vouches === true),
         )
         .map((w) => w.value as string),
     ),

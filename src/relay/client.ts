@@ -833,10 +833,8 @@ export class RelayClient {
   private delayFor(attempt: number, hint: number | null): number {
     const raw = this.backoffBaseMs * 2 ** (attempt - 1) * (0.5 + this.random() / 2);
     const backoff = Number.isFinite(raw) ? raw : this.backoffCapMs; // a random() that is not a number
-    return Math.max(
-      RECOMMENDED_POLL.minMs,
-      Math.min(this.backoffCapMs, Math.max(backoff, hint ?? 0)),
-    );
+    // the kind's hint is a floor (never retry faster); the cap bounds only the exponential part
+    return Math.max(RECOMMENDED_POLL.minMs, hint ?? 0, Math.min(this.backoffCapMs, backoff));
   }
 
   private retryable(f: RelayFailure, repeatable: boolean): boolean {
