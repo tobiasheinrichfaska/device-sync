@@ -354,7 +354,8 @@ service, because a browser may not. All five members, nothing else:
 - `endpunkt`: at most 900 characters, matching `^https://[A-Za-z0-9.-]+/[\x21-\x7e]*$`, `https` with no port
   and no login in the address, and the host is exactly `fcm.googleapis.com` or
   `updates.push.services.mozilla.com`, or ends with `.push.apple.com` or `.notify.windows.com` with at least
-  one more label before that ending. No redirect is followed; TLS is verified.
+  one more label before that ending. The host is compared exactly as written (case-sensitive: `FCM.googleapis.com`
+  is refused) and no label before the ending may be empty (`a..push.apple.com` is refused). No redirect is followed; TLS is verified.
 - `vapid`: at most 1024 characters, matching `^vapid t=<b64url>.<b64url>.<b64url>, k=<87 base64url characters>$`.
 - `ttl`: an integer 0 to 86 400 (seconds).
 - `dringlichkeit`: `very-low`, `low`, `normal` or `high`.
@@ -1112,8 +1113,8 @@ keeps this list true.
 it against the in-memory reference server in `tests/relay/reference-server.ts`, which implements exactly
 this document and nothing hidden. That server is **not shipped in the package**: it lives in the
 repository checkout only (the package ships the runner and the case files), so an implementer clones the
-repository to run it. CI also shows that the runner fails against forty-one deliberately broken
-variants of it (nineteen faults, such as a missing header, a loose content type or a global instead of a
+repository to run it. CI also shows that the runner fails against forty-two deliberately broken
+variants of it (twenty faults, such as a missing header, a loose content type or a global instead of a
 per-device request limit, and twenty-two servers with a number that is one off: body limits, waiting time,
 presence time, request limit, proof lifetime and clock margin, the three ring limits). Opt-in, outside CI, `npm run test:relay-real` runs the same
 cases and the client against the real Node relay server (see "Verification against the existing relay").

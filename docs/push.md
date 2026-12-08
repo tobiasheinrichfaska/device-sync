@@ -63,7 +63,7 @@ An endpoint whose host is so long that the VAPID header (audience = the host) wo
 The endpoint must be one the relay hands a ring to: `https`, no port, no login, at most 900 characters, the
 host exactly `fcm.googleapis.com` or `updates.push.services.mozilla.com`, or ending with `.push.apple.com`
 or `.notify.windows.com` with at least one more label before the ending (case-sensitive, as in the
-protocol document). The package is stricter in one point: an empty label (`a..push.apple.com`) is refused.
+protocol document); an empty label (`a..push.apple.com`) is refused as well.
 
 The shape of `p256dh` (one canonical spelling of an uncompressed P-256 point) is checked by
 `readSubscription`; that it lies on the curve is checked when the message is encrypted, as `receiver-key`.

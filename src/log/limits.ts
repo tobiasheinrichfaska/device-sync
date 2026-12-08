@@ -1,3 +1,4 @@
+import { MAX_JSON_DEPTH } from '../core/json.ts';
 import { overrideNumbers } from '../core/secure.ts';
 
 /**
@@ -12,7 +13,7 @@ export interface Limits {
   readonly maxText: number;
   /** One field value as JSON text may be at most this long (also bounds the work of reading it). */
   readonly maxValueChars: number;
-  /** Most nested lists/objects inside one field value (the value itself counts as level one). */
+  /** Most nested lists/objects inside one field value (the value itself counts as level one). At most 64 (`MAX_JSON_DEPTH`): a larger override is lowered to it. */
   readonly maxDepth: number;
   /** Most entries in one list or object of a value. */
   readonly maxEntries: number;
@@ -104,5 +105,8 @@ export const PIECE_BYTES = LIMITS.pieceBytes;
  */
 export function resolveLimits(override?: Partial<Limits>): Limits {
   if (!override) return LIMITS;
-  return overrideNumbers({ ...LIMITS }, override);
+  const out = overrideNumbers({ ...LIMITS }, override);
+  // A value nested deeper than the readers' JSON depth (`MAX_JSON_DEPTH`, also well under the canonical
+  // form's own ceiling) can neither be read from text nor signed: the depth limit never goes above it.
+  return out.maxDepth > MAX_JSON_DEPTH ? { ...out, maxDepth: MAX_JSON_DEPTH } : out;
 }

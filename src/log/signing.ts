@@ -402,8 +402,15 @@ async function judgeOne(
   ) {
     return no('never-erase');
   }
-  if (change.kind !== 'redacted' && changeCheckValue(change) !== change.check) {
-    return no('bad-check');
+  if (change.kind !== 'redacted') {
+    // A value the canonical form cannot write (too deep) is a bad change, not an exception.
+    let expected: string | undefined;
+    try {
+      expected = changeCheckValue(change);
+    } catch {
+      expected = undefined;
+    }
+    if (expected !== change.check) return no('bad-check');
   }
   const key = await safeKeyFor(context.keys, change.device, context.keyState ?? context.state);
   if (!key) return { verdict: 'pending' };

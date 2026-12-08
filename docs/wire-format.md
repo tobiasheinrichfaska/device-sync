@@ -425,7 +425,7 @@ One object, `LIMITS`, holds every default; the parsers, `pieces` and the session
 | `maxFields`          | 40        | Fields in one `set` change                                                                      |
 | `maxText`            | 2000      | Characters of one text inside a value                                                           |
 | `maxValueChars`      | 16000     | JSON characters of one field value                                                              |
-| `maxDepth`           | 6         | Nested lists/objects in one value                                                               |
+| `maxDepth`           | 6         | Nested lists/objects in one value (an override above 64 is lowered to 64)                       |
 | `maxEntries`         | 200       | Entries in one list or object of a value                                                        |
 | `maxDevices`         | 50        | Devices in one `knew` (concurrent heads of a field)                                             |
 | `maxStandDevices`    | 10000     | Devices in the vector of a `stand` or `done` and in its `tips` (over: session ends, no refusal) |

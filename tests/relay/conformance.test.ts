@@ -141,6 +141,7 @@ describe('conformance runner against broken servers', () => {
     'global-request-limit',
     'no-total-limit',
     'collect-limit-plus-one',
+    'ring-host-loose',
   ];
   for (const defect of defects) {
     it(`fails on the defect "${defect}"`, async () => {

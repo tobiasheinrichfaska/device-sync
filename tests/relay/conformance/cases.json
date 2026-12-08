@@ -2932,6 +2932,108 @@
           }
         },
         {
+          "name": "upper-case host",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "endpunkt": "https://FCM.googleapis.com/x",
+                "vapid": "vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "ttl": 900,
+                "dringlichkeit": "high",
+                "inhalt": "AAAA"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
+          "name": "upper-case host of the other exact service",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "endpunkt": "https://Updates.Push.Services.Mozilla.com/x",
+                "vapid": "vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "ttl": 900,
+                "dringlichkeit": "high",
+                "inhalt": "AAAA"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
+          "name": "empty label before the apple suffix",
+          "request": {
+            "method": "POST",
+            "path": "/v1/klingeln",
+            "headers": {
+              "Origin": "https://alpha.example",
+              "Content-Type": "application/json",
+              "Authorization": "Bearer {{access:alpha:A:+86400:main}}"
+            },
+            "body": {
+              "json": {
+                "endpunkt": "https://a..push.apple.com/x",
+                "vapid": "vapid t=aaa.bbb.ccc, k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "ttl": 900,
+                "dringlichkeit": "high",
+                "inhalt": "AAAA"
+              }
+            }
+          },
+          "expect": {
+            "status": 400,
+            "headers": {
+              "access-control-allow-origin": "https://alpha.example"
+            },
+            "body": {
+              "fehler": {
+                "$type": "string",
+                "maxLength": 200
+              },
+              "art": "klingeln-ungueltig"
+            }
+          }
+        },
+        {
           "name": "ttl too large",
           "request": {
             "method": "POST",

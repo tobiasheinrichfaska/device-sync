@@ -66,7 +66,8 @@ export type Defect =
   | 'group-leak'
   | 'blocked-as-expired'
   | 'founder-reusable'
-  | 'preflight-no-headers';
+  | 'preflight-no-headers'
+  | 'ring-host-loose';
 
 export interface RefConfig {
   readonly secret: Uint8Array;
@@ -1272,12 +1273,23 @@ export function createReferenceServer(config: RefConfig) {
       return false;
     }
     if (url.port !== '' || url.username !== '' || url.password !== '') return false;
-    const host = url.hostname.toLowerCase();
+    // The host as written (case-sensitive, as the document says), not as the URL parser normalises it.
+    const host = /^https:\/\/([A-Za-z0-9.-]+)\//.exec(endpunkt)?.[1] ?? '';
+    const withLabels = (suffix: string): boolean =>
+      host.endsWith(suffix) &&
+      host
+        .slice(0, host.length - suffix.length)
+        .split('.')
+        .every((label) => label.length > 0);
     const service =
-      (host.endsWith('.push.apple.com') && host.length > '.push.apple.com'.length) ||
-      host === 'fcm.googleapis.com' ||
-      host === 'updates.push.services.mozilla.com' ||
-      (host.endsWith('.notify.windows.com') && host.length > '.notify.windows.com'.length);
+      defect === 'ring-host-loose'
+        ? /(^|\.)(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/i.test(
+            host,
+          )
+        : withLabels('.push.apple.com') ||
+          host === 'fcm.googleapis.com' ||
+          host === 'updates.push.services.mozilla.com' ||
+          withLabels('.notify.windows.com');
     if (!service) return false;
     if (typeof vapid !== 'string' || vapid.length > limits.ringVapidMax || !VAPID.test(vapid))
       return false;
