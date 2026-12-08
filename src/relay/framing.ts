@@ -327,6 +327,9 @@ export class FrameAssembler {
     // A new transfer. Its first part alone may already be over the payload bound (custom limits with
     // `partBytes` above `maxPayloadBytes`).
     if (f.data.length > this.limits.maxPayloadBytes) return refused('too-large');
+    // A single-part payload is complete at once and never occupies the buffer: it must not be refused or
+    // push out another sender's transfer because of limits it does not use.
+    if (f.count === 1) return { kind: 'complete', from, id: f.id, payload: f.data.slice() };
     if (!transfers && this.senders.size >= this.limits.maxSenders)
       return refused('too-many-senders');
     let victim: [string, Transfer] | undefined;

@@ -977,6 +977,8 @@ fraction, `NaN`, an infinite value) keeps its default, so a cap is never switche
 fractional `partBytes` makes frames that no assembler takes. A `partBytes` whose frame does not fit one relay
 message is `bad-limits`.
 
+A single-part payload completes at once and never uses buffer space, so it is never refused as `buffer-full` or `sender-full` and never pushes out another payload.
+
 The per-sender cap is half the buffer, so one device cannot starve the others. Beyond that the buffer is shared
 fairly: when it is full and a NEW payload arrives, the oldest incomplete payload of the sender holding the most
 bytes is pushed out, as long as that sender holds strictly more than the newcomer would then hold (otherwise the
