@@ -43,7 +43,7 @@ agreement keys of the devices that may read it, as the trust layer verified them
 | `stand-too-large`  | the stand (the whole version vector, in every envelope) leaves no room for a change |
 | `crypto-failure`   | WebCrypto failed                                                                    |
 
-The stand is written whole into every envelope and counted in the size budget; the reader reports it as the author's stand, so it is never cut down to a part. From about 80 to 140 devices in the replica's vector at the default `maxEnvelopeBytes` (11000; the fan of readers takes room too) every seal answers `stand-too-large` instead of `change-too-large`: raise `maxEnvelopeBytes` (the receiver's limits too) or keep a channel's device count below that.
+The stand is written whole into every envelope and counted in the size budget; the reader reports it as the author's stand, so it is never cut down to a part. From about 80 to 140 devices in the replica's vector at the default `maxEnvelopeBytes` (11000; the fan of readers takes room too) every seal answers `stand-too-large` instead of `change-too-large`. A single change that does not fit is decided by sealing it alone with an empty stand: `stand-too-large` only when that fits, else `change-too-large` (the envelope overhead and the UTF-8 size of the text count). Raise `maxEnvelopeBytes` (the receiver's limits too) or keep a channel's device count below that.
 
 Nothing to send (the readers lack nothing) is `{ ok: true, envelopes: [] }`. The caller keeps the returned
 `replica` (its own changes are signed now) and remembers the stand the reader reports (`ChannelEntry.stand`

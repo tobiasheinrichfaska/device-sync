@@ -164,8 +164,20 @@ export async function sealChannel(params: SealChannelParams): Promise<SealChanne
     }
     if (sealed.reason === 'too-large') {
       if (part.length === 1) {
-        // Would it fit without the stand? Then the stand is what stands in the way.
-        return JSON.stringify(part[0]).length + 60 < room ? 'stand-too-large' : 'change-too-large';
+        // Would it fit without the stand? Then the stand is what stands in the way. Decided by sealing the
+        // lone change with an empty stand (a probe, thrown away): an estimate in characters missed the
+        // envelope overhead and UTF-8 bytes and called a change just too big `stand-too-large`.
+        const probe = await sealEnvelope({
+          appId,
+          author: { device: author.device, signing: author.signing },
+          recipients: distinct,
+          channel,
+          day: params.day,
+          body: writeChannelBody({}, part),
+          random,
+          limits: lim,
+        });
+        return probe.ok ? 'stand-too-large' : 'change-too-large';
       }
       const half = Math.ceil(part.length / 2);
       return (await sealPart(part.slice(0, half))) ?? (await sealPart(part.slice(half)));

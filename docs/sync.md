@@ -124,7 +124,10 @@ With `SyncConfig.post` the mailbox (`docs/wire-format.md`, "Mailbox") travels wi
 - **Bounded**: an exchange announces the day check values and the ids of the whole (pruned) mailbox, so the view
   slides past what the peer already holds, but SENDS at most `maxExchangeEnvelopes` (100) envelopes per exchange:
   the newest of those the peer's ids showed it lacks (`postStep`'s `maxSend`, not a wire member). A hostile peer
-  that claims to miss everything gets 100 envelopes a round, no more. A larger difference moves over several
+  that claims to miss everything gets 100 envelopes a round, no more. Every message of the exchange is sealed as
+  its own file (at least one frame), so when the reply would need more than `maxFramesPerAnswer` (60) frames the
+  cap is halved (newest first as before, down to one envelope) until it fits: large envelopes (over about half of
+  `pieceChars` each) move about 50 a round, never none. A larger difference moves over several
   exchanges, newest first, until the peer holds everything (150 over 10 days and 2000 of one day are tested; the
   receiver's quota `maxPerSupplier` of 400 a day from one device still applies, so a backlog of one day beyond
   that moves over several days unless the app raises it). The ids announced are bounded by `maxTheirIds`

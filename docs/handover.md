@@ -8,7 +8,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 ## 1. State
 
 - Work happens on a feature branch and goes in through a pull request (only the owner merges). CI
-  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 281 files, 2898 passed (1 skipped),
+  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 285 files, 2911 passed (1 skipped),
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.
@@ -126,7 +126,7 @@ directories above. The opt-in suites are not in CI.
 
 Every limitation is in [docs/threat-model.md](threat-model.md) and in the "Known Limitations" of the project instructions file in the repository checkout. The ones most likely to matter next: the relay
 keeps a message only 30 s (devices must be online together or a third device carries envelopes); the
-mailbox exchange moves at most the newest 100 envelopes a round and ends on one lost message; trusted
+mailbox exchange moves at most the newest 100 envelopes a round (about 50 when they are large) and ends on one lost message; trusted
 devices can still relay a removed device's signed changes into the log (use `mayWrite`/`rights`); a
 snapshot is believed on its producer's word; a device whose clock is set back offline cannot be stopped by
 pure code; exported archive keys are plain text the app must wrap.

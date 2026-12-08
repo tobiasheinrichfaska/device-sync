@@ -187,7 +187,10 @@ export function invitationLink(appId: string, page: string, e: Invitation): stri
   const base = page.split('#')[0] ?? page;
   if (encodedLength(invitationJson(appId, e)) > MAX_PAYLOAD)
     throw new Error('invitation too large');
-  return `${base}${FRAGMENT}${base64url(utf8.encode(invitationJson(appId, e)))}`;
+  const link = `${base}${FRAGMENT}${base64url(utf8.encode(invitationJson(appId, e)))}`;
+  // `parseInvitation` refuses a whole text over MAX_TEXT, the page part included.
+  if (link.length > MAX_TEXT) throw new Error('invitation too large');
+  return link;
 }
 
 /** An invitation from a link or pasted text: strictly read, else undefined. Never throws. */

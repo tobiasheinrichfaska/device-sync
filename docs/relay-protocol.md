@@ -817,7 +817,7 @@ no status of their own (they are inside a 200) and are marked `—`. The table i
 
 A client that reads a wire word it does not know on a status below 500 (other than 429) treats the answer as
 unreadable (`malformed`, fatal): it MUST NOT guess a meaning. On 429 or 5xx it treats it as `unavailable`
-(retry later), because only the status tells it what to do. A status that does not fit the word is treated the same way. An answer without a
+(retry later), because only the status tells it what to do. A status that does not fit the word (a known word on another status) is treated the same way: `unavailable` on 429 or 5xx, else `malformed`. An answer without a
 protocol body (a gateway's 408, 429 or 5xx) is `unavailable` (retry).
 
 ## Order of checks

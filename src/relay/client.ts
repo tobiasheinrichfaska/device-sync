@@ -1009,7 +1009,12 @@ export class RelayClient {
         ? local('unavailable', attempts, status)
         : local('malformed', attempts, status);
     }
-    if (kind.status === null || kind.status !== status) return local('malformed', attempts, status);
+    if (kind.status === null || kind.status !== status) {
+      // A status that does not fit the word counts like an unknown word.
+      return status === 429 || (status >= 500 && status <= 599)
+        ? local('unavailable', attempts, status)
+        : local('malformed', attempts, status);
+    }
     if (kind.class === 'reenrol' && creds) this.stale = creds.access;
     return failure(kind.name, kind.class, attempts, kind.token, status, kind.retryAfterMs);
   }
@@ -1882,7 +1887,8 @@ export class RelayClient {
       dringlichkeit: r.urgency,
       inhalt: base64url(r.content),
     });
-    if (body.length > RELAY_LIMITS.maxBodyRing) return Promise.resolve(local('bad-argument'));
+    if (new TextEncoder().encode(body).length > RELAY_LIMITS.maxBodyRing)
+      return Promise.resolve(local('bad-argument'));
     return this.call({
       endpoint: `v1/${ENDPOINTS.ring}`,
       method: 'POST',

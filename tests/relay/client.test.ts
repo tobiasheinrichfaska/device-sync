@@ -973,7 +973,7 @@ describe('retries and backoff', () => {
     expect(fail(await down.client.invite()).attempts).toBe(1);
   });
 
-  it('a gateway answer without a protocol body is `unavailable` (retry); unknown words and wrong statuses are `malformed` (fatal)', async () => {
+  it('a gateway answer without a protocol body is `unavailable` (retry); unknown words on 4xx and wrong statuses on 4xx are `malformed` (fatal)', async () => {
     const base = harness();
     await enrolled(base);
     const run = async (make: () => Response) => {
@@ -1014,7 +1014,16 @@ describe('retries and backoff', () => {
           status: 500,
         }),
     );
-    expect(wrongStatus.kind).toBe('malformed');
+    // a known word on a 5xx status that does not fit it is read like an unknown word (audit 70)
+    expect(wrongStatus.kind).toBe('unavailable');
+    const wrong4xx = await run(
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'unlesbar' }), {
+          headers: JSON_TYPE,
+          status: 404,
+        }),
+    );
+    expect(wrong4xx.kind).toBe('malformed');
     const dropWord = await run(
       () =>
         new Response(JSON.stringify({ fehler: 'x', art: 'voll' }), {

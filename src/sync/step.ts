@@ -1188,7 +1188,7 @@ async function run(
     const message = readPostMessage(appId, text, postLim);
     if (!message) return note('bad-packet', peer.device);
     let round = pp.round;
-    let reply: string[] = [];
+    let reply: readonly string[] = [];
     if (!round || round.id !== roundId) {
       // only a `days` message opens an exchange; two that open at once: the smaller id wins
       if (message.t !== 'days') return note('stale-round', peer.device);
@@ -1220,16 +1220,35 @@ async function run(
       pp.endedMs = now;
       return note('round-overflow', peer.device, 'post');
     }
-    const step = postStep({
-      appId,
-      session: round.session,
-      mailbox: round.view,
-      message: text,
-      today,
-      from: peer.device,
-      limits: postLim,
-      maxSend: lim.maxExchangeEnvelopes,
-    });
+    const runStep = (maxSend: number) =>
+      postStep({
+        appId,
+        session: round.session,
+        mailbox: round.view,
+        message: text,
+        today,
+        from: peer.device,
+        limits: postLim,
+        maxSend,
+      });
+    // every message is sealed as its own file (at least one frame each): a reply that would need more than
+    // `maxFramesPerAnswer` frames is made again with half the envelope cap (newest first, as `postStep` picks),
+    // down to one envelope, so the exchange always moves (like `answerAsk` halves its budget); bounded by the
+    // halvings of `maxExchangeEnvelopes`
+    let cap = lim.maxExchangeEnvelopes;
+    let step = runStep(cap);
+    let packets: Uint8Array[] = [];
+    for (;;) {
+      if (!step.ok) break;
+      packets = [...reply, ...step.send].map((t) => writePostPacket(appId, roundId, t));
+      const estimate = packets.reduce(
+        (n, p) => n + estimateFrames(p.length, FRAMING_LIMITS.partBytes),
+        0,
+      );
+      if (estimate <= lim.maxFramesPerAnswer || cap <= 1) break;
+      cap >>= 1;
+      step = runStep(cap);
+    }
     if (!step.ok) {
       pp.round = undefined;
       pp.endedMs = now;
@@ -1238,13 +1257,11 @@ async function run(
     round.session = step.session;
     round.view = step.mailbox;
     intake(step.added, peer.device);
-    reply.push(...step.send);
     if (postDone(step.session)) {
       pp.round = undefined;
       pp.endedMs = now;
     }
-    if (reply.length > 0) {
-      const packets = reply.map((t) => writePostPacket(appId, roundId, t));
+    if (packets.length > 0) {
       if (!(await sealAndQueue(peer, packets, lim.maxFramesPerAnswer))) {
         pp.round = undefined;
         pp.endedMs = now;
