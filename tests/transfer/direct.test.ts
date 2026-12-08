@@ -289,9 +289,9 @@ describe('timeouts and failures', () => {
     const time = new VirtualTime();
     const caller = make('caller', time, { failIce: true });
     const callee = make('callee', time);
-    val(
-      await caller.c.acceptAnswer(val(await callee.c.acceptOffer(val(await caller.c.makeOffer())))),
-    );
+    // the failure that happens while the answer is applied is reported by acceptAnswer too
+    const answer = val(await callee.c.acceptOffer(val(await caller.c.makeOffer())));
+    expect(await caller.c.acceptAnswer(answer)).toEqual({ ok: false, reason: 'ice-failed' });
     expect(await caller.c.opened()).toEqual({ ok: false, reason: 'ice-failed' });
   });
 

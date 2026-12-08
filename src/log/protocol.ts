@@ -208,7 +208,7 @@ export function startSession(replica: Replica): Step {
   };
 }
 
-const recordKey = (c: Change): string => JSON.stringify([c.collection, c.id]);
+export const recordKey = (c: Change): string => JSON.stringify([c.collection, c.id]);
 
 /**
  * Leaves out what must not be sent, and with it everything later of the same device (numbering is
@@ -385,7 +385,7 @@ export function pruneAnswer(
 }
 
 /** An erased change whose record is not (finally) deleted here: only an approval rejection makes one. */
-function rejectedHere(replica: Replica): (change: Change) => boolean {
+export function rejectedHere(replica: Replica): (change: Change) => boolean {
   return (change) =>
     change.kind === 'redacted' &&
     replica.collections[change.collection]?.[change.id]?.deleted !== true;

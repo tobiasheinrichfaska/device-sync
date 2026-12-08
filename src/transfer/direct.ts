@@ -238,6 +238,11 @@ export class DirectConnection {
     this.step({ t: 'cancel' });
   }
 
+  /** True once the handshake failed or the connection was closed (read fresh after an await). */
+  private ended(): boolean {
+    return this.state.phase === 'failed' || this.state.phase === 'closed';
+  }
+
   private fromState(): DirectReason {
     return this.state.failure ?? 'closed';
   }
@@ -367,6 +372,7 @@ export class DirectConnection {
     if (!r.ok) return r;
     try {
       await this.peer.setRemoteDescription({ type: 'answer', sdp: t.value.sdp });
+      if (this.ended()) return fail(this.fromState());
     } catch {
       this.step({ t: 'ice-failed' });
       return fail('ice-failed');

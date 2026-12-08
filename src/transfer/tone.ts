@@ -266,9 +266,12 @@ export function analyze(
   sampleRate: number,
   plan: TonePlan,
   frameSize = frameSizeFor(sampleRate),
-  hop = frameSize >> 1,
+  hop = Math.max(1, frameSize >> 1),
 ): (number | null)[] {
   const symbols: (number | null)[] = [];
+  // a frame under 2 samples or a hop under 1 never advances or classifies nothing
+  if (!Number.isInteger(frameSize) || frameSize < 2 || !Number.isInteger(hop) || hop < 1)
+    return symbols;
   for (let start = 0; start + frameSize <= samples.length; start += hop)
     symbols.push(classify(samples.subarray(start, start + frameSize), sampleRate, plan));
   return symbols;

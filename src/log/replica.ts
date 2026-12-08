@@ -13,6 +13,7 @@ import type {
   StoredRecord,
   VersionVector,
 } from './types.ts';
+import { pruneAnswer, recordKey, rejectedHere } from './protocol.ts';
 import { resolveLimits } from './limits.ts';
 import { DEFAULT_DEVICE_ID, type ParseOptions } from './parse.ts';
 import { indexOf } from './recordIndex.ts';
@@ -284,22 +285,15 @@ export function missingFor(replica: Replica, vector: VersionVector): Change[] {
   // a stand that is no object is no stand (a peer that holds nothing is not assumed)
   if (typeof vector !== 'object' || vector === null) return [];
   const servable = servableTo(replica, vector);
-  const missing = replica.log
-    .filter((c) => c.seq > seen(vector, c.device) && servable(c))
-    .sort(byDeviceThenSeq);
-  // An erased change of a record that is not deleted here (a rejected write) is not sent, nor is
-  // anything later of its author (peers would refuse it).
-  const stopped = new Set<string>();
-  const kept: Change[] = [];
-  for (const c of missing) {
-    if (stopped.has(c.device)) continue;
-    if (c.kind === 'redacted' && replica.collections[c.collection]?.[c.id]?.deleted !== true) {
-      stopped.add(c.device);
-      continue;
-    }
-    kept.push(c);
-  }
-  return kept;
+  // Same cuts as the session answer (`answerFor`): an erased change of a record that is not deleted
+  // here (a rejected write) is not sent, nor is anything later of its author, nor another device's
+  // change whose `knew` names something not sent (the receiver could not apply it). pruneAnswer
+  // reads list order, so the log order is kept for it and the result is sorted afterwards.
+  const missing = replica.log.filter((c) => c.seq > seen(vector, c.device));
+  const deleteKeys = new Set(missing.filter((c) => c.kind === 'delete').map(recordKey));
+  const rejected = rejectedHere(replica);
+  const kept = pruneAnswer(missing, false, deleteKeys, vector, (c) => !servable(c) || rejected(c));
+  return kept.sort(byDeviceThenSeq);
 }
 
 /**
