@@ -460,7 +460,7 @@ export class DirectConnection {
       (r) => {
         if (!r.ok) {
           if (r.reason === 'send-failed') this.sendFailure = 'send-failed';
-          else if (r.reason === 'closed' || r.reason === 'not-open') this.sendFailure = 'closed';
+          else if (r.reason === 'closed') this.sendFailure = 'closed';
         }
       },
       () => undefined,

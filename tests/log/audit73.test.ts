@@ -67,3 +67,21 @@ describe('writers and the vector limit', () => {
     expect(parseSnapshot).toBeTypeOf('function');
   });
 });
+
+describe('audit 76: storeReplica and the change count', () => {
+  it('answers too-large over the reader maxChanges, writes nothing', async () => {
+    const r5 = many(5);
+    let written = false;
+    const r = await storeReplica(
+      () => {
+        written = true;
+      },
+      r5,
+      { maxChanges: 4 },
+    );
+    expect(r).toMatchObject({ ok: false, reason: 'too-large' });
+    expect(written).toBe(false);
+    const ok = await storeReplica(() => undefined, r5, { maxChanges: 5 });
+    expect(ok.ok).toBe(true);
+  });
+});

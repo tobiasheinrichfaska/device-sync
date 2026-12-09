@@ -117,6 +117,8 @@ export function canInvite(role: string, forRole: string): boolean {
  * (after its restart); only the office and a device blocking itself may then block.
  */
 export function canBlock(role: string, targetRole: string | undefined, self: boolean): boolean {
+  if (!RELAY_ROLE.test(role)) return false;
+  if (targetRole !== undefined && !RELAY_ROLE.test(targetRole)) return false;
   if (self || role === 'buero') return true;
   return role.startsWith('lb:') && targetRole === role;
 }

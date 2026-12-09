@@ -304,11 +304,18 @@ export type StoreReplicaResult =
 export async function storeReplica(
   write: (text: string) => Promise<void> | void,
   replica: Replica,
-  options: { readonly maxChars?: number; readonly limits?: ParseOptions['limits'] } = {},
+  options: {
+    readonly maxChars?: number;
+    readonly maxChanges?: number;
+    readonly limits?: ParseOptions['limits'];
+  } = {},
 ): Promise<StoreReplicaResult> {
   let text: string;
   try {
     // The reader refuses a vector (or base) over `maxStandDevices` (`bad-vector`): never write one.
+    if (replica.log.length > (options.maxChanges ?? REPLICA_AT_REST.maxChanges)) {
+      return { ok: false, reason: 'too-large', chars: 0 };
+    }
     const cap = resolveLimits(options.limits).maxStandDevices;
     if (
       Object.keys(replica.vector).length > cap ||

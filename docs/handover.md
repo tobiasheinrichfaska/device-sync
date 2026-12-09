@@ -1,4 +1,4 @@
-# Handover for a new agent (2026-11-23)
+# Handover for a new agent (2026-12-09)
 
 This document lets a fresh session pick the work up. Read the project instructions file in the repository checkout first (layers, limitations, rules; it is not part of the npm package),
 then this file. Private details (names of the apps this package was extracted from, the audit of what
@@ -8,7 +8,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 ## 1. State
 
 - Work happens on a feature branch and goes in through a pull request (only the owner merges). CI
-  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 299 files, 2942 passed (1 skipped),
+  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 300 files, 2944 passed (1 skipped),
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.
@@ -70,6 +70,25 @@ directories above. The opt-in suites are not in CI.
 - Wire formats may still change freely until the first publication; flag every change in the report.
 
 ## 5. Backlog, in priority order
+
+0. **Audit loop (standing rule of the owner):** improvements end only after TWO consecutive full-coverage
+   audit rounds report no findings in all five packages (log, core/trust, post/sync, relay/push,
+   transfer/browser + integrator). The counter is 0: round 76 (the last one) still found items. Open from
+   round 76:
+   - `removalNotice` (`src/trust/removal.ts`) omits the target's own writes into entries of devices in the
+     proof chain and the newest write of any identity field even when its value is refused, so a removed
+     device can get `no-proof` although `computeTrust` lists it removed (repro: A enters T; T enters R;
+     A renames R; R removes T). Wanted: a seeded differential test that every device in `Trust.removed`
+     judges `selfRemoved: true` from its notice, keeping the bound (2100 junk renames must not make the
+     notice too-large).
+   - Timing-ratio tests in `tests/log/review.test.ts` and `tests/log/snapshot-review.test.ts` flaked once
+     under load: add warm-up and best-of-N without weakening the bound.
+   - Fixed at the end of the last session: `canBlock` checks role shapes, `drain()` no longer reports
+     `closed` on a healthy connection after a `not-open` send, `storeReplica` answers `too-large` over
+     `maxChanges`.
+     Method: a workflow of five read-only audit agents on a fresh clone, one fix agent per finding with a
+     test that fails without the fix, full suite, commit, next round. Agents can hit the API weekly limit
+     (HTTP 429); then work directly or wait.
 
 1. **Integration test of a whole lifecycle** with three devices on the reference relay: invitation,
    writing, review, removal, lock, group-key rotation, snapshot catch-up, mailbox carrier. Parts are tested
