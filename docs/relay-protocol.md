@@ -687,7 +687,7 @@ turns them into the blocked mark; `forget()` drops them; after a restart of the 
 at once or enrols again with a new proof.
 
 **Blocked.** A `gesperrt` answer to a request that carried this device's own current credential makes the
-client store a blocked mark in the credential store (it replaces the credentials) and call `onBlocked` once;
+client store a blocked mark in the credential store (it replaces the credentials) and call `onBlocked` once; the hook runs inside the call budget like every other awaited step, so a hook slower than `timeoutMs` makes that one call end with `timeout` (class `retry`) although the mark is stored: the next call answers the fatal `blocked-mark` at once;
 the same when the relay confirms that this device blocked itself. It never happens for a network failure, a
 timeout, another refusal, a `gesperrt` that answers an enrolment (no credential was sent) or an answer to a
 credential that is no longer the stored one. With the mark stored the client refuses to enrol (`blocked-mark`)

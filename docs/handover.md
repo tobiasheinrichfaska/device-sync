@@ -73,7 +73,7 @@ directories above. The opt-in suites are not in CI.
 
 0. **Audit loop (standing rule of the owner):** improvements end only after TWO consecutive full-coverage
    audit rounds report no findings in all five packages (log, core/trust, post/sync, relay/push,
-   transfer/browser + integrator). The counter is 0: rounds 76 to 91 each still found small items (all fixed, see CHANGELOG "audit 77" to "audit 91"). Open from
+   transfer/browser + integrator). The counter is 0: rounds 76 to 93 each still found small items (all fixed, see CHANGELOG "audit 77" to "audit 93"). Open from
    round 76:
    - Nothing open at the end of the last session: the `removalNotice` finding could not be reproduced (a real target holds its own writes), the notice now also carries the target's writes into other chain entries and the newest write per field even when refused (`tests/trust/audit77.test.ts`, 150 seeded schedules); the two timing tests got warm-up and best-of-three.
    - Fixed at the end of the last session: `canBlock` checks role shapes, `drain()` no longer reports
