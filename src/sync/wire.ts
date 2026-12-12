@@ -17,6 +17,7 @@ import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson } from '../core/secure.ts';
 import {
+  DEFAULT_DEVICE_ID,
   parseSnapshot,
   parseSyncMessage,
   parseVector,
@@ -200,7 +201,7 @@ function readPacketUnguarded(
   }
   if (hasMembers(raw, ['m', 'r', 's', 'behind'])) {
     if (!isSetName(raw.s) || !Array.isArray(raw.behind)) return undefined;
-    const ok = options.deviceId ?? ((id: string) => id.length > 0 && id.length <= 64);
+    const ok = options.deviceId ?? ((id: string) => DEFAULT_DEVICE_ID.test(id));
     const devices = raw.behind as unknown[];
     if (devices.length === 0 || devices.length > resolveLimits(options.limits).maxStandDevices) {
       return undefined;

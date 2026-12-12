@@ -735,6 +735,93 @@ function appliedErasures(
   }
 }
 
+/**
+ * Decides whether the erasure fixpoint (`appliedErasures`) must run again in a key-learning round
+ * of `settle`. Its outcome depends only on the candidates, on the accepted changes of the devices
+ * that can matter to them, and on the clock reach. Those devices are the candidates' authors, the
+ * devices their `knew` names, and (transitively through the `knew` of their accepted changes) the
+ * authors of accepted deletions of a candidate's record; a later accepted change of any other
+ * device, on another record, cannot change which erased changes apply. If a relevant change lies
+ * more than `MAX_CLOCK_JUMP` past the replica's clock (the clock reach could then depend on any
+ * change) the watch says "due" for every new change. Never says "not due" when the outcome could
+ * differ, so results equal those of running it every round.
+ */
+class ErasureWatch {
+  private seenAccepted = 0;
+  private newCandidates = true;
+  private hasRun = false;
+  private indexed = 0;
+  private readonly knewOf = new Map<DeviceId, Set<DeviceId>>();
+  private readonly clockOf = new Map<DeviceId, number>();
+  private readonly deletes = new Map<string, Change[]>();
+  private readonly records = new Set<string>();
+  private readonly authors = new Set<DeviceId>();
+
+  constructor(private readonly state: Replica) {}
+
+  /** A new erased change (or any candidate not seen before) forces a run. */
+  add(_: Change): void {
+    this.newCandidates = true;
+  }
+
+  ran(accepted: readonly Change[]): void {
+    this.seenAccepted = accepted.length;
+    this.newCandidates = false;
+    this.hasRun = true;
+  }
+
+  due(accepted: readonly Change[], candidates: readonly Change[]): boolean {
+    if (this.newCandidates || !this.hasRun) return true;
+    if (accepted.length === this.seenAccepted) return false;
+    for (; this.indexed < accepted.length; this.indexed += 1) {
+      const c = accepted[this.indexed] as Change;
+      let set = this.knewOf.get(c.device);
+      if (!set) this.knewOf.set(c.device, (set = new Set()));
+      for (const d of Object.keys(c.knew ?? {})) set.add(d);
+      this.clockOf.set(c.device, Math.max(this.clockOf.get(c.device) ?? 0, c.clock));
+      if (c.kind === 'delete') {
+        const key = recordKey(c);
+        const list = this.deletes.get(key);
+        if (list) list.push(c);
+        else this.deletes.set(key, [c]);
+      }
+    }
+    this.records.clear();
+    this.authors.clear();
+    const reachable = this.state.clock + MAX_CLOCK_JUMP;
+    const queue: DeviceId[] = [];
+    const take = (d: DeviceId): void => {
+      if (!this.authors.has(d)) {
+        this.authors.add(d);
+        queue.push(d);
+      }
+    };
+    for (const c of candidates) {
+      this.records.add(recordKey(c));
+      take(c.device);
+      for (const d of Object.keys(c.knew ?? {})) take(d);
+      if (c.clock > reachable) return true;
+    }
+    for (const key of this.records) {
+      for (const c of this.deletes.get(key) ?? []) {
+        take(c.device);
+        for (const d of Object.keys(c.knew ?? {})) take(d);
+        if (c.clock > reachable) return true;
+      }
+    }
+    for (let i = 0; i < queue.length; i += 1) {
+      const d = queue[i] as DeviceId;
+      if ((this.clockOf.get(d) ?? 0) > reachable) return true;
+      for (const k of this.knewOf.get(d) ?? []) take(k);
+    }
+    for (let i = this.seenAccepted; i < accepted.length; i += 1) {
+      const c = accepted[i] as Change;
+      if (this.authors.has(c.device) || this.records.has(recordKey(c))) return true;
+    }
+    return false;
+  }
+}
+
 const withoutText = ({ verdict, reason, detail }: Judged): Judgement =>
   reason ? { verdict, reason, ...(detail !== undefined ? { detail } : {}) } : { verdict };
 
@@ -1013,6 +1100,11 @@ export interface SettleOptions {
   readonly limits?: AdmitLimits;
   /** The sender said more is to come (`more`): an erased change without its deletion may be a cut, not a forgery. */
   readonly more?: boolean;
+  /**
+   * Runs the erasure fixpoint in every key-learning round, as the first version did (reference for
+   * the differential tests; the result is the same, only slower).
+   */
+  readonly everyRound?: boolean;
 }
 
 /**
@@ -1057,6 +1149,8 @@ export async function settle(
   // Every round that goes on decided at least one waiting change, so this many rounds are enough;
   // the bound only guarantees the loop ends whatever a key source does.
   const maxRounds = pending.length + erased.length + 3;
+  const watch = new ErasureWatch(state);
+  let erasedSeen = 0;
   for (let round = 0; round < maxRounds; round += 1) {
     const fresh = [...accepted.slice(merged), ...taken.filter((c) => !mergedTaken.has(c))];
     merged = accepted.length;
@@ -1133,13 +1227,20 @@ export async function settle(
       pending = pending.filter((c) => stillWaiting.has(c));
     }
     // What was taken stays taken: more verified changes only make a deletion more likely to apply.
+    // The fixpoint is a merge of everything accepted, so it runs only when what it depends on
+    // changed (`ErasureWatch`); a chain of key-learning rounds that accepts only unrelated changes
+    // costs no further merges.
+    for (const c of erased.slice(erasedSeen)) watch.add(c);
+    erasedSeen = erased.length;
     const candidates = [...taken, ...erased];
-    if (candidates.length > 0) {
+    if (candidates.length > 0 && (config.everyRound === true || watch.due(accepted, candidates))) {
       const applied = appliedErasures(state, accepted, candidates);
+      watch.ran(accepted);
       const now = candidates.filter((c) => applied.has(c));
       if (now.length > taken.length) progress = true;
       taken = now;
       erased = candidates.filter((c) => !applied.has(c));
+      erasedSeen = erased.length;
     }
     if (!progress) break;
   }

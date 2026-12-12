@@ -601,7 +601,11 @@ export function createDirect(
   const stun = o.stunUrls ?? [];
   if (stun.length > 4 || !stun.every((u) => typeof u === 'string' && STUN.test(u)))
     return fail('bad-stun');
-  const cfg: HandshakeConfig = { ...HANDSHAKE_DEFAULTS, ...o.handshake };
+  // A member given as `undefined` means "not given": it must not overwrite the default.
+  const given = Object.fromEntries(
+    Object.entries(o.handshake ?? {}).filter(([, v]) => v !== undefined),
+  );
+  const cfg: HandshakeConfig = { ...HANDSHAKE_DEFAULTS, ...given };
   const gatherWait = o.gatherWaitMs ?? defaultGatherWait(cfg.setupMs);
   if (
     handshakeConfigProblem(cfg) ||
