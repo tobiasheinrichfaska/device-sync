@@ -3,6 +3,7 @@
 // that is signed, the value of the header and a signer over a WebCrypto key pair live here. Nothing
 // reads a clock or a random number: the time is a parameter, and ECDSA draws its own nonce inside
 // WebCrypto, so two requests of one second are two different signatures (the relay takes each once).
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url } from '../core/encoding.ts';
 import { readBytes } from '../core/secure.ts';
 
@@ -78,7 +79,7 @@ export async function possessionValue(o: {
     if (!Number.isSafeInteger(t) || t < 1 || t > MAX_POSSESSION_SECONDS) return undefined;
     const text = possessionText(o.method, o.path, t, await bodyHash(o.body), o.certificate);
     const signature = await o.signer.sign(utf8.encode(text));
-    if (!(signature instanceof Uint8Array) || signature.length !== 64) return undefined;
+    if (!isUint8Array(signature) || signature.length !== 64) return undefined;
     return `${t}.${base64url(signature)}`;
   } catch {
     return undefined;

@@ -1,5 +1,6 @@
 // Web Push message encryption: RFC 8291 on top of the aes128gcm content coding of RFC 8188, exactly one
 // record. Pure apart from WebCrypto; the salt is a parameter. Never throws on bad input.
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url } from '../core/encoding.ts';
 import { isPoint } from '../core/keys.ts';
 import { concat, ecdh, importPoint, ownPoint, readBytes } from '../core/secure.ts';
@@ -84,19 +85,21 @@ export async function encryptPushMessage(
   p: PushEncryptParams,
 ): Promise<PushResult<Uint8Array, PushEncryptRefusal>> {
   try {
-    if (!(p.plaintext instanceof Uint8Array)) return fail('plaintext');
+    if (!isUint8Array(p.plaintext)) return fail('plaintext');
+    const plaintext = Uint8Array.from(p.plaintext);
     const padding = p.padding ?? 0;
     const recordSize = p.recordSize ?? PUSH_LIMITS.recordSizeMax;
     if (!isCount(padding, PUSH_LIMITS.recordSizeMax)) return fail('padding');
     if (!isCount(recordSize, PUSH_LIMITS.recordSizeMax) || recordSize < PUSH_LIMITS.recordSizeMin)
       return fail('record-size');
-    if (!(p.salt instanceof Uint8Array) || p.salt.length !== saltBytes) return fail('salt');
+    if (!isUint8Array(p.salt) || p.salt.length !== saltBytes) return fail('salt');
+    const salt = Uint8Array.from(p.salt);
     const auth = readBytes(p.authSecret, authBytes, authBytes);
     if (!auth) return fail('auth-secret');
     if (!isPoint(p.receiverPublic)) return fail('receiver-key');
     const receiverKey = await importPoint(p.receiverPublic);
     if (!receiverKey) return fail('receiver-key');
-    const recordLength = p.plaintext.length + 1 + padding + 16;
+    const recordLength = plaintext.length + 1 + padding + 16;
     // RFC 8291 section 4: the whole body (header + record) is at most 4096 octets
     if (recordLength > recordSize || headerBytes + recordLength > PUSH_LIMITS.recordSizeMax)
       return fail('too-long');
@@ -111,16 +114,16 @@ export async function encryptPushMessage(
     const senderPoint = readBytes(senderText, pointBytes, pointBytes) as Uint8Array;
     const receiverPoint = readBytes(p.receiverPublic, pointBytes, pointBytes) as Uint8Array;
     const secret = await ecdh(ephemeral.privateKey, receiverKey);
-    const { cek, nonce } = await deriveKeys(secret, receiverPoint, senderPoint, auth, p.salt);
+    const { cek, nonce } = await deriveKeys(secret, receiverPoint, senderPoint, auth, salt);
 
     const record = new Uint8Array(recordLength - 16);
-    record.set(p.plaintext, 0);
-    record[p.plaintext.length] = 2; // delimiter of the last (here: only) record; the padding stays zero
+    record.set(plaintext, 0);
+    record[plaintext.length] = 2; // delimiter of the last (here: only) record; the padding stays zero
     const sealed = new Uint8Array(
       await crypto.subtle.encrypt({ name: 'AES-GCM', iv: new Uint8Array(nonce) }, cek, record),
     );
     const header = new Uint8Array(headerBytes);
-    header.set(p.salt, 0);
+    header.set(salt, 0);
     new DataView(header.buffer).setUint32(saltBytes, recordSize);
     header[saltBytes + 4] = pointBytes;
     header.set(senderPoint, saltBytes + 5);
@@ -168,19 +171,20 @@ export async function decryptPushMessage(
   p: PushDecryptParams,
 ): Promise<PushResult<PushDecrypted, PushDecryptRefusal>> {
   try {
-    if (!(p.body instanceof Uint8Array)) return fail('body');
+    if (!isUint8Array(p.body)) return fail('body');
+    const body = Uint8Array.from(p.body);
     const auth = readBytes(p.authSecret, authBytes, authBytes);
     if (!auth) return fail('auth-secret');
     if (!isPoint(p.receiverPublic)) return fail('receiver-key');
-    if (p.body.length < headerBytes + recordOverhead) return fail('header');
-    const view = new DataView(p.body.buffer, p.body.byteOffset, p.body.byteLength);
+    if (body.length < headerBytes + recordOverhead) return fail('header');
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
     const recordSize = view.getUint32(saltBytes);
     if (recordSize < PUSH_LIMITS.recordSizeMin || recordSize > PUSH_LIMITS.recordSizeMax)
       return fail('record-size');
-    if (p.body[saltBytes + 4] !== pointBytes) return fail('key-id');
-    const sealed = p.body.subarray(headerBytes);
+    if (body[saltBytes + 4] !== pointBytes) return fail('key-id');
+    const sealed = body.subarray(headerBytes);
     if (sealed.length > recordSize) return fail('multiple-records');
-    const senderPoint = p.body.slice(saltBytes + 5, headerBytes);
+    const senderPoint = body.slice(saltBytes + 5, headerBytes);
     const senderKey = await importPoint(base64url(senderPoint));
     if (!senderKey) return fail('key-id');
     const receiverPoint = readBytes(p.receiverPublic, pointBytes, pointBytes) as Uint8Array;
@@ -190,7 +194,7 @@ export async function decryptPushMessage(
       receiverPoint,
       senderPoint,
       auth,
-      p.body.slice(0, saltBytes),
+      body.slice(0, saltBytes),
     );
     let record: Uint8Array;
     try {

@@ -5,6 +5,7 @@
 //
 // Frame (UTF-8 JSON, members in this order, one spelling):
 //   {"m":"<app>-frame:1","t":"part","id":"<16 hex>","i":<index>,"n":<count>,"d":"<base64url>"}
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url } from '../core/encoding.ts';
 import { hasDuplicateKeys } from '../core/json.ts';
 import { decodeUtf8, hasMembers, isPlain, parseJson, readBytes } from '../core/secure.ts';
@@ -115,8 +116,7 @@ export function splitPayload(
   const mark = frameMark(appId);
   if (mark === undefined) return { ok: false, reason: 'bad-app' };
   if (typeof id !== 'string' || !TRANSFER_ID.test(id)) return { ok: false, reason: 'bad-id' };
-  if (!(payload instanceof Uint8Array) || payload.length === 0)
-    return { ok: false, reason: 'empty' };
+  if (!isUint8Array(payload) || payload.length === 0) return { ok: false, reason: 'empty' };
   if (payload.length > limits.maxPayloadBytes) return { ok: false, reason: 'too-large' };
   const count = Math.ceil(payload.length / limits.partBytes);
   if (!(limits.partBytes >= 1) || count > limits.maxParts)
@@ -139,7 +139,7 @@ export function readFrame(
 ): Frame | undefined {
   const limits = resolveFramingLimits(limitsGiven);
   const mark = frameMark(appId);
-  if (mark === undefined || !(bytes instanceof Uint8Array)) return undefined;
+  if (mark === undefined || !isUint8Array(bytes)) return undefined;
   if (bytes.length === 0 || bytes.length > RELAY_LIMITS.maxContentBytes) return undefined;
   const text = decodeUtf8(bytes);
   if (text === undefined || !text.startsWith(`{"m":"${mark}","t":"part","id":"`)) return undefined;

@@ -258,7 +258,10 @@ gap of its own number). A deletion that is judged right but that `merge` holds b
 author's numbering, a `knew` it cannot reach, a clock jump) does not count: the erased change is
 `pending` (not taken, not forwarded), and the same when the deletion itself is `pending`;
 without any deletion in sight it is `false`, `redacted-without-deletion` (in a partial session, see
-below, it waits instead). Otherwise a forwarder could erase a signed write at a victim while the
+below, it waits instead). The key source (`keyFor`) is asked against that same replica, the verified erased
+changes that still wait for their deletion included (they have no content, so they only fill the numbering
+gap of their author and cannot introduce a key; otherwise an erased change B#1 waiting for the deletion C#1,
+with C's key coming from B#2 held behind B#1, would never resolve). Otherwise a forwarder could erase a signed write at a victim while the
 deletion is not applied there. In `readChanges` and `receiveJudged` the verdicts do not depend on
 the order of the batch, its piece structure, the order in which keys become known, or whether a
 verified change that `merge` holds back (a causal hold) is merged yet: the key source is asked

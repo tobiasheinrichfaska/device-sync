@@ -1,5 +1,6 @@
 // The ring request: exactly what `RelayClient.ring` takes (docs/relay-protocol.md, `klingeln`). Built from a
 // browser push subscription; the push is content-free (an encrypted empty message, optionally padded).
+import { isUint8Array } from '../core/bytes.ts';
 import { isPoint } from '../core/keys.ts';
 import { isPlain, readBytes } from '../core/secure.ts';
 import type { RingRequest } from '../relay/client.ts';
@@ -107,7 +108,7 @@ export function isRingRequest(r: unknown): r is RingRequest {
     q.ttl >= 0 &&
     q.ttl <= PUSH_LIMITS.ringTtlMax &&
     URGENCIES.includes(q.urgency as Urgency) &&
-    q.content instanceof Uint8Array &&
+    isUint8Array(q.content) &&
     q.content.length >= 1 &&
     q.content.length <= PUSH_LIMITS.ringContentMax
   );
@@ -137,9 +138,9 @@ export async function buildRingRequest(
     const room = PUSH_LIMITS.ringContentMax - PUSH_LIMITS.headerBytes - PUSH_LIMITS.recordOverhead;
     if (!Number.isSafeInteger(padding) || padding < 0 || padding > room) return fail('padding');
     if (typeof p.random !== 'function') return fail('random');
-    const salt = p.random(PUSH_LIMITS.saltBytes);
-    if (!(salt instanceof Uint8Array) || salt.length !== PUSH_LIMITS.saltBytes)
-      return fail('random');
+    const drawn: unknown = p.random(PUSH_LIMITS.saltBytes);
+    if (!isUint8Array(drawn) || drawn.length !== PUSH_LIMITS.saltBytes) return fail('random');
+    const salt = Uint8Array.from(drawn);
 
     const vapid = await buildVapid({
       endpoint: sub.value.endpoint,

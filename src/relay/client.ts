@@ -3,6 +3,7 @@
 // never exceptions; the client acts on the kind, never on the relay's text; the access never appears
 // in a result, an error or a log. Retries are bounded, with backoff, and only for kinds the protocol
 // calls retryable (and, for a request that is not safe to repeat, only where nothing was stored).
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url } from '../core/encoding.ts';
 import { awaitHook, numberFrom, swallowThenable } from '../core/hook.ts';
 import { kindOfToken, LOCAL_KINDS, type KindClass, type LocalKind } from './kinds.ts';
@@ -1759,7 +1760,7 @@ export class RelayClient {
     for (const r of recipients) {
       if (!r || typeof r.device !== 'string' || !RELAY_DEVICE_ID.test(r.device))
         return local('bad-argument');
-      if (!(r.content instanceof Uint8Array)) return local('bad-argument');
+      if (!isUint8Array(r.content)) return local('bad-argument');
       if (r.content.length < 1 || r.content.length > RELAY_LIMITS.maxContentBytes) {
         return local('bad-argument');
       }
@@ -1874,7 +1875,7 @@ export class RelayClient {
       r.ttl < 0 ||
       r.ttl > RELAY_LIMITS.ringTtlMax ||
       !URGENCIES.includes(r.urgency) ||
-      !(r.content instanceof Uint8Array) ||
+      !isUint8Array(r.content) ||
       r.content.length < 1 ||
       r.content.length > RELAY_LIMITS.ringContentMax
     ) {

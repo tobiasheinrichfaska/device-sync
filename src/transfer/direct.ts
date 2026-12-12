@@ -110,7 +110,12 @@ export interface DirectOptions {
   readonly sendTimeoutMs?: number;
 }
 
-const STUN = /^stuns?:[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/;
+const STUN = /^stuns?:[A-Za-z0-9.-]{1,253}(?::([0-9]{1,5}))?$/;
+const stunOk = (u: unknown): boolean => {
+  if (typeof u !== 'string') return false;
+  const m = STUN.exec(u);
+  return m !== null && (m[1] === undefined || Number(m[1]) <= 65535);
+};
 
 type Result<T> = TransferResult<T, DirectReason>;
 
@@ -572,7 +577,7 @@ export class DirectConnection {
       const report = await this.peer.getStats();
       const entries: Record<string, unknown>[] = [];
       report.forEach((e) => {
-        if (entries.length <= L.statsMax) entries.push(e);
+        if (entries.length < L.statsMax) entries.push(e);
       });
       return chosenPath(entries);
     } catch {
@@ -599,8 +604,7 @@ export function createDirect(
   if (o.role === 'caller' && !(typeof o.session === 'string' && /^[0-9a-f]{16}$/.test(o.session)))
     return fail('bad-session');
   const stun = o.stunUrls ?? [];
-  if (stun.length > 4 || !stun.every((u) => typeof u === 'string' && STUN.test(u)))
-    return fail('bad-stun');
+  if (stun.length > 4 || !stun.every(stunOk)) return fail('bad-stun');
   // A member given as `undefined` means "not given": it must not overwrite the default.
   const given = Object.fromEntries(
     Object.entries(o.handshake ?? {}).filter(([, v]) => v !== undefined),

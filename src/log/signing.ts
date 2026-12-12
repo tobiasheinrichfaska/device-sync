@@ -1166,9 +1166,14 @@ export async function settle(
       // device's own id: the derivation believes the own log without a signature check).
       // The verified changes that merge holds back (`carry`: a causal hold) belong to it too, so the
       // verdict does not depend on whether a change happens to be merged yet or held behind another.
-      const keyState = options.keys.selfVerifying
-        ? merge(upTo, [...carry, ...pending.filter((c) => c.device !== upTo.device)]).replica
-        : upTo;
+      // Verified erased changes that wait for their deletion fill the numbering gap of their author
+      // (an erased change has no content, so it cannot introduce a key): without them a key learned
+      // through a later change of the same author, or through the deletion's author, is never seen.
+      const keyState = merge(upTo, [
+        ...carry,
+        ...erased,
+        ...(options.keys.selfVerifying ? pending.filter((c) => c.device !== upTo.device) : []),
+      ]).replica;
       // Without a special-case hook only the key decides pending: look at each waiting author once.
       let ready: Set<DeviceId> | undefined;
       if (!options.special) {

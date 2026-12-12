@@ -4,6 +4,7 @@
 // a limited pace and repeated until its `until` (the invitation's end) or until the app says it arrived.
 // A small module the sync driver can call: pure state and decisions, one step that drops, and a reader for
 // the inviting device that picks the replies out of what it collected and limits them.
+import { isUint8Array } from '../core/bytes.ts';
 import { FORMAT_VERSION, marker } from '../core/index.ts';
 import { RELAY_DEVICE_ID } from './strict.ts';
 import type { CollectedMessage } from './readers.ts';
@@ -45,7 +46,7 @@ export function encodeInviteReply(appId: string, replyText: string): Uint8Array 
 /** The reply text of a message, or undefined: one spelling only, nothing else is a reply. Never throws. */
 export function readInviteReply(appId: string, bytes: Uint8Array): string | undefined {
   try {
-    if (!(bytes instanceof Uint8Array) || bytes.length > INVITE_REPLY_LIMITS.maxTextChars + 100) {
+    if (!isUint8Array(bytes) || bytes.length > INVITE_REPLY_LIMITS.maxTextChars + 100) {
       return undefined;
     }
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
