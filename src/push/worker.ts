@@ -27,16 +27,47 @@ export type WorkerRefusal = 'options' | 'texts' | 'language' | 'text' | 'fallbac
 const LANGUAGE = /^[a-z]{2,3}$/;
 const TAG = /^[A-Za-z0-9._-]{1,64}$/;
 const FORBIDDEN_IN_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+// No backslash (\x5c): a browser reads `/\host` as `//host`, another origin.
 const URL_FORM =
-  /^(?:https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:\/[\x21-\x22\x24-\x7e]*)?|\/(?!\/)[\x21-\x22\x24-\x7e]*)$/;
+  /^(?:https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:\/[\x21-\x22\x24-\x5b\x5d-\x7e]*)?|\/(?!\/)[\x21-\x22\x24-\x5b\x5d-\x7e]*)$/;
 
 /** Text for a notification: printable, no control, format, surrogate or line separator character. */
 const isText = (v: unknown, max: number): v is string =>
   typeof v === 'string' && v.length >= 1 && v.length <= max && !FORBIDDEN_IN_TEXT.test(v);
 
-/** `#` is excluded from URL_FORM (fragment), the rest is plain printable ASCII. */
+/** `#` (fragment) and the backslash are excluded from URL_FORM, the rest is plain printable ASCII. */
 const isUrl = (v: unknown): v is string =>
-  typeof v === 'string' && v.length <= PUSH_LIMITS.workerUrlMax && URL_FORM.test(v);
+  typeof v === 'string' &&
+  v.length <= PUSH_LIMITS.workerUrlMax &&
+  URL_FORM.test(v) &&
+  isNormalUrl(v);
+
+/**
+ * The worker resolves the URL with `new URL`: accept only a text the URL parser leaves unchanged, so an
+ * invalid host or port (`https://999.999.999.999`, `:99999`) and a path that is rewritten (`..`, `%2e%2e`,
+ * `/./`, a default port, an upper-case host) is refused here instead of meaning something else there.
+ */
+function isNormalUrl(v: string): boolean {
+  try {
+    if (v.startsWith('/')) {
+      const u = new URL(v, 'https://scope.invalid');
+      return u.origin === 'https://scope.invalid' && u.pathname + u.search === v;
+    }
+    const u = new URL(v);
+    // No empty host label (a trailing dot, `a..b`), as `vapidAudience` refuses it.
+    if (u.hostname.split('.').some((label) => label.length === 0)) return false;
+    if (u.port === '0') return false; // as `vapidAudience`
+    return (
+      u.protocol === 'https:' &&
+      u.username === '' &&
+      u.password === '' &&
+      u.hash === '' &&
+      (u.href === v || u.href === v + '/')
+    );
+  } catch {
+    return false;
+  }
+}
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' &&

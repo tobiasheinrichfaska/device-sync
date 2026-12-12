@@ -4,6 +4,7 @@
 // limits. Receiving starts the moment the channel exists (a message that arrives before anybody reads is
 // kept in a bounded inbox, never lost: a ping that came while the other side still read its statistics
 // was lost in an earlier implementation).
+import { isArrayBuffer, isUint8Array } from '../core/bytes.ts';
 import type { TimerLike } from '../browser/listener.ts';
 import { ChunkAssembler, chunkMessage, type ChunkReason } from './chunks.ts';
 import { chosenPath, candidatesOfSdp, type ChosenPath } from './direct-network.ts';
@@ -28,6 +29,17 @@ import {
 import { domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
 
+/** The default wait for candidates: 5 s, but always below the setup deadline so a short `setupMs` stays usable. */
+function defaultGatherWait(setupMs: number): number {
+  return Number.isFinite(setupMs) ? Math.min(5_000, Math.max(1, Math.floor(setupMs) - 1)) : 5_000;
+}
+
+/** A timer delay a runtime can honour: a number clamped to 1 ms up to 2^31-1 ms (`Infinity` is the maximum, `-Infinity` 1 ms); a non-number or NaN is `fallback`. */
+function timerDelay(n: unknown, fallback: number): number {
+  if (typeof n !== 'number' || Number.isNaN(n)) return fallback;
+  return Math.min(2_147_483_647, Math.max(1, n));
+}
+
 export interface EventTargetLike {
   addEventListener(type: string, listener: (event: unknown) => void): void;
   removeEventListener(type: string, listener: (event: unknown) => void): void;
@@ -39,12 +51,13 @@ export interface DataChannelLike extends EventTargetLike {
   binaryType: string;
   readonly bufferedAmount: number;
   bufferedAmountLowThreshold: number;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array<ArrayBuffer>): void;
   close(): void;
 }
 
 export interface DescriptionLike {
-  readonly type?: string;
+  /** The same words as `RTCSdpType`, so a real `RTCPeerConnection` fits `PeerLike` without a cast. */
+  readonly type?: 'offer' | 'answer' | 'pranswer' | 'rollback';
   readonly sdp?: string;
 }
 
@@ -97,7 +110,12 @@ export interface DirectOptions {
   readonly sendTimeoutMs?: number;
 }
 
-const STUN = /^stuns?:[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/;
+const STUN = /^stuns?:[A-Za-z0-9.-]{1,253}(?::([0-9]{1,5}))?$/;
+const stunOk = (u: unknown): boolean => {
+  if (typeof u !== 'string') return false;
+  const m = STUN.exec(u);
+  return m !== null && (m[1] === undefined || Number(m[1]) <= 65535);
+};
 
 type Result<T> = TransferResult<T, DirectReason>;
 
@@ -116,13 +134,21 @@ export class DirectConnection {
   private channel: DataChannelLike | undefined;
   private readonly assembler = new ChunkAssembler();
   private readonly inbox: Uint8Array[] = [];
+  private inboxBytes = 0;
   private readers: Reader[] = [];
   private openWaiters: Waiter[] = [];
   private deadlineHandle: unknown;
   private nextId = 0;
   private sendChain: Promise<unknown> = Promise.resolve();
+  /** The reason of the last queued send that failed because the connection did (reported once by `drain`). */
+  private sendFailure: 'closed' | 'send-failed' | undefined;
+  /** Waits of sends and `drain` on the one buffer: each wants it at or below its own target. */
+  private readonly bufferWaits: number[] = [];
+  private savedThreshold: number | undefined;
   private closedWhy: DirectClosed | undefined;
   private stepping = false;
+  /** Ends a running `gather` at once (its timer and listener); set while one is waiting. */
+  private stopGather: (() => void) | undefined;
 
   constructor(
     private readonly o: DirectOptions,
@@ -156,7 +182,12 @@ export class DirectConnection {
       const before = this.state.phase;
       const r = directStep(this.state, event, this.cfg);
       this.state = r.state;
-      if (r.refusal) return fail(r.refusal);
+      if (r.refusal) {
+        // A refused reading (`bad-time`) at a deadline tick must not leave the deadline unarmed: the
+        // timer that fired is spent, so arm it again and the next good reading goes on.
+        if (event.t === 'tick') this.afterChange();
+        return fail(r.refusal);
+      }
       if (this.state.phase !== before || event.t === 'tick') this.afterChange();
       return pass(null);
     } finally {
@@ -173,11 +204,10 @@ export class DirectConnection {
       return;
     }
     if (s.deadline !== undefined) {
-      const ms = Math.max(0, s.deadline - this.o.clock());
-      this.deadlineHandle = this.o.timers.set(
-        () => this.step({ t: 'tick', now: this.o.clock() }),
-        ms,
-      );
+      const clock = this.now();
+      // An unusable reading cannot say how long is left: look again in a second instead of spinning.
+      const ms = Number.isFinite(clock) ? timerDelay(s.deadline - clock, 1000) : 1000;
+      this.deadlineHandle = this.o.timers.set(() => this.step({ t: 'tick', now: this.now() }), ms);
     }
     if (s.phase === 'open') {
       const w = this.openWaiters;
@@ -194,6 +224,7 @@ export class DirectConnection {
         // closing twice or on a dead peer is fine
       }
     }
+    this.stopGather?.();
     const why: DirectReason = this.state.failure ?? 'closed';
     const w = this.openWaiters;
     this.openWaiters = [];
@@ -208,8 +239,14 @@ export class DirectConnection {
 
   /** Ends the connection on purpose (or because the other side broke the rules). */
   close(why: DirectClosed = 'cancelled'): void {
-    this.closedWhy ??= why;
+    // after a failure or an end the connection did not end "without a failure" any more: no reason then
+    if (this.state.phase !== 'failed' && this.state.phase !== 'closed') this.closedWhy ??= why;
     this.step({ t: 'cancel' });
+  }
+
+  /** True once the handshake failed or the connection was closed (read fresh after an await). */
+  private ended(): boolean {
+    return this.state.phase === 'failed' || this.state.phase === 'closed';
   }
 
   private fromState(): DirectReason {
@@ -223,7 +260,9 @@ export class DirectConnection {
     channel.addEventListener('message', (ev) => this.onMessage(ev));
     channel.addEventListener('open', () => this.channelOpened());
     channel.addEventListener('close', () => {
-      this.closedWhy ??= 'peer-closed';
+      // only a channel that closes while the connection is open is the peer leaving; before that
+      // the step below fails the connection (`channel-closed`), and after a failure or an end it is our own shutdown
+      if (this.state.phase === 'open') this.closedWhy ??= 'peer-closed';
       this.step({ t: 'channel-closed' });
     });
     this.channelOpened();
@@ -232,13 +271,13 @@ export class DirectConnection {
   /** A channel that opened before the handshake reached `connecting` is noticed when it does. */
   private channelOpened(): void {
     if (this.state.phase === 'connecting' && this.channel?.readyState === 'open')
-      this.step({ t: 'channel-open', now: this.o.clock() });
+      this.step({ t: 'channel-open', now: this.now() });
   }
 
   private onMessage(ev: unknown): void {
     const data = (ev as { data?: unknown } | null)?.data;
     let bytes: Uint8Array | undefined;
-    if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+    if (isArrayBuffer(data)) bytes = new Uint8Array(data);
     else if (ArrayBuffer.isView(data))
       bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     if (!bytes) return; // text messages are not part of this protocol
@@ -252,14 +291,22 @@ export class DirectConnection {
     if (reader) {
       this.o.timers.clear(reader.handle);
       reader.resolve(pass(r.value));
-    } else if (this.inbox.length >= L.inboxMax) this.close('overflow');
-    else this.inbox.push(r.value);
+    } else if (
+      this.inbox.length >= L.inboxMax ||
+      this.inboxBytes + r.value.length > L.inboxBytesMax
+    )
+      this.close('overflow');
+    else {
+      this.inbox.push(r.value);
+      this.inboxBytes += r.value.length;
+    }
   }
 
   private gather(): Promise<string> {
     return new Promise((resolve) => {
       let handle: unknown;
       const done = (): void => {
+        this.stopGather = undefined;
         this.o.timers.clear(handle);
         this.peer.removeEventListener('icegatheringstatechange', check);
         resolve(this.peer.localDescription?.sdp ?? '');
@@ -268,7 +315,11 @@ export class DirectConnection {
         if (this.peer.iceGatheringState === 'complete') done();
       };
       this.peer.addEventListener('icegatheringstatechange', check);
-      handle = this.o.timers.set(done, this.o.gatherWaitMs ?? 5_000);
+      handle = this.o.timers.set(
+        done,
+        timerDelay(this.o.gatherWaitMs, defaultGatherWait(this.cfg.setupMs)),
+      );
+      this.stopGather = done;
       check();
     });
   }
@@ -276,13 +327,17 @@ export class DirectConnection {
   /** Callee: starts waiting for an offer text (`offerMs`). Optional: `acceptOffer` starts by itself. */
   wait(): Result<null> {
     if (this.o.role !== 'callee') return fail('bad-state');
-    return this.step({ t: 'begin', now: this.o.clock() });
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
+    return this.step({ t: 'begin', now: this.now() });
   }
 
   /** Caller: the offer text to hand to the other device. */
   async makeOffer(): Promise<Result<string>> {
     if (this.o.role !== 'caller') return fail('bad-state');
-    const b = this.step({ t: 'begin', now: this.o.clock(), session: this.o.session as string });
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
+    const b = this.step({ t: 'begin', now: this.now(), session: this.o.session as string });
     if (!b.ok) return b;
     return this.describe('offer');
   }
@@ -290,10 +345,12 @@ export class DirectConnection {
   /** Callee: takes the offer text and makes the answer text. */
   async acceptOffer(text: string): Promise<Result<string>> {
     if (this.o.role !== 'callee') return fail('bad-state');
-    if (this.state.phase === 'idle') this.step({ t: 'begin', now: this.o.clock() });
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
+    if (this.state.phase === 'idle') this.step({ t: 'begin', now: this.now() });
     const t = readDirectText(this.o.appId, text);
     if (!t.ok) return t;
-    const r = this.step({ t: 'remote-text', now: this.o.clock(), text: t.value });
+    const r = this.step({ t: 'remote-text', now: this.now(), text: t.value });
     if (!r.ok) return r;
     // Listen before anything else happens: the caller may open the channel at once.
     this.peer.addEventListener('datachannel', (ev) => {
@@ -313,12 +370,15 @@ export class DirectConnection {
   /** Caller: takes the answer text and starts connecting. */
   async acceptAnswer(text: string): Promise<Result<null>> {
     if (this.o.role !== 'caller') return fail('bad-state');
+    if (this.state.phase === 'failed' || this.state.phase === 'closed')
+      return fail(this.fromState());
     const t = readDirectText(this.o.appId, text);
     if (!t.ok) return t;
-    const r = this.step({ t: 'remote-text', now: this.o.clock(), text: t.value });
+    const r = this.step({ t: 'remote-text', now: this.now(), text: t.value });
     if (!r.ok) return r;
     try {
       await this.peer.setRemoteDescription({ type: 'answer', sdp: t.value.sdp });
+      if (this.ended()) return fail(this.fromState());
     } catch {
       this.step({ t: 'ice-failed' });
       return fail('ice-failed');
@@ -361,7 +421,7 @@ export class DirectConnection {
       this.step({ t: 'setup-failed' });
       return text;
     }
-    this.step({ t: 'local-text', now: this.o.clock() });
+    this.step({ t: 'local-text', now: this.now() });
     this.channelOpened();
     return text;
   }
@@ -377,23 +437,39 @@ export class DirectConnection {
   /** The next message; waits up to `ms`. Messages that came earlier wait in the inbox. */
   receive(ms: number): Promise<Result<Uint8Array>> {
     const ready = this.inbox.shift();
-    if (ready) return Promise.resolve(pass(ready));
+    if (ready) {
+      this.inboxBytes -= ready.length;
+      return Promise.resolve(pass(ready));
+    }
     if (this.state.phase === 'failed' || this.state.phase === 'closed')
       return Promise.resolve(fail('closed'));
     return new Promise((resolve) => {
       const reader: Reader = { resolve, handle: undefined };
-      reader.handle = this.o.timers.set(() => {
-        this.readers = this.readers.filter((r) => r !== reader);
-        resolve(fail('timeout'));
-      }, ms);
+      reader.handle = this.o.timers.set(
+        () => {
+          this.readers = this.readers.filter((r) => r !== reader);
+          resolve(fail('timeout'));
+        },
+        timerDelay(ms, 1000),
+      );
       this.readers.push(reader);
     });
   }
 
   /** Sends one message (up to `messageBytesMax`), chunked; sends are queued, never interleaved. */
   send(message: Uint8Array): Promise<Result<null>> {
-    const run = this.sendChain.then(() => this.sendNow(message));
-    this.sendChain = run.catch(() => undefined);
+    // copy now: the caller may reuse its buffer as soon as `send` returns
+    const copy = isUint8Array(message) ? new Uint8Array(message) : message;
+    const run = this.sendChain.then(() => this.sendNow(copy));
+    this.sendChain = run.then(
+      (r) => {
+        if (!r.ok) {
+          if (r.reason === 'send-failed') this.sendFailure = 'send-failed';
+          else if (r.reason === 'closed') this.sendFailure = 'closed';
+        }
+      },
+      () => undefined,
+    );
     return run;
   }
 
@@ -419,31 +495,79 @@ export class DirectConnection {
     return pass(null);
   }
 
-  private below(ch: DataChannelLike, threshold: number): Promise<Result<null>> {
+  /** The clock, or NaN when it throws (the handshake refuses an unusable reading as `bad-time`). */
+  private now(): number {
+    try {
+      return this.o.clock();
+    } catch {
+      return Number.NaN;
+    }
+  }
+
+  /**
+   * Waits until `ch.bufferedAmount` is at or below `target`. Waits share the one threshold of the channel:
+   * it is kept at the lowest target waited for, and every wake-up (the low event, or a poll a second
+   * later in case an event was missed) re-reads the buffer, so a later waiter cannot strand an earlier one.
+   */
+  private below(ch: DataChannelLike, target: number): Promise<Result<null>> {
     return new Promise((resolve) => {
       let handle: unknown;
+      let poll: unknown;
+      let over = false;
+      const applyThreshold = (): void => {
+        if (this.bufferWaits.length === 0) {
+          if (this.savedThreshold !== undefined)
+            ch.bufferedAmountLowThreshold = this.savedThreshold;
+          this.savedThreshold = undefined;
+          return;
+        }
+        this.savedThreshold ??= ch.bufferedAmountLowThreshold;
+        ch.bufferedAmountLowThreshold = Math.min(...this.bufferWaits);
+      };
       const finish = (r: Result<null>): void => {
-        this.o.timers.clear(handle);
-        ch.removeEventListener('bufferedamountlow', low);
+        if (over) return;
+        over = true;
+        if (handle !== undefined) this.o.timers.clear(handle);
+        if (poll !== undefined) this.o.timers.clear(poll);
+        ch.removeEventListener('bufferedamountlow', check);
         ch.removeEventListener('close', gone);
+        const at = this.bufferWaits.indexOf(target);
+        if (at >= 0) this.bufferWaits.splice(at, 1);
+        applyThreshold();
         resolve(r);
       };
-      const low = (): void => finish(pass(null));
+      const check = (): void => {
+        if (over) return;
+        if (ch.bufferedAmount <= target) finish(pass(null));
+        else {
+          if (poll !== undefined) this.o.timers.clear(poll);
+          poll = this.o.timers.set(check, 1000);
+        }
+      };
       const gone = (): void => finish(fail('closed'));
-      ch.bufferedAmountLowThreshold = threshold;
-      ch.addEventListener('bufferedamountlow', low);
+      this.bufferWaits.push(target);
+      applyThreshold();
+      ch.addEventListener('bufferedamountlow', check);
       ch.addEventListener('close', gone);
       handle = this.o.timers.set(
         () => finish(fail('send-timeout')),
-        this.o.sendTimeoutMs ?? 60_000,
+        timerDelay(this.o.sendTimeoutMs, 60_000),
       );
+      check();
     });
   }
 
-  /** Resolves once everything sent has left the device: closing earlier drops what still waits. */
+  /** Resolves once queued sends are done and everything sent has left the device: closing earlier drops what still waits. */
   async drain(): Promise<Result<null>> {
+    const queued = this.sendChain;
+    await queued;
+    const failed = this.sendFailure;
+    this.sendFailure = undefined;
+    if (failed) return fail(failed);
     const ch = this.channel;
-    if (!ch || ch.readyState !== 'open' || ch.bufferedAmount === 0) return pass(null);
+    // a channel that is not open keeps what it did not send: that data is lost, not delivered
+    if (ch && ch.readyState !== 'open') return ch.bufferedAmount > 0 ? fail('closed') : pass(null);
+    if (!ch || ch.bufferedAmount === 0) return pass(null);
     return this.below(ch, 0);
   }
 
@@ -453,7 +577,7 @@ export class DirectConnection {
       const report = await this.peer.getStats();
       const entries: Record<string, unknown>[] = [];
       report.forEach((e) => {
-        if (entries.length <= L.statsMax) entries.push(e);
+        if (entries.length < L.statsMax) entries.push(e);
       });
       return chosenPath(entries);
     } catch {
@@ -480,10 +604,13 @@ export function createDirect(
   if (o.role === 'caller' && !(typeof o.session === 'string' && /^[0-9a-f]{16}$/.test(o.session)))
     return fail('bad-session');
   const stun = o.stunUrls ?? [];
-  if (stun.length > 4 || !stun.every((u) => typeof u === 'string' && STUN.test(u)))
-    return fail('bad-stun');
-  const cfg: HandshakeConfig = { ...HANDSHAKE_DEFAULTS, ...o.handshake };
-  const gatherWait = o.gatherWaitMs ?? 5_000;
+  if (stun.length > 4 || !stun.every(stunOk)) return fail('bad-stun');
+  // A member given as `undefined` means "not given": it must not overwrite the default.
+  const given = Object.fromEntries(
+    Object.entries(o.handshake ?? {}).filter(([, v]) => v !== undefined),
+  );
+  const cfg: HandshakeConfig = { ...HANDSHAKE_DEFAULTS, ...given };
+  const gatherWait = o.gatherWaitMs ?? defaultGatherWait(cfg.setupMs);
   if (
     handshakeConfigProblem(cfg) ||
     !Number.isInteger(gatherWait) ||

@@ -1,6 +1,7 @@
 // Runs the committed session and file vectors (tests/vectors/session.json, file.json) against the
 // code AND against an independent derivation written from docs/wire-format.md with node:crypto only.
 // The vectors are meant for other implementations too. All keys in them are throw-away keys.
+import { forgetUsedEphemerals } from '../src/core/ephemerals.ts';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -163,6 +164,7 @@ describe('vectors: the session', () => {
   });
 
   async function open(s: typeof a, peer: typeof b): Promise<EncryptedSession> {
+    forgetUsedEphemerals();
     const r = await openSession({
       appId: session.appId,
       own: { device: s.device, agreement: await pairFromJwk(s.staticPriv) },

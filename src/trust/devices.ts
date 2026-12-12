@@ -2,6 +2,7 @@ import { importPublicKey } from '../core/index.ts';
 import {
   findRecord,
   isHidden,
+  resolveLimits,
   visibleRecords,
   write,
   type DeviceId,
@@ -9,6 +10,7 @@ import {
   type Origin,
   type Replica,
 } from '../log/index.ts';
+import { checkFields } from '../log/validate.ts';
 import { DEVICE_COLLECTION, deriveAsync, deriveSync, entryIndex } from './derive.ts';
 import { resolveValidators } from './ids.ts';
 import type {
@@ -40,6 +42,7 @@ export const deviceNeverErase = (collection: string = DEVICE_COLLECTION): readon
 export type DeviceError =
   | 'bad-id'
   | 'bad-name'
+  | 'bad-keys'
   | 'bad-role'
   | 'bad-relay-id'
   | 'bad-value'
@@ -48,6 +51,7 @@ export type DeviceError =
   | 'other-keys'
   | 'removed'
   | 'not-entered'
+  | 'self'
   | 'write-refused';
 
 export type DeviceResult =
@@ -65,6 +69,23 @@ function put(
 ): DeviceResult {
   const out = write(replica, collectionOf(o), device, fields, origin);
   return out.ok ? { ok: true, replica: out.replica } : { ok: false, reason: 'write-refused' };
+}
+
+/** Why an introduction was refused: `bad-id`, `bad-name`, else the keys (`bad-keys`: not points, or equal). */
+function introductionFault(
+  who: Introduction,
+  valid: ReturnType<typeof resolveValidators>,
+): DeviceError {
+  const raw = who as unknown;
+  if (typeof raw !== 'object' || raw === null) return 'bad-id';
+  const { device, name } = raw as { device?: unknown; name?: unknown };
+  try {
+    if (typeof device !== 'string' || !valid.deviceId(device)) return 'bad-id';
+    if (typeof name !== 'string' || !valid.name(name)) return 'bad-name';
+  } catch {
+    return 'bad-id';
+  }
+  return 'bad-keys';
 }
 
 /**
@@ -86,14 +107,26 @@ export function addDevice(
 ): DeviceResult {
   const valid = resolveValidators(o.valid);
   if (!parseIntroduction(who, valid)) {
-    return { ok: false, reason: valid.deviceId(who.device) ? 'bad-name' : 'bad-id' };
+    return { ok: false, reason: introductionFault(who, valid) };
   }
+  // Whatever the app's predicates allow, the log must take the texts (no lone surrogate, within the
+  // text limit): refuse them here with their own codes instead of an opaque `write-refused`.
+  if (!checkFields({ name: who.name }, resolveLimits()).ok)
+    return { ok: false, reason: 'bad-name' };
   if (role !== undefined && !valid.role(role)) return { ok: false, reason: 'bad-role' };
+  if (role !== undefined && !checkFields({ role }, resolveLimits()).ok) {
+    return { ok: false, reason: 'bad-role' };
+  }
   const isPrivate = extra.private === true;
   if (isPrivate && role !== undefined && !valid.privateRoles(role)) {
     return { ok: false, reason: 'private-role' };
   }
   if (extra.relayId !== undefined && !valid.relayId(extra.relayId)) {
+    return { ok: false, reason: 'bad-relay-id' };
+  }
+  // Whatever the app's predicate allows, the log must take the value (no lone surrogate, within the
+  // text limit): refuse it here with its own code instead of an opaque `write-refused`.
+  if (extra.relayId !== undefined && !checkFields({ relayId: extra.relayId }, resolveLimits()).ok) {
     return { ok: false, reason: 'bad-relay-id' };
   }
   const old = findRecord(replica, collectionOf(o), who.device);
@@ -105,7 +138,22 @@ export function addDevice(
   let stands: Record<string, unknown> | undefined;
   if (who.device === replica.device) {
     const raw = (field: string): unknown => old?.fields[field]?.value;
-    if (raw('removed') === true) return { ok: false, reason: 'removed' };
+    // Removed as the derivation decides (audit 75): a `removed: true` written into this entry by a
+    // device the derivation places (a member of `checkable`: vouched for, removed or not) counts only
+    // when the derivation counts it (`selfRemoved`), so a plain member cannot lock this device out of
+    // its own entry. A `removed: true` by a writer the derivation cannot place (for example while
+    // `direct` names nobody) still refuses, failing safe as before.
+    const derived = deriveSync(replica, o.direct ?? [], o);
+    if (derived.trust.selfRemoved) return { ok: false, reason: 'removed' };
+    const claims = entryIndex(replica, collectionOf(o)).targets.get(who.device)?.get('removed');
+    if (
+      claims?.some(
+        (w) =>
+          w.value === true && w.device !== who.device && !derived.trust.checkableById.has(w.device),
+      )
+    ) {
+      return { ok: false, reason: 'removed' };
+    }
     if (raw('sig') !== undefined) {
       stands = Object.fromEntries(
         ['name', 'sig', 'dh', 'role', 'relayId', 'private'].map((f) => [f, raw(f)]),
@@ -158,6 +206,7 @@ export function renameDevice(
   if (typeof name !== 'string' || name !== name.trim() || !resolveValidators(o.valid).name(name)) {
     return { ok: false, reason: 'bad-name' };
   }
+  if (!checkFields({ name }, resolveLimits()).ok) return { ok: false, reason: 'bad-name' };
   const old = findRecord(replica, collectionOf(o), device);
   if (!old || old.deleted || isHidden(old)) return { ok: false, reason: 'not-entered' };
   if (ownWord(replica, old, 'name') === name) return { ok: true, replica };
@@ -193,7 +242,14 @@ export function setDevicePrivate(
  * the app stops exchanging with it, restricts it with `mayWrite`, treats what it wrote as untrusted
  * (`deviceStatus`) and rotates its group keys. Writes `removed: true`. Nothing is written when this
  * device's own word is already "removed" (what the device itself or a non-voucher wrote into the
- * entry counts for nothing, so it does not make the removal unnecessary).
+ * entry counts for nothing, so it does not make the removal unnecessary). A device id with no entry
+ * in this replica (or one finally deleted) answers `not-entered` (never a silent ok: a removal ordered before the entry
+ * arrived would be lost; the app repeats it once the entry is here). A device cannot remove ITSELF:
+ * the derivation ignores a write of a device into its own entry, so the call would be a silent no-op;
+ * it answers `self`. A HIDDEN (soft-deleted) entry is removed like any other (`removed: true` is written
+ * and the entry stays hidden): the derivation ignores hiding, so refusing here would let a hidden entry
+ * block the removal of a device that is still trusted. `renameDevice` and `setDevicePrivate` still answer
+ * `not-entered` for a hidden entry.
  */
 export function removeDevice(
   replica: Replica,
@@ -201,8 +257,11 @@ export function removeDevice(
   device: string,
   origin: Origin,
 ): DeviceResult {
+  if (device === replica.device) return { ok: false, reason: 'self' };
   const old = findRecord(replica, collectionOf(o), device);
-  if (!old || old.deleted) return { ok: true, replica };
+  // A hidden (soft-deleted) entry is still an entry the derivation trusts (hiding ends nothing), so the
+  // removal is written into it all the same; the entry stays hidden. Only a final deletion refuses.
+  if (!old || old.deleted) return { ok: false, reason: 'not-entered' };
   const mine = entryIndex(replica, collectionOf(o))
     .targets.get(device)
     ?.get('removed')

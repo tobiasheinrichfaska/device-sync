@@ -5,9 +5,10 @@
 // Inside, the AUTHOR signs app, sender, channel, day and content, so a carrier cannot relabel it.
 // Wire details and what is and is not hidden: docs/wire-format.md, "Envelope".
 import { base64url, sha256Text } from './encoding.ts';
+import { isUint8Array } from './bytes.ts';
 import { isDay } from './day.ts';
 import { importPublicKey } from './keys.ts';
-import { FORMAT_VERSION, marker } from './markers.ts';
+import { marker } from './markers.ts';
 import { signText, verifyText } from './signature.ts';
 import {
   TAG_BYTES,
@@ -25,6 +26,13 @@ import {
   readBytes,
   sha256,
 } from './secure.ts';
+
+/**
+ * The version of the envelope's own markers (envelope, id, header, slot, commitment, signature). It
+ * is 3 since the key commitment `kc`; the other formats of the package stay at their own version.
+ */
+export const ENVELOPE_VERSION = 3;
+const V = ENVELOPE_VERSION;
 
 const utf8 = new TextEncoder();
 const AGREEMENT = { name: 'ECDH', namedCurve: 'P-256' } as const;
@@ -75,24 +83,44 @@ export interface Envelope {
 
 // Envelopes made by `sealEnvelope` or read by `readEnvelope` are frozen and remembered here, so
 // the mailbox need not read an envelope it already read (a hand-made object is read again).
-// The app id is remembered with it: an envelope of another app is never "known".
-const known = new WeakMap<object, string>();
+// The app id is remembered with it: an envelope of another app is never "known". So are its size and
+// its number of fan slots: it was read under SOME limits, and a mailbox with tighter ones must not
+// take it on trust.
+const known = new WeakMap<
+  object,
+  { readonly appId: string; readonly size: number; readonly fans: number }
+>();
 
-function make(appId: string, id: string, day: string, text: string): Envelope {
+function make(appId: string, id: string, day: string, text: string, fans: number): Envelope {
   const envelope = Object.freeze({ id, day, text });
-  known.set(envelope, appId);
+  known.set(envelope, { appId, size: text.length, fans });
   return envelope;
 }
 
-/** True for an envelope of this app that this module made or read itself (not for a look-alike). */
-export const isKnownEnvelope = (value: unknown, appId: string): value is Envelope =>
-  typeof value === 'object' && value !== null && known.get(value) === appId;
+/**
+ * True for an envelope of this app that this module made or read itself (not for a look-alike) and,
+ * when `limits` are given, that is within them (it may have been read under larger ones).
+ */
+export function isKnownEnvelope(
+  value: unknown,
+  appId: string,
+  limits?: Partial<EnvelopeLimits>,
+): value is Envelope {
+  if (typeof value !== 'object' || value === null) return false;
+  const entry = known.get(value);
+  if (entry?.appId !== appId) return false;
+  if (!limits) return true;
+  const lim = resolveEnvelopeLimits(limits);
+  return entry.size <= lim.maxEnvelopeBytes && entry.fans <= lim.maxFans;
+}
 
 /** The members of an envelope as they sit on the wire (the id is computed from them). */
 export interface EnvelopeParts {
   readonly day: string;
   readonly eph: string;
   readonly iv: string;
+  /** Key commitment: SHA-256 over the commitment text and the content key (32 bytes). */
+  readonly kc: string;
   readonly ct: string;
   readonly k: readonly string[];
 }
@@ -102,16 +130,16 @@ export interface EnvelopeParts {
  * characters). A changed copy cannot pass under the id of the real envelope.
  */
 export function envelopeId(appId: string, parts: EnvelopeParts): string {
-  const text = `${marker(appId, 'envid', FORMAT_VERSION)}|${field(parts.day)}|${field(
+  const text = `${marker(appId, 'envid', V)}|${field(parts.day)}|${field(
     parts.eph,
-  )}|${field(parts.iv)}|${field(parts.ct)}|${parts.k.length}|${parts.k.map(field).join('|')}`;
+  )}|${field(parts.iv)}|${field(parts.kc)}|${field(parts.ct)}|${parts.k.length}|${parts.k.map(field).join('|')}`;
   return base64url(sha256Text(text).slice(0, ID_BYTES));
 }
 
 const envelopeText = (appId: string, id: string, p: EnvelopeParts): string =>
-  `{"m":"${marker(appId, 'envelope', FORMAT_VERSION)}","id":"${id}","day":"${p.day}","eph":"${
+  `{"m":"${marker(appId, 'envelope', V)}","id":"${id}","day":"${p.day}","eph":"${
     p.eph
-  }","iv":"${p.iv}","ct":"${p.ct}","k":[${p.k.map((slot) => `"${slot}"`).join(',')}]}`;
+  }","iv":"${p.iv}","kc":"${p.kc}","ct":"${p.ct}","k":[${p.k.map((slot) => `"${slot}"`).join(',')}]}`;
 
 /**
  * An envelope from its parts (the id is computed). Lower level than `sealEnvelope`: nothing is
@@ -139,14 +167,15 @@ export function envelopeFromValue(
   raw: unknown,
   limits?: Partial<EnvelopeLimits>,
 ): Envelope | undefined {
-  const m = marker(appId, 'envelope', FORMAT_VERSION);
+  const m = marker(appId, 'envelope', V);
   const lim = resolveEnvelopeLimits(limits);
-  if (!isPlain(raw) || !hasMembers(raw, ['m', 'id', 'day', 'eph', 'iv', 'ct', 'k'])) {
+  if (!isPlain(raw) || !hasMembers(raw, ['m', 'id', 'day', 'eph', 'iv', 'kc', 'ct', 'k'])) {
     return undefined;
   }
-  const { id, day, eph, iv, ct, k } = raw;
+  const { id, day, eph, iv, kc, ct, k } = raw;
   if (raw.m !== m || typeof id !== 'string' || !readBytes(id, ID_BYTES, ID_BYTES)) return undefined;
   if (!isDay(day) || typeof eph !== 'string' || typeof iv !== 'string') return undefined;
+  if (typeof kc !== 'string' || !readBytes(kc, KEY_BYTES, KEY_BYTES)) return undefined;
   if (typeof ct !== 'string' || readBytes(eph, 65, 65)?.[0] !== 4) return undefined;
   if (!readBytes(iv, IV_BYTES, IV_BYTES) || !readBytes(ct, TAG_BYTES, payloadCeiling(lim))) {
     return undefined;
@@ -158,10 +187,10 @@ export function envelopeFromValue(
     if (typeof slot !== 'string' || !readBytes(slot, SLOT_BYTES, SLOT_BYTES)) return undefined;
     slots.push(slot);
   }
-  const parts: EnvelopeParts = { day, eph, iv, ct, k: slots };
+  const parts: EnvelopeParts = { day, eph, iv, kc, ct, k: slots };
   if (envelopeId(appId, parts) !== id) return undefined;
   const text = envelopeText(appId, id, parts);
-  return text.length > lim.maxEnvelopeBytes ? undefined : make(appId, id, day, text);
+  return text.length > lim.maxEnvelopeBytes ? undefined : make(appId, id, day, text, slots.length);
 }
 
 /** An envelope from its wire text: exactly one spelling, bounded before parsing. Else undefined. */
@@ -172,7 +201,7 @@ export function readEnvelope(
 ): Envelope | undefined {
   const lim = resolveEnvelopeLimits(limits);
   if (typeof text !== 'string' || text.length > lim.maxEnvelopeBytes) return undefined;
-  if (!text.startsWith(`{"m":"${marker(appId, 'envelope', FORMAT_VERSION)}","id":"`)) {
+  if (!text.startsWith(`{"m":"${marker(appId, 'envelope', V)}","id":"`)) {
     return undefined;
   }
   const envelope = envelopeFromValue(appId, parseJson(text), lim);
@@ -181,7 +210,40 @@ export function readEnvelope(
 
 /** The members every key and the content tag are bound to: app, day and the ephemeral key. */
 const headerText = (appId: string, day: string, eph: string): string =>
-  `${marker(appId, 'envelope', FORMAT_VERSION)}|header|${field(day)}|${field(eph)}`;
+  `${marker(appId, 'envelope', V)}|header|${field(day)}|${field(eph)}`;
+
+/**
+ * What the content is bound to besides the header: the whole slot list, in wire order (count and each
+ * slot, length-prefixed), hashed. The content's AAD is the header, `|` and this digest, so overwriting,
+ * adding, removing or reordering ANY slot makes the content `damaged` for every reader, also the ones whose
+ * own slot is untouched: a carrier without keys cannot mint valid copies under new ids.
+ */
+function contentAad(
+  appId: string,
+  header: string,
+  slots: readonly string[],
+): Uint8Array<ArrayBuffer> {
+  const digest = base64url(
+    sha256Text(
+      `${marker(appId, 'envelope', V)}|slots|${slots.length}|${slots.map(field).join('|')}`,
+    ),
+  );
+  return utf8.encode(`${header}|${digest}`);
+}
+
+/**
+ * The key commitment: SHA-256 over `<appId>-envelope:3|commit|` + the header text + `|` + the 32 raw
+ * bytes of the content key. AES-GCM does not commit to its key (one ciphertext can open under two
+ * keys), so every reader checks this value against the key its slot gave it before it decrypts: all
+ * readers then use the one key the author committed to and get the same bytes.
+ */
+async function commitment(appId: string, header: string, contentKey: Uint8Array): Promise<string> {
+  const prefix = utf8.encode(`${marker(appId, 'envelope', V)}|commit|${header}|`);
+  const all = new Uint8Array(prefix.length + contentKey.length);
+  all.set(prefix, 0);
+  all.set(contentKey, prefix.length);
+  return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', all)));
+}
 
 async function slotKey(
   appId: string,
@@ -189,11 +251,7 @@ async function slotKey(
   header: string,
   dh: string,
 ): Promise<CryptoKey> {
-  return aesKey(
-    secret,
-    await sha256(header),
-    `${marker(appId, 'envelope', FORMAT_VERSION)}|slot|${field(dh)}`,
-  );
+  return aesKey(secret, await sha256(header), `${marker(appId, 'envelope', V)}|slot|${field(dh)}`);
 }
 
 /** What the author signs: app, sender, channel, day and the content, every field length-prefixed. */
@@ -204,9 +262,7 @@ const signedText = (
   day: string,
   body: string,
 ): string =>
-  `${marker(appId, 'envsig', FORMAT_VERSION)}|${field(from)}|${field(channel)}|${field(day)}|${field(
-    body,
-  )}`;
+  `${marker(appId, 'envsig', V)}|${field(from)}|${field(channel)}|${field(day)}|${field(body)}`;
 
 const innerText = (from: string, channel: string, sig: string, body: string): string =>
   `{"from":${JSON.stringify(from)},"channel":${JSON.stringify(channel)},"sig":"${sig}","body":"${body}"}`;
@@ -262,21 +318,33 @@ export type EnvelopeSealed =
   | { readonly ok: false; readonly reason: EnvelopeSealRefusal };
 
 /**
- * Seals `body` for the recipients. A recipient listed twice is one reader; the fan is padded with
+ * Seals `body` for the recipients. A recipient listed twice is one reader (one slot), but the list as passed,
+ * repeats included, may not be longer than `maxFans` (`too-many-recipients`); the fan is padded with
  * random slots to a multiple of 8 and shuffled. Refusals are codes; nothing is changed by a refusal.
  */
 export async function sealEnvelope(params: EnvelopeSealParams): Promise<EnvelopeSealed> {
   const { appId, author, recipients, channel, day, body, random } = params;
-  marker(appId, 'envelope', FORMAT_VERSION);
+  marker(appId, 'envelope', V);
   const lim = resolveEnvelopeLimits(params.limits);
   const refuse = (reason: EnvelopeSealRefusal): EnvelopeSealed => ({ ok: false, reason });
   if (!isPlain(author) || !isDeviceText(author.device)) return refuse('bad-author');
-  if (typeof author.signing !== 'object' || author.signing === null) return refuse('bad-author');
+  const signing = author.signing as CryptoKey | null | undefined;
+  if (
+    typeof signing !== 'object' ||
+    signing === null ||
+    signing.type !== 'private' ||
+    signing.algorithm?.name !== 'ECDSA' ||
+    (signing.algorithm as { namedCurve?: unknown }).namedCurve !== 'P-256' ||
+    !signing.usages?.includes('sign')
+  ) {
+    return refuse('bad-author');
+  }
   if (!isDeviceText(channel)) return refuse('bad-channel');
   if (!isDay(day)) return refuse('bad-day');
-  if (!(body instanceof Uint8Array)) return refuse('bad-input');
+  if (!isUint8Array(body)) return refuse('bad-input');
   if (typeof random !== 'function') return refuse('bad-random');
   if (!Array.isArray(recipients) || recipients.length === 0) return refuse('no-recipients');
+  // The length of the list AS PASSED counts against `maxFans`, repeats included (pinned by the vectors).
   if (recipients.length > lim.maxFans) return refuse('too-many-recipients');
   const readers: string[] = [];
   const seen = new Set<string>();
@@ -298,9 +366,7 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
   const draw = (length: number): Uint8Array<ArrayBuffer> | undefined => {
     try {
       const bytes = random(length);
-      return bytes instanceof Uint8Array && bytes.length === length
-        ? new Uint8Array(bytes)
-        : undefined;
+      return isUint8Array(bytes) && bytes.length === length ? new Uint8Array(bytes) : undefined;
     } catch {
       return undefined;
     }
@@ -333,10 +399,12 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
       slots.push(base64url(new Uint8Array(slot)));
     }
     for (const slot of padding) slots.push(base64url(slot as Uint8Array));
+    const kc = await commitment(appId, header, contentKey);
+    const wireSlots = shuffled(slots, order);
     const key = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
     const ct = new Uint8Array(
       await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv, additionalData: utf8.encode(header) },
+        { name: 'AES-GCM', iv, additionalData: contentAad(appId, header, wireSlots) },
         key,
         utf8.encode(innerText(author.device, channel, sig, bodyText)),
       ),
@@ -345,14 +413,15 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
       day,
       eph,
       iv: base64url(iv),
+      kc,
       ct: base64url(ct),
-      k: shuffled(slots, order),
+      k: wireSlots,
     };
     const id = envelopeId(appId, parts);
     const text = envelopeText(appId, id, parts);
     return text.length > lim.maxEnvelopeBytes
       ? refuse('too-large')
-      : { ok: true, envelope: make(appId, id, day, text) };
+      : { ok: true, envelope: make(appId, id, day, text, parts.k.length) };
   } catch {
     return refuse('crypto-failure');
   }
@@ -378,6 +447,7 @@ export type EnvelopeRefusal =
   | 'bad-point'
   | 'not-for-me'
   | 'damaged'
+  | 'key-mismatch'
   | 'unknown-author'
   | 'bad-signature';
 
@@ -400,7 +470,7 @@ export type EnvelopeOpened =
  */
 export async function openEnvelope(params: EnvelopeOpenParams): Promise<EnvelopeOpened> {
   const { appId, own } = params;
-  marker(appId, 'envelope', FORMAT_VERSION);
+  marker(appId, 'envelope', V);
   const lim = resolveEnvelopeLimits(params.limits);
   const refuse = (reason: EnvelopeRefusal): EnvelopeOpened => ({ ok: false, reason });
   if (!isPlain(own) || typeof params.authorKey !== 'function') return refuse('bad-own');
@@ -410,12 +480,13 @@ export async function openEnvelope(params: EnvelopeOpenParams): Promise<Envelope
   const read = readEnvelope(appId, typeof given === 'string' ? given : given?.text, lim);
   const parsed = read && (parseJson(read.text) as Record<string, unknown>);
   if (!read || !parsed) return refuse('not-an-envelope');
-  const { eph, iv, ct } = parsed as { eph: string; iv: string; ct: string };
+  const { eph, iv, kc, ct } = parsed as { eph: string; iv: string; kc: string; ct: string };
   const slots = parsed.k as string[];
   const ephemeral = await importPoint(eph);
   if (!ephemeral) return refuse('bad-point');
   const header = headerText(appId, read.day, eph);
   let contentKey: Uint8Array<ArrayBuffer> | undefined;
+  let wrongKey = false;
   try {
     const kek = await slotKey(
       appId,
@@ -432,8 +503,12 @@ export async function openEnvelope(params: EnvelopeOpenParams): Promise<Envelope
             new Uint8Array(readBytes(slot, SLOT_BYTES, SLOT_BYTES) as Uint8Array),
           ),
         );
-        contentKey = bytes;
-        break;
+        // the slot opened; it counts only if it holds the key the author committed to
+        if ((await commitment(appId, header, bytes)) === kc) {
+          contentKey = bytes;
+          break;
+        }
+        wrongKey = true;
       } catch {
         // not our slot
       }
@@ -441,7 +516,7 @@ export async function openEnvelope(params: EnvelopeOpenParams): Promise<Envelope
   } catch {
     return refuse('bad-own');
   }
-  if (!contentKey) return refuse('not-for-me');
+  if (!contentKey) return refuse(wrongKey ? 'key-mismatch' : 'not-for-me');
   let plain: string | undefined;
   try {
     const key = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['decrypt']);
@@ -451,7 +526,7 @@ export async function openEnvelope(params: EnvelopeOpenParams): Promise<Envelope
           {
             name: 'AES-GCM',
             iv: new Uint8Array(readBytes(iv, IV_BYTES, IV_BYTES) as Uint8Array),
-            additionalData: utf8.encode(header),
+            additionalData: contentAad(appId, header, slots),
           },
           key,
           new Uint8Array(readBytes(ct, TAG_BYTES, payloadCeiling(lim)) as Uint8Array),

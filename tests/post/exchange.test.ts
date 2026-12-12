@@ -131,6 +131,41 @@ describe('carrying envelopes between two devices (cases of both earlier implemen
   });
 });
 
+describe('maxSend sends the newest days, not the last arrived', () => {
+  it('a mailbox in arrival order keeps the newest days when cut', () => {
+    const t1 = fake(TODAY);
+    const t2 = fake(TODAY);
+    const old = fake('2026-11-08');
+    const box = mailboxOf(t1, t2, old); // the old envelope arrived last
+    const peer = started(EMPTY_MAILBOX);
+    const first = started(box);
+    const days = postStep({
+      appId: APP,
+      session: first.session,
+      mailbox: box,
+      message: peer.send[0] as string,
+      today: TODAY,
+      from: B,
+    });
+    if (!days.ok) throw new Error(days.reason);
+    const last = postStep({
+      appId: APP,
+      session: days.session,
+      mailbox: box,
+      message: text({ t: 'ids', ids: [], last: true }),
+      today: TODAY,
+      from: B,
+      maxSend: 2,
+    });
+    if (!last.ok) throw new Error(last.reason);
+    const sent = last.send.flatMap((m) => {
+      const r = readPostMessage(APP, m);
+      return r?.t === 'envelopes' ? r.envelopes.map((e) => e.id) : [];
+    });
+    expect(sent.sort()).toEqual([t1.id, t2.id].sort());
+  });
+});
+
 describe('the messages are read strictly', () => {
   const x = fake();
   const days = { t: 'days', days: dayChecks(APP, mailboxOf(x)) } as const;

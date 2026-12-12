@@ -80,6 +80,7 @@ describe('docs/wire-format.md, end-to-end layer', () => {
       'bad-message',
       'bad-seal',
       'too-large',
+      'seal-failed',
       // files
       'not-a-file',
       'wrong-recipient',

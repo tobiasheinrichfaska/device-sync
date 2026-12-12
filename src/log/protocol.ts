@@ -1,6 +1,7 @@
 import { base64url, canonical, sha256Text } from '../core/index.ts';
 import { resolveLimits } from './limits.ts';
-import { tipConflict, tipsOf } from './chain.ts';
+import { servableTo, tipConflict, tipsOf } from './chain.ts';
+import { mergeApproved, type ApprovalOptions, type ApprovalReport } from './approval.ts';
 import { merge } from './merge.ts';
 import { parseSyncMessage, type ParseOptions, type SyncMessage } from './parse.ts';
 import {
@@ -11,7 +12,7 @@ import {
   type JudgeOptions,
   type Reason,
 } from './signing.ts';
-import type { Change, DeviceId, Replica, VersionVector } from './types.ts';
+import type { Change, DeviceId, MergeResult, Replica, VersionVector } from './types.ts';
 import { seen } from './vector.ts';
 
 const utf8 = new TextEncoder();
@@ -103,7 +104,7 @@ export type Refusal = 'unreadable' | 'forged' | 'unexpected' | 'diverged';
  * `Session.subjectDevice`).
  */
 export type RefusalReason =
-  Reason | 'unparsable' | 'repeated-stand' | 'repeated-done' | 'tip-mismatch';
+  Reason | 'unparsable' | 'repeated-stand' | 'repeated-done' | 'repeated-changes' | 'tip-mismatch';
 
 /** What a session needs beyond the parser's options. */
 export interface SessionOptions extends ParseOptions {
@@ -114,6 +115,13 @@ export interface SessionOptions extends ParseOptions {
    * them). Plain, unjudged test sessions pass `false`.
    */
   readonly signedOnly?: boolean;
+  /**
+   * Hold back until approved (`docs/approval.md`): the changes this session takes in pass through
+   * the hook; held ones are kept in `Replica.approval`, not in the log, so the stand and `done` of
+   * this device never claim them. Without it a session behaves as before. Pass the same options for
+   * every message of a session.
+   */
+  readonly approval?: ApprovalOptions;
 }
 
 export interface Session {
@@ -125,6 +133,16 @@ export interface Session {
   readonly waiting: number;
   /** The other's last piece arrived. */
   readonly allReceived: boolean;
+  /** Hash of the last piece (an identical repeat is ignored, another last piece is refused). */
+  readonly lastHash?: string;
+  /**
+   * Hashes of the non-last pieces received so far (at most `MAX_PIECE_HASHES`, the default session
+   * budget in changes, so a long session is covered; the set is extended in place like the judging
+   * state): an identical repeat of one of them is ignored (before the last piece without being
+   * judged or counted again, after it without touching the result), any other `changes` piece after
+   * the last is refused.
+   */
+  readonly pieceHashes?: ReadonlySet<string>;
   /** This device has sent its `done` message. */
   readonly ownDone: boolean;
   readonly peer?: { readonly vector: VersionVector; readonly fingerprint: string };
@@ -160,6 +178,8 @@ export interface Session {
    * (`forged` and its reasons, as `equivocation` between two changes this device holds).
    */
   readonly refusalDevice?: DeviceId;
+  /** With the reason `field-rules`: the code the app's `FieldRules` answered. */
+  readonly refusalDetail?: string;
   /**
    * With the refusal `diverged` (`tip-mismatch`): the device whose HISTORY differs between the two
    * replicas. It does not say who lies: the other side may have invented the tip, or one of the two
@@ -169,6 +189,13 @@ export interface Session {
   readonly subjectDevice?: DeviceId;
   /** Why the session ended early at a limit of this device (see `truncated`), where the reason is not in `judging`. */
   readonly limit?: 'stand-devices';
+  /**
+   * With `SessionOptions.approval`: what the hook did with this session's changes so far (held back
+   * for approval, applied as erased changes after a rejection, not kept for want of room). Held
+   * changes are why the two fingerprints can differ although nothing was cut: compare again after
+   * they are decided.
+   */
+  readonly approvals?: ApprovalReport;
   /** Hash of the `stand` this session received (an identical repeat is ignored, a different one refused). */
   readonly standHash?: string;
   /** Hash of the `done` this session received (likewise). */
@@ -191,49 +218,187 @@ export function startSession(replica: Replica): Step {
   };
 }
 
-const recordKey = (c: Change): string => JSON.stringify([c.collection, c.id]);
+export const recordKey = (c: Change): string => JSON.stringify([c.collection, c.id]);
 
 /**
  * Leaves out what must not be sent, and with it everything later of the same device (numbering is
  * gapless, a later change could not be applied without it): a change without signature (when
  * `requireSig`), and an erased change whose record's deletion is in `deleteKeys` (a deletion that
- * exists) but is not among what is sent. Repeats until stable, as leaving out a deletion leaves out
- * the erased changes of its record, and with them the later changes of their authors.
+ * exists) but is not among what is sent. The result is the largest set closed under these rules:
+ * leaving out a deletion leaves out the erased changes of its record, and with them the later changes
+ * of their authors, and so on.
+ *
+ * Linear (with a logarithm for the order of dependents): a worklist instead of repeated passes. Per
+ * device the first cut position moves only earlier; moving it removes its deletions (a record whose
+ * count of deletions falls to 0 cuts its erased changes) and may break the `knew` of later changes of
+ * other devices, found through a per-device index of dependents sorted by number. A crafted chain of
+ * erased changes and deletions used to cost one full pass per link (quadratic); the old passes are
+ * kept in `tests/log/prune.test.ts` as the reference this must equal.
  */
-function prune(
+export function pruneAnswer(
   list: readonly Change[],
   requireSig: boolean,
   deleteKeys: ReadonlySet<string>,
   vector: VersionVector,
+  unsendable: (change: Change) => boolean = () => false,
 ): Change[] {
-  let sent = list;
-  for (;;) {
-    const present = new Set(sent.filter((c) => c.kind === 'delete').map(recordKey));
-    const cut = new Set<DeviceId>();
-    // The highest number of each device that is kept so far: what a receiver would hold by then.
-    const reach = new Map<DeviceId, number>();
-    const reachOf = (device: DeviceId): number =>
-      Math.max(seen(vector, device), reach.get(device) ?? 0);
-    const out: Change[] = [];
-    for (const change of list) {
-      if (cut.has(change.device)) continue;
-      const key = recordKey(change);
-      // A change whose `knew` names something that is not sent could not be applied: the receiver
-      // would hold it and nothing would be taken.
-      if (
-        (requireSig && !change.sig) ||
-        (change.kind === 'redacted' && deleteKeys.has(key) && !present.has(key)) ||
-        Object.entries(change.knew ?? {}).some(([device, n]) => n > reachOf(device))
-      ) {
-        cut.add(change.device);
+  const n = list.length;
+  // Changes of each device in list order; `at[i]` is the index of change i inside its device.
+  const byDevice = new Map<DeviceId, number[]>();
+  const at = new Array<number>(n);
+  for (let i = 0; i < n; i += 1) {
+    const device = list[i]!.device;
+    let positions = byDevice.get(device);
+    if (!positions) byDevice.set(device, (positions = []));
+    at[i] = positions.length;
+    positions.push(i);
+  }
+  const keys = list.map(recordKey);
+  // Index of the first cut change of each device (its length: nothing cut).
+  const cutIndex = new Map<DeviceId, number>();
+  for (const [device, positions] of byDevice) cutIndex.set(device, positions.length);
+  // Deletions that are still kept, per record, and the erased changes of the record.
+  const deletions = new Map<string, number>();
+  const erasedOf = new Map<string, number[]>();
+  for (let i = 0; i < n; i += 1) {
+    const change = list[i]!;
+    if (change.kind === 'delete') deletions.set(keys[i]!, (deletions.get(keys[i]!) ?? 0) + 1);
+    else if (change.kind === 'redacted' && deleteKeys.has(keys[i]!)) {
+      const erased = erasedOf.get(keys[i]!);
+      if (erased) erased.push(i);
+      else erasedOf.set(keys[i]!, [i]);
+    }
+  }
+  const deviceQueue: DeviceId[] = [];
+  const keyQueue: string[] = [];
+  const cutAt = (i: number): void => {
+    const change = list[i]!;
+    const device = change.device;
+    const positions = byDevice.get(device)!;
+    const old = cutIndex.get(device)!;
+    const index = at[i]!;
+    if (index >= old) return;
+    for (let j = index; j < old; j += 1) {
+      const gone = list[positions[j]!]!;
+      if (gone.kind !== 'delete') continue;
+      const key = keys[positions[j]!]!;
+      const left = deletions.get(key)! - 1;
+      deletions.set(key, left);
+      if (left === 0 && erasedOf.has(key)) keyQueue.push(key);
+    }
+    cutIndex.set(device, index);
+    deviceQueue.push(device);
+  };
+  // Dependents: changes whose `knew` names a number above what the receiver holds, per device named.
+  interface Dependent {
+    readonly at: number; // list position of the dependent
+    readonly number: number;
+  }
+  const dependents = new Map<DeviceId, Dependent[]>();
+  // Static rules first, as if nothing else were cut.
+  for (let i = 0; i < n; i += 1) {
+    const change = list[i]!;
+    if ((requireSig && !change.sig) || unsendable(change)) {
+      cutAt(i);
+      continue;
+    }
+    for (const [device, number] of Object.entries(change.knew ?? {})) {
+      const held = seen(vector, device);
+      if (number <= held) continue;
+      // The last kept change of that device before this one (all of them are kept for now).
+      const positions = byDevice.get(device);
+      let last = 0;
+      if (positions) {
+        let low = 0;
+        let high = positions.length;
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (positions[middle]! < i) low = middle + 1;
+          else high = middle;
+        }
+        if (low > 0) last = list[positions[low - 1]!]!.seq;
+      }
+      if (number > Math.max(held, last)) {
+        cutAt(i);
         continue;
       }
-      out.push(change);
-      reach.set(change.device, change.seq);
+      const entry = { at: i, number };
+      const own = dependents.get(device);
+      if (own) own.push(entry);
+      else dependents.set(device, [entry]);
     }
-    if (out.length === sent.length) return out;
-    sent = out;
   }
+  for (const key of erasedOf.keys()) if (!deletions.get(key)) keyQueue.push(key);
+  // Per device: dependents by number descending, a pointer over those whose number exceeds what
+  // the device still reaches, and a heap of those waiting (the device may yet be cut before them).
+  interface Watch {
+    readonly list: Dependent[];
+    next: number;
+    readonly heap: number[]; // list positions, max-heap
+  }
+  const watches = new Map<DeviceId, Watch>();
+  for (const [device, entries] of dependents) {
+    entries.sort((a, b) => b.number - a.number);
+    watches.set(device, { list: entries, next: 0, heap: [] });
+  }
+  const push = (heap: number[], value: number): void => {
+    heap.push(value);
+    let child = heap.length - 1;
+    while (child > 0) {
+      const parent = (child - 1) >> 1;
+      if (heap[parent]! >= heap[child]!) break;
+      [heap[parent], heap[child]] = [heap[child]!, heap[parent]!];
+      child = parent;
+    }
+  };
+  const pop = (heap: number[]): void => {
+    const last = heap.pop()!;
+    if (heap.length === 0) return;
+    heap[0] = last;
+    let parent = 0;
+    for (;;) {
+      const left = 2 * parent + 1;
+      const right = left + 1;
+      let top = parent;
+      if (left < heap.length && heap[left]! > heap[top]!) top = left;
+      if (right < heap.length && heap[right]! > heap[top]!) top = right;
+      if (top === parent) return;
+      [heap[parent], heap[top]] = [heap[top]!, heap[parent]!];
+      parent = top;
+    }
+  };
+  while (deviceQueue.length > 0 || keyQueue.length > 0) {
+    const key = keyQueue.pop();
+    if (key !== undefined) {
+      for (const i of erasedOf.get(key)!) cutAt(i);
+      continue;
+    }
+    const device = deviceQueue.pop()!;
+    const watch = watches.get(device);
+    if (!watch) continue;
+    const positions = byDevice.get(device)!;
+    const index = cutIndex.get(device)!;
+    const cutPosition = positions[index]!;
+    // What the receiver would hold of this device now: its own vector or the last kept change.
+    const reach = Math.max(seen(vector, device), index > 0 ? list[positions[index - 1]!]!.seq : 0);
+    while (watch.next < watch.list.length && watch.list[watch.next]!.number > reach) {
+      push(watch.heap, watch.list[watch.next]!.at);
+      watch.next += 1;
+    }
+    // A waiting dependent after the cut can no longer be applied.
+    while (watch.heap.length > 0 && watch.heap[0]! > cutPosition) {
+      cutAt(watch.heap[0]!);
+      pop(watch.heap);
+    }
+  }
+  return list.filter((change, i) => at[i]! < cutIndex.get(change.device)!);
+}
+
+/** An erased change whose record is not (finally) deleted here: only an approval rejection makes one. */
+export function rejectedHere(replica: Replica): (change: Change) => boolean {
+  return (change) =>
+    change.kind === 'redacted' &&
+    replica.collections[change.collection]?.[change.id]?.deleted !== true;
 }
 
 /**
@@ -261,7 +426,21 @@ function answerFor(
   const limits = resolveLimits(options.limits);
   const missing = replica.log.filter((c) => c.seq > seen(vector, c.device));
   const deleteKeys = new Set(missing.filter((c) => c.kind === 'delete').map(recordKey));
-  const sendable = prune(missing, options.signedOnly !== false, deleteKeys, vector);
+  // A replica that uses an approval hook may hold an erased change of a record that is not deleted
+  // (a rejected one): peers would refuse it, so it and what follows it from its author stay here.
+  const servable = servableTo(replica, vector);
+  // Tested whatever `replica.approval` says: a stored replica drops an empty approval state, and the
+  // erased change of a rejected write stays in the log. One record lookup per erased change.
+  const rejected = rejectedHere(replica);
+  // A replica that started from a snapshot cannot hand out what lies below its base (`Replica.base`).
+  const unsendable = (change: Change): boolean => !servable(change) || rejected(change);
+  const sendable = pruneAnswer(
+    missing,
+    options.signedOnly !== false,
+    deleteKeys,
+    vector,
+    unsendable,
+  );
   const withheld = missing.length - sendable.length;
   let size = 0;
   let count = 0;
@@ -271,7 +450,7 @@ function answerFor(
     count += 1;
   }
   if (count === sendable.length) return { changes: sendable, withheld, more: false };
-  let cut = prune(sendable.slice(0, count), false, deleteKeys, vector);
+  let cut = pruneAnswer(sendable.slice(0, count), false, deleteKeys, vector, unsendable);
   if (cut.length === 0) {
     // The budget cut away every applicable change: take the shortest prefix that holds one (what an
     // applicable prefix holds only grows with its length, so a binary search finds it; `sendable`
@@ -280,10 +459,11 @@ function answerFor(
     let high = sendable.length;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if (prune(sendable.slice(0, middle), false, deleteKeys, vector).length > 0) high = middle;
+      if (pruneAnswer(sendable.slice(0, middle), false, deleteKeys, vector, unsendable).length > 0)
+        high = middle;
       else low = middle + 1;
     }
-    cut = prune(sendable.slice(0, low), false, deleteKeys, vector);
+    cut = pruneAnswer(sendable.slice(0, low), false, deleteKeys, vector, unsendable);
   }
   return { changes: cut, withheld, more: cut.length < sendable.length };
 }
@@ -340,12 +520,27 @@ export function onSyncMessage(
     };
   }
   if (message.t === 'changes') {
-    const merged = merge(replica, message.changes);
+    if (session.allReceived) return piecesAgain(session, replica, message);
+    const merged: MergeResult & { readonly approval?: ApprovalReport } = options.approval
+      ? mergeApproved(replica, message.changes, options.approval)
+      : merge(replica, message.changes);
+    const before = session.approvals;
     const next: Session = {
       ...session,
+      ...(merged.approval
+        ? {
+            approvals: {
+              held: (before?.held ?? 0) + merged.approval.held,
+              rejected: (before?.rejected ?? 0) + merged.approval.rejected,
+              dropped: (before?.dropped ?? 0) + merged.approval.dropped,
+            },
+          }
+        : {}),
       taken: session.taken + merged.applied,
       waiting: merged.held.length,
-      allReceived: message.last,
+      allReceived: session.allReceived || message.last,
+      ...(message.last ? {} : withPieceHash(session, message)),
+      ...(message.last ? { lastHash: hashOfChanges(message) } : {}),
       ...(message.last && message.more ? { peerMore: true } : {}),
     };
     if (!message.last || session.ownDone)
@@ -378,6 +573,52 @@ export function onSyncMessage(
   };
 }
 
+/** The hash that tells an identical repeat of the last piece from a second one. */
+const hashOfChanges = (message: { changes: readonly Change[]; more?: boolean }): string =>
+  hashOf({ changes: message.changes, more: message.more === true });
+
+const MAX_PIECE_HASHES = 100_000;
+
+/** The session's piece hashes with this non-last piece added (nothing more is kept past the cap). */
+function withPieceHash(
+  session: Session,
+  message: { changes: readonly Change[]; more?: boolean },
+): { pieceHashes: ReadonlySet<string> } | Record<string, never> {
+  const held = (session.pieceHashes as Set<string> | undefined) ?? new Set<string>();
+  if (held.size >= MAX_PIECE_HASHES) return {};
+  held.add(hashOfChanges(message));
+  return { pieceHashes: held };
+}
+
+/**
+ * A `changes` piece after the last one. Only an identical repeat of a piece already received (a
+ * transport that delivers twice) is ignored; anything else ends the session without touching what was
+ * taken, so a forged piece cannot spoil a completed session.
+ */
+function piecesAgain(
+  session: Session,
+  replica: Replica,
+  message: { changes: readonly Change[]; more?: boolean; last: boolean },
+): Step {
+  if (message.last) return lastAgain(session, replica, message);
+  if (session.pieceHashes?.has(hashOfChanges(message))) return { session, replica, send: [] };
+  return refused(session, replica, 'unexpected', 'repeated-changes');
+}
+
+/**
+ * A second `last` piece. The last piece ends the changes of the other side: another one would restart
+ * every per-session budget (`maxSessionChanges`, `quota`, group limits). An identical repeat (a
+ * transport that delivers twice) is ignored, a different one ends the session.
+ */
+function lastAgain(
+  session: Session,
+  replica: Replica,
+  message: { changes: readonly Change[]; more?: boolean },
+): Step {
+  if (session.lastHash === hashOfChanges(message)) return { session, replica, send: [] };
+  return refused(session, replica, 'unexpected', 'repeated-changes');
+}
+
 /** A short hash of a message's content, to tell an identical repeat from a different message. */
 const hashOf = (value: unknown): string => base64url(sha256Text(canonical(value)));
 
@@ -388,6 +629,7 @@ function refused(
   refusalReason: RefusalReason,
   refusalDevice?: DeviceId,
   subjectDevice?: DeviceId,
+  refusalDetail?: string,
 ): Step {
   const { judging: _j, ...rest } = session;
   return {
@@ -397,6 +639,7 @@ function refused(
       refusalReason,
       ...(refusalDevice ? { refusalDevice } : {}),
       ...(subjectDevice ? { subjectDevice } : {}),
+      ...(refusalDetail !== undefined ? { refusalDetail } : {}),
     },
     replica,
     send: [],
@@ -452,6 +695,13 @@ export async function receiveJudged(
   const message = parseSyncMessage(raw, options);
   if (!message) return refused(session, replica, 'unreadable', 'unparsable');
   if (message.t !== 'changes') return onSyncMessage(session, replica, message, options);
+  if (session.allReceived) return piecesAgain(session, replica, message);
+  // An identical repeat of a non-last piece (a transport that delivers twice) is not judged again:
+  // it would be counted twice against `maxSessionChanges`, `maxSessionChars` and the `quota` hook.
+  if (!message.last && session.pieceHashes?.has(hashOfChanges(message))) {
+    return { session, replica, send: [] };
+  }
+  if (options.fieldRules && !judge.fieldRules) judge = { ...judge, fieldRules: options.fieldRules };
   const limits = resolveLimits(options.limits);
   const admission = await admit(
     replica,
@@ -468,10 +718,18 @@ export async function receiveJudged(
       'forged',
       first?.reason ?? 'not-allowed',
       first?.change.device,
+      undefined,
+      first?.detail,
     );
   }
   const judging = admission.judging;
-  if (!message.last) return { session: buffering(session, judging), replica, send: [] };
+  if (!message.last) {
+    return {
+      session: buffering({ ...session, ...withPieceHash(session, message) }, judging),
+      replica,
+      send: [],
+    };
+  }
   const { judging: _j, ...open } = session;
   const read = await settle(replica, judging, judge, {
     limits,
@@ -479,8 +737,17 @@ export async function receiveJudged(
   });
   if (read.rejected > 0) {
     const first = read.rejections[0];
-    return refused(open, replica, 'forged', first?.reason ?? 'not-allowed', first?.change.device);
+    return refused(
+      open,
+      replica,
+      'forged',
+      first?.reason ?? 'not-allowed',
+      first?.change.device,
+      undefined,
+      first?.detail,
+    );
   }
+  const lastHash = hashOfChanges(message);
   const step = onSyncMessage(
     open,
     replica,
@@ -492,6 +759,7 @@ export async function receiveJudged(
     session: {
       ...step.session,
       waiting: step.session.waiting + read.pending.length,
+      ...(step.session.refusal ? {} : { lastHash }),
       ...(read.truncated ? { truncated: true } : {}),
     },
   };
@@ -516,6 +784,15 @@ export interface Outcome {
    * fingerprints are expected to differ and another session continues.
    */
   readonly complete: boolean;
+  /**
+   * Changes this replica holds back for approval right now (`Replica.approval`, `docs/approval.md`):
+   * waiting for a decision, or decided and waiting to be applicable. They are outside the log and the
+   * fingerprint, so while `held > 0` unequal fingerprints are expected although `complete` is true:
+   * decide them (`approve`, `reject`, `decide`), then compare again; do not run session after session
+   * on `!equal` alone. 0 without an approval hook. Only THIS side's holds are counted: the wire does
+   * not carry the peer's, so a peer that holds changes can still make `!equal && complete && held === 0`.
+   */
+  readonly held: number;
   readonly sent: number;
   readonly taken: number;
   readonly fingerprint: string;
@@ -529,6 +806,7 @@ export function outcome(session: Session, replica: Replica): Outcome | undefined
   return {
     equal: own === session.peer.fingerprint,
     complete: !session.truncated && !session.peerMore && !session.sentMore,
+    held: replica.approval?.entries.length ?? 0,
     sent: session.sent,
     taken: session.taken,
     fingerprint: own,

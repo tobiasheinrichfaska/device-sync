@@ -1,10 +1,10 @@
 # Browser layer: key storage, one listener per device, camera and audio
 
-**New, not yet reviewed, and never run in a real browser.** This document says what `src/browser/` builds,
+**New, not yet reviewed, and only exercised in real Chromium by the opt-in `npm run test:browser` suite (25 tests, headless, no real camera, microphone or other browsers).** This document says what `src/browser/` builds,
 what it does not protect, and the numbers and codes the tests hold the code to
 (`tests/browser/docs.test.ts`). Everything was tested against small fakes written for this repository (an
 in-memory IndexedDB, a Web Locks manager, a broadcast channel, a virtual clock, a `MediaDevices` with counted
-tracks). No Chrome, Firefox or Safari was involved; where this text says what a browser does, it says what
+tracks). Apart from the opt-in real-Chromium suite, no Chrome, Firefox or Safari was involved; where this text says what a browser does, it says what
 the specifications say, not what was observed.
 
 The layer touches no global at import time. Every browser API is a parameter: an `IDBFactory`, a lock manager
@@ -15,17 +15,20 @@ sentence.
 
 ## What is built
 
-| Part                                               | What it does                                                                                                                       |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `openKeyStore(idb, { name })`                      | opens one IndexedDB database with one object store and returns a `KeyStore`                                                        |
-| `KeyStore`                                         | `getKeys`/`putKeys` (the device's key pairs), `getText`/`putText` (small named texts), `remove`, `wipe`, `close`, `isOpen`         |
-| `readRecord(value, kind)`                          | the strict reader of one stored value (exported so tests and migration code can use it)                                            |
-| `relayCredentialStore(store)`                      | the `CredentialStore` the `RelayClient` expects, on top of one text record                                                         |
-| `createSingleListener({ name, locks \| channel })` | one tab per app and device is "the listener": Web Locks when there are any, a heartbeat election over a channel when there are not |
-| `leaderStart`, `leaderTick`, `leaderMessage`, ...  | the pure state machine behind the channel election (no clock, timer or channel in it)                                              |
-| `streamSource`, `cameraSource`, `microphoneSource` | adapters over `MediaDevices` that map errors to codes and always stop every track                                                  |
-| `CameraSource`, `AudioSource`, `AudioSink`         | the narrow interfaces the later `transfer` layer will use (no QR or tone coding here)                                              |
-| `readCameraFrame`, `readSamples`                   | strict readers of a camera frame (RGBA, whole dimensions) and of audio samples (finite, in [-1, 1])                                |
+| Part                                               | What it does                                                                                                                                                                                                                                        |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openKeyStore(idb, { name })`                      | opens one IndexedDB database with one object store and returns a `KeyStore`                                                                                                                                                                         |
+| `KeyStore`                                         | `getKeys`/`putKeys` (the device's key pairs), `getText`/`putText` (small named texts), `remove`, `wipe`, `close`, `isOpen`                                                                                                                          |
+| `readRecord(value, kind)`                          | the strict reader of one stored value (exported so tests and migration code can use it)                                                                                                                                                             |
+| `KeyStore` (group state)                           | `getWrapKey`/`putWrapKey`/`putWrapKeyIfAbsent` (a non-extractable AES-256-GCM key; the last is one atomic `add`, used by `loadOrCreateWrapKey`, so two tabs agree on one key), `getSealed`/`putSealed` (a sealed text up to `sealedMax` characters) |
+| `generateWrapKey()`, `loadOrCreateWrapKey(store)`  | the wrap key of the group state: `extractable: false`, usages encrypt and decrypt, kept in the store                                                                                                                                                |
+| `putGroupState`, `getGroupState`                   | seal and store, load and open the group state of one data set (one record per data set)                                                                                                                                                             |
+| `relayCredentialStore(store)`                      | the `CredentialStore` the `RelayClient` expects, on top of one text record                                                                                                                                                                          |
+| `createSingleListener({ name, locks \| channel })` | one tab per app and device is "the listener": Web Locks when there are any, a heartbeat election over a channel when there are not                                                                                                                  |
+| `leaderStart`, `leaderTick`, `leaderMessage`, ...  | the pure state machine behind the channel election (no clock, timer or channel in it)                                                                                                                                                               |
+| `streamSource`, `cameraSource`, `microphoneSource` | adapters over `MediaDevices` that map errors to codes and always stop every track                                                                                                                                                                   |
+| `CameraSource`, `AudioSource`, `AudioSink`         | the narrow interfaces the later `transfer` layer will use (no QR or tone coding here)                                                                                                                                                               |
+| `readCameraFrame`, `readSamples`                   | strict readers of a camera frame (RGBA, whole dimensions) and of audio samples (finite, in [-1, 1])                                                                                                                                                 |
 
 ## Key storage
 
@@ -37,9 +40,11 @@ record. Every value is a plain object with a version member:
 - `{ v: 1, kind: 'text', text }`: a text of at most 8 192 characters (device id, relay credential, ...).
 - `{ v: 1, kind: 'keys', signing: { privateKey, publicKey }, agreement: { privateKey, publicKey } }`: the
   `DeviceKeys` of the core layer, stored as structured-cloned `CryptoKey` objects.
+- `{ v: 1, kind: 'sealed', text }`: a sealed text of at most 16 777 216 characters (the group state at rest).
+- `{ v: 1, kind: 'wrapkey', key }`: one non-extractable AES-256-GCM `CryptoKey`.
 
 Names are 1 to 100 characters of `A-Z a-z 0-9 . _ : -`, not starting with a punctuation character. The names
-this package's callers use are in `RECORD_NAMES`: `device-keys`, `device-id`, `relay-credential`.
+this package's callers use are in `RECORD_NAMES`: `device-keys`, `device-id`, `relay-credential`, `group-wrap-key`.
 
 ### Reading is strict and never throws
 
@@ -74,8 +79,8 @@ key.
   keys for as long as the page runs: it can sign as the device and derive shared secrets. It cannot export
   them. Non-extractable is a barrier of the API, not a vault: the key material is in the browser's profile on
   disk, and malware with access to the profile or the logged-in session is out of scope.
-- **No encryption at rest by this layer.** The relay credential and the device id are texts in the same
-  database. The credential is an access token of a few hundred characters; whoever reads the origin's
+- **No encryption at rest by this layer, except for the group state** (see "The group state at rest"). The
+  relay credential and the device id are texts in the same database. The credential is an access token of a few hundred characters; whoever reads the origin's
   storage reads it. Keep it short-lived (the relay renews it) and rely on the device's own disk encryption.
 - **Other origins cannot read it**, subdomains included (IndexedDB is per origin).
 - **The browser may delete it.** Storage is "best effort" unless the app asks for persistence
@@ -84,6 +89,35 @@ key.
   (script-writable storage in Safari). The app must treat a store that is gone as normal.
 - **Private mode.** Some browsers refuse IndexedDB there or throw a `SecurityError`; the answer is
   `unavailable`. The app should say so instead of running without a store.
+
+### The group state at rest
+
+The group layer's state holds raw 32-byte keys (`docs/group.md`, "The state at rest"). The app does not store
+its text as plain text: `loadOrCreateWrapKey(store)` returns `{ ok: true, value: { key, created } }`, where `key` is a non-extractable
+AES-256-GCM `CryptoKey` (`generateKey` with `extractable: false`, usages `encrypt` and `decrypt`; record `group-wrap-key`, kind
+`wrapkey`, structured-cloned like the device keys) and `putGroupState`/`getGroupState` seal and open the state
+with it. The sealed text is a record of kind `sealed` (`{ v: 1, kind: 'sealed', text }`, up to `sealedMax`
+characters), named `group-state:<hash of app and data set>` (the hash input is length-prefixed, so no two pairs of app id and data set name share a record), one per data set. The reader of the key store is
+as strict as for the other kinds: an extractable key, another algorithm, an extra member, a record of another
+kind are `corrupt` or `wrong-kind`; `putWrapKey` refuses an extractable key (`extractable-private-key`) or
+another key (`bad-value`). Records of the new kinds are unknown to an older version of this layer (it calls
+them `corrupt`).
+
+- **Protects:** a copy of the origin's IndexedDB or of its storage files without the browser profile's access
+  to the key (a backup, a storage dump, a forensic copy of the database alone): the state is ciphertext and the
+  wrap key cannot be exported (`exportKey` fails; in a real browser the key is held by the profile's key
+  handling, not as bytes in the page).
+- **Does not protect:** a script of the origin (it decrypts exactly as the app does), malware with the
+  profile or the session, **a rollback** (an older sealed state is valid and opens: whoever can write the
+  database can put it back), and metadata (size, time).
+- **A vanished wrap key.** `loadOrCreateWrapKey` answers `created: true` when it made a new key. If a sealed
+  record of the app already exists, the old key is gone and that record never opens (`cannot-open`): treat it
+  as a lost key store for the group keys (delete the record, ask the other devices for grants again). This
+  layer never decides that for the app. Calls on one store wait in line and the key is read back after it was
+  written, so two concurrent callers (also of two tabs, as far as the store's last write goes) end with the key that
+  is really stored.
+- Tested on the in-memory IndexedDB (`tests/browser/groupstore.test.ts`) and on the real one, across a page
+  reload, with the wrap key refused for export (`tests/real-browser/browser.real.ts`).
 
 ### A vanished key store means "device lost"
 
@@ -108,9 +142,16 @@ connection and deletes the database.
 | another tab upgrades or deletes the database          | this connection is closed at once (`onversionchange`); every later call answers `closed`              |
 | a value that cannot be cloned                         | `bad-value`                                                                                           |
 
-`wipe` clears the store first, then closes and deletes the database: the data is gone even if another tab
+`wipe` is final from the moment it is called: the store counts as closed at once, so a write issued after
+`wipe()` (also through the credential store) answers `closed` and cannot survive the clear; writes issued
+before the call run before the clear. It clears the store first, then closes and deletes the database: the data is gone even if another tab
 keeps the delete from finishing (`blocked`); it answers ok when either step succeeded and the failure of the
-delete only when both failed.
+delete only when both failed. After such a failure the handle stays closed (writes answer `closed`), and
+a second `wipe()` tries the delete again; once a wipe has answered ok, later calls answer `closed`.
+
+`wipe()` also works on a store that was closed before (by `close()` or by a version change from another tab):
+there is no handle to clear through, so it goes straight to deleting the database, which needs none and removes
+every record. It answers ok when the delete succeeded and the failure otherwise (a second `wipe()` tries again).
 
 ### The credential store
 
@@ -124,7 +165,9 @@ the app can see it.
 
 Only one tab of an app should poll the relay (and later hold a connection). `createSingleListener` answers
 that with `onGain`, `onLose` (each `onLose` follows exactly one `onGain`, also on `release`) and a handle:
-`release()` and `isLeader()`.
+`release()` and `isLeader()`. Every app callback (`onGain`, `onLose`, `onError`) and the `clock` is called inside a
+try: a throw is reported as `callback-threw` (a failing `onError` is ignored), a rejected Promise is swallowed, and a
+clock that throws is an unusable clock (`isLeader()` is false).
 
 ### With Web Locks (preferred)
 
@@ -132,7 +175,9 @@ One exclusive lock named `device-sync:<name>`; a tab waits in line, holds it whi
 on `release`. The browser frees the lock when the tab dies, so a crashed leader is replaced at once, with no
 timeout. A tab that releases before it was granted aborts its request, so it never leads. No `steal`, no
 `ifAvailable`: waiting in line is what makes the hand-over automatic. A rejecting lock manager is reported
-as `locks-failed` through `onError`; one that throws on `request` is a result `locks-failed`. Names may not
+as `locks-failed` through `onError` and the request is made again after a growing, bounded pause (`retryMs`, doubling
+up to `maxRetryMs`; default 1 s to 60 s; both are clamped as the channel path's timer delays are: a finite number of 1 ms up to 2^31-1 ms, anything else (NaN, infinite, not a number) is the default; `timers` if given, else `setTimeout`; reset once the lock is granted; `release`
+stops it), so a tab does not stay without a listener for good; one that throws on the first `request` is a result `locks-failed`. Names may not
 start with `-` (reserved by Web Locks): `isName` refuses them.
 
 ### Without Web Locks: a heartbeat election over a channel
@@ -173,7 +218,12 @@ bounds.
 **What it does not do.** A tab paused for longer than the bounds (for example a background tab whose timers
 the browser throttles to one a minute) can lose the lead and win it back later: safe, but the app sees
 `onLose` and `onGain`. Tabs with wrong clocks or a delay beyond `delayMs` break the assumptions; two tabs with
-the same id break the order of claims. Prefer Web Locks; this is the fallback. A new tab does not ask "is
+the same id break the order of claims. A clock that **steps back** is handled only
+where it can be seen: a leader whose lease starts after `now` has no valid lease (`isLeader()` is false), steps
+down at its next tick or message before it answers anything, and a candidate whose claim lies in the future drops
+it, a follower counts silence from `min(lastSeen, now)`; so a stale leader (a clock one day back) never overlaps a
+new tab and no timer is set a day ahead. A step back that leaves the lease start at or before `now` is not seen (the machine keeps no
+earlier clock reading): that lease is believed for up to the size of the step longer than `timeoutMs`. **A clock that is not a finite number is unusable**: the machine ignores such a reading (no claim, no beat, no state change; a start gives a follower whose silence counts from the first usable reading), `isLeader()` is false, and the listener asks again after one heartbeat. Timer delays are clamped to 1 ms up to 2^31-1 ms (in the transfer layer's direct connection `Infinity` is the maximum, `-Infinity` 1 ms, NaN and a non-number the default), so a huge or negative clock difference cannot make a timer storm. Both listener paths clamp their delays (the lock path's `retryMs`/`maxRetryMs` too), and so do the camera polling interval and the direct connection's deadline and `receive` timers in the transfer layer (a delay over 2^31-1 ms would fire at once and spin). A fractional clock reading (`performance.timeOrigin + performance.now()`) is usable: the machine floors it to whole milliseconds before it is used in a claim or a lease comparison, since claims carry safe integers. A follower whose clock stepped back keeps the lower reading as `lastSeen` and takes over `timeoutMs` after it. While the clock is unusable `onGain`/`onLose` may lag (the machine does nothing until a usable reading comes), so an app must act only on `isLeader()`, which is false for such a reading, never on the callbacks alone. Prefer Web Locks; this is the fallback. A new tab does not ask "is
 there a leader": a paused leader would not answer while its lease still ran.
 
 ## Camera and audio
@@ -184,43 +234,49 @@ there a leader": a paused leader would not answer while its lease still ran.
 `streamSource` is the one adapter under both: it asks `getUserMedia`, hands the stream to an `attach`
 function the caller gives (a video element and a canvas, an audio graph) and always stops every track: on
 `stop`, when `attach` throws, and when `stop` came before the permission prompt was answered (the stream
-that arrives late is stopped at once and the start answers `stopped`). A track that throws on `stop` does
+that arrives late is stopped at once and the start answers `stopped`). A camera frame reader or frame handler
+that throws never escapes the timer callback (the optional `onProblem` callback is told) and does not end the polling: the next frame is scheduled even then (in a `finally`, after the reader and the handler ran). A track that throws on `stop` does
 not keep the others running. `mediaErrorCode` reads only the `name` of the error and maps it:
-`NotAllowedError`, `SecurityError` to `denied`; `NotFoundError`, `OverconstrainedError` to `not-found`;
+`NotAllowedError`, `PermissionDeniedError`, `SecurityError` to `denied`; `NotFoundError`, `DevicesNotFoundError`, `OverconstrainedError` to `not-found`;
 `NotReadableError`, `TrackStartError`, `AbortError` to `in-use`; anything else to `failed`. A missing
 `mediaDevices` or `getUserMedia` is `unsupported`.
 
 `cameraSource` polls a `FrameReader` supplied by the app at `intervalMs` (default 100, at least 10) and
 passes on only frames that `readCameraFrame` accepts: integer `width` and `height` from 1 to 4 096 and
-exactly `width * height * 4` bytes in a `Uint8ClampedArray`. `microphoneSource` passes on only buffers that
+exactly `width * height * 4` bytes in a `Uint8ClampedArray`. A frame reader or frame handler that throws never escapes the timer callback and never stops the polling; the optional `onProblem` callback is told `read-failed` or `handler-failed` (not a start result). `readSamples` returns a copy of the buffer it accepts. `microphoneSource` contains a throwing `onSamples` the same way (its optional `onProblem` is told `handler-failed`; the throw never reaches the audio graph) and passes on only buffers that
 `readSamples` accepts: a `Float32Array` of 1 to 1 048 576 finite values in [-1, 1] at 8 000 to 192 000 Hz.
 
 Permissions and secure contexts: `getUserMedia` needs HTTPS (or localhost); the prompt and its text belong to
 the browser. A page that is not in a secure context gets `undefined` for `mediaDevices`: `unsupported`.
 
+A group state stored under the old record name (before the hash input of `groupStateRecordName` was
+length-prefixed) is silently ignored: the reader looks only under the new name, so no state is found and the app asks
+for grants again. There is no migration at 0.0.0.
+
 ## What is NOT covered
 
-- **Not run in a real browser.** IndexedDB transaction timing, `onversionchange` ordering, structured clone
+- **Not run in a real browser, except the opt-in real-Chromium suite.** IndexedDB transaction timing, `onversionchange` ordering, structured clone
   of `CryptoKey` in every browser (Node 24 was used for the tests), Web Locks behaviour for frozen or
   back-forward-cached pages, `BroadcastChannel` delivery, `getUserMedia` error names in every browser: all
   per specification, none observed.
 - The fake IndexedDB is small (one tick per event, last commit wins between overlapping transactions); it
   checks the cases in `tests/browser/fake-idb.test.ts`, not every rule of the specification.
-- No encryption at rest, no key backup, no persistent-storage request, no migration of other schemas
+- No encryption at rest (except the group state), no key backup, no persistent-storage request, no migration of other schemas
   (a database of another version is refused, not converted).
 - The credential is stored as text; the layer does not look inside.
 
 ## Limits
 
-| Name                 | Value     |
-| -------------------- | --------- |
-| `nameMax`            | 100       |
-| `textMax`            | 8_192     |
-| `schemaVersion`      | 1         |
-| `recordVersion`      | 1         |
-| `frameSideMax`       | 4_096     |
-| `samplesMax`         | 1_048_576 |
-| `frameIntervalMinMs` | 10        |
+| Name                 | Value      |
+| -------------------- | ---------- |
+| `nameMax`            | 100        |
+| `textMax`            | 8_192      |
+| `schemaVersion`      | 1          |
+| `recordVersion`      | 1          |
+| `sealedMax`          | 16_777_216 |
+| `frameSideMax`       | 4_096      |
+| `samplesMax`         | 1_048_576  |
+| `frameIntervalMinMs` | 10         |
 
 ## Leader defaults
 
@@ -240,9 +296,11 @@ source and every code the source writes is listed.
 
 | Function                            | Codes                                                                                                                                       |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openKeyStore`                      | `bad-name` `unavailable` `blocked` `quota` `unsupported-version` `foreign-database` `failed`                                                |
+| `openKeyStore`                      | `bad-name` `unavailable` `blocked` `quota` `unsupported-version` `aborted` `closed` `bad-value` `foreign-database` `failed`                 |
 | `KeyStore` (every method)           | `bad-name` `bad-value` `extractable-private-key` `corrupt` `wrong-kind` `unsupported-version` `quota` `aborted` `closed` `blocked` `failed` |
 | `createSingleListener`              | `bad-config` `no-mechanism` `locks-failed`                                                                                                  |
 | `onError` of the listener           | `locks-failed` `channel-failed` `callback-threw`                                                                                            |
 | `leaderConfigProblem`               | `bad-config`                                                                                                                                |
+| `generateWrapKey`                   | `unsupported` `failed`                                                                                                                      |
+| `putGroupState`, `getGroupState`    | every `KeyStore` code, and the sealing codes of `docs/group.md` (not `quota`-specific)                                                      |
 | `start` of a camera or audio source | `denied` `not-found` `in-use` `unsupported` `failed` `stopped` `bad-config`                                                                 |

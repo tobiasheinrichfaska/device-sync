@@ -2,7 +2,8 @@
 // numbers and codes written in it.
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PUSH_LIMITS } from '../../src/push/index.ts';
+import { PUSH_LIMITS, buildRingRequest, generateVapidKeys } from '../../src/push/index.ts';
+import { b64, mulberry32, pairFromScalar, seededBytes, seededScalar } from './reference.ts';
 import { RELAY_LIMITS } from '../../src/relay/index.ts';
 
 const DOC = readFileSync(new URL('../../docs/push.md', import.meta.url), 'utf8');
@@ -65,5 +66,47 @@ describe('docs/push.md against the code', () => {
     ) as Record<string, unknown>;
     expect(Object.keys(v)).toEqual(expect.arrayContaining(['rfc8291', 'rfc8292']));
     expect(DOC).toContain('tests/vectors/push.json');
+  });
+  it('the RingParams table matches the code: required members are required, optional ones are not', async () => {
+    const rows = [...DOC.matchAll(/^\| `(\w+)`\s*\| (yes|no)\s*\|/gm)];
+    const table = Object.fromEntries(rows.map((m) => [m[1], m[2] === 'yes']));
+    expect(Object.keys(table).sort()).toEqual(
+      [
+        'ephemeral',
+        'lifetimeS',
+        'nowS',
+        'padding',
+        'random',
+        'subscription',
+        'ttl',
+        'urgency',
+        'vapid',
+      ].sort(),
+    );
+    const receiver = await pairFromScalar(seededScalar(mulberry32(1)));
+    const subscription = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/abc:def-123',
+      expirationTime: null,
+      keys: { p256dh: receiver.point, auth: b64(seededBytes(mulberry32(2), 16)) },
+    };
+    const rand = mulberry32(3);
+    // the documented example
+    const base = {
+      subscription,
+      vapid: { ...(await generateVapidKeys()), subject: 'mailto:ops@example.org' },
+      nowS: 1_800_000_000,
+      ttl: 900,
+      urgency: 'high' as const,
+      random: (n: number) => new Uint8Array(seededBytes(rand, n)),
+    };
+    expect((await buildRingRequest(base)).ok).toBe(true);
+    for (const [name, required] of Object.entries(table).filter(([, r]) => r)) {
+      const without: Record<string, unknown> = { ...base };
+      delete without[name];
+      const r = await buildRingRequest(without as unknown as typeof base);
+      expect(r.ok, `without ${name}`).toBe(false);
+      expect(required).toBe(true);
+    }
+    expect((await buildRingRequest({ ...base, lifetimeS: 3600, padding: 8 })).ok).toBe(true);
   });
 });

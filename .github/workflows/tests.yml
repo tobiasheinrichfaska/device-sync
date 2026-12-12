@@ -24,3 +24,27 @@ jobs:
       - run: npm run build
       - name: Declarations must not point at .ts files
         run: "! grep -rEn \"from '\\.{1,2}/[^']+\\.tsx?'\" dist"
+      - name: Consumer smoke test (packed tarball)
+        run: |
+          set -euo pipefail
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm init -y
+          npm install "$RUNNER_TEMP"/device-sync-*.tgz typescript@5.9.3 @types/node@24
+          cat > check.mjs <<'EOF'
+          import * as main from 'device-sync';
+          import * as conformance from 'device-sync/conformance';
+          if (typeof main.generateDeviceKeys !== 'function') throw new Error('entry broken');
+          if (typeof conformance.runConformance !== 'function') throw new Error('conformance broken');
+          EOF
+          node check.mjs
+          cat > check.ts <<'EOF'
+          import { emptyReplica, write, type Replica } from 'device-sync';
+          import { runConformance } from 'device-sync/conformance';
+          const r: Replica = emptyReplica('a');
+          const w = write(r, 'notes', 'n1', { title: 'x' });
+          export const ok: boolean = w.ok;
+          export const run: typeof runConformance = runConformance;
+          EOF
+          npx tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --lib es2022,dom --skipLibCheck false check.ts

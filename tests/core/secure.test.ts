@@ -28,7 +28,7 @@ describe('isPoint reads one spelling per point', () => {
     expect(isPoint(dh)).toBe(true);
     const twin = dh.slice(0, -1) + ALPHABET[ALPHABET.indexOf(dh.at(-1) as string) ^ 1];
     expect(twin).not.toBe(dh);
-    expect(fromBase64url(twin)).toEqual(fromBase64url(dh)); // same 65 bytes, another text
+    expect(() => fromBase64url(twin)).toThrow(); // the decoder refuses the second spelling too
     expect(isPoint(twin)).toBe(false);
   });
 

@@ -203,6 +203,24 @@ describe('timeouts and failures', () => {
     expect(callee.peer.closedCount).toBeGreaterThan(0);
   });
 
+  it('a clock reading that is NaN at the deadline tick does not leave the deadline unarmed', async () => {
+    const time = new VirtualTime();
+    let broken = false;
+    const callee = make(
+      'callee',
+      time,
+      {},
+      { handshake: { offerMs: 1000 }, clock: () => (broken ? Number.NaN : time.now) },
+    );
+    expect(callee.c.wait().ok).toBe(true);
+    broken = true;
+    time.advanceTo(1000);
+    expect(callee.c.status().phase).toBe('awaiting-offer');
+    broken = false;
+    time.advanceTo(5000);
+    expect(callee.c.status()).toMatchObject({ phase: 'failed', failure: 'offer-timeout' });
+  });
+
   it('the caller gives up waiting for an answer', async () => {
     const time = new VirtualTime();
     const caller = make('caller', time, {}, { handshake: { answerMs: 500 } });
@@ -234,6 +252,22 @@ describe('timeouts and failures', () => {
     expect(caller.c.status().phase).toBe('awaiting-answer');
   });
 
+  it('close during the candidate wait settles makeOffer at once and leaves no listener or timer', async () => {
+    const time = new VirtualTime();
+    const caller = make('caller', time, { gatherState: 'gathering' });
+    let settled: unknown;
+    const offer = caller.c.makeOffer().then((r) => (settled = r));
+    await settle();
+    expect(settled).toBeUndefined();
+    caller.c.close();
+    await offer;
+    expect(settled).toMatchObject({ ok: false });
+    expect(time.now).toBe(0);
+    expect(
+      (caller.peer as unknown as { count(t: string): number }).count('icegatheringstatechange'),
+    ).toBe(0);
+  });
+
   it('finished gathering is noticed before the wait is over', async () => {
     const time = new VirtualTime();
     const caller = make('caller', time, { gatherState: 'gathering' });
@@ -255,9 +289,9 @@ describe('timeouts and failures', () => {
     const time = new VirtualTime();
     const caller = make('caller', time, { failIce: true });
     const callee = make('callee', time);
-    val(
-      await caller.c.acceptAnswer(val(await callee.c.acceptOffer(val(await caller.c.makeOffer())))),
-    );
+    // the failure that happens while the answer is applied is reported by acceptAnswer too
+    const answer = val(await callee.c.acceptOffer(val(await caller.c.makeOffer())));
+    expect(await caller.c.acceptAnswer(answer)).toEqual({ ok: false, reason: 'ice-failed' });
     expect(await caller.c.opened()).toEqual({ ok: false, reason: 'ice-failed' });
   });
 
@@ -390,6 +424,42 @@ describe('sending into a slow link', () => {
     expect(await caller.c.drain()).toEqual({ ok: true, value: null });
   });
 
+  it('drain on a channel closed by the peer with unsent data answers closed', async () => {
+    const time = new VirtualTime();
+    const { caller, callee } = await connect(time);
+    const ch = caller.peer.channel as FakeChannel;
+    ch.bufferedAmount = 5000;
+    expect((await caller.c.send(Uint8Array.of(1, 2, 3))).ok).toBe(true);
+    callee.c.close();
+    await settle();
+    expect(await caller.c.drain()).toEqual({ ok: false, reason: 'closed' });
+  });
+
+  it('drain on a closed channel with nothing unsent stays ok', async () => {
+    const time = new VirtualTime();
+    const { caller, callee } = await connect(time);
+    callee.c.close();
+    await settle();
+    expect(await caller.c.drain()).toEqual({ ok: true, value: null });
+  });
+
+  it('drain does not hide a queued send that failed because the connection closed', async () => {
+    const time = new VirtualTime();
+    const { caller } = await connect(time);
+    const ch = caller.peer.channel as FakeChannel;
+    ch.bufferedAmount = L.highWaterBytes + 1;
+    const sending = caller.c.send(Uint8Array.of(1));
+    await settle();
+    const d = caller.c.drain();
+    await settle();
+    caller.c.close();
+    const [sr, dr] = await Promise.all([sending, d]);
+    expect(sr.ok).toBe(false);
+    expect(dr.ok).toBe(false);
+    ch.bufferedAmount = 0;
+    expect((await caller.c.drain()).ok).toBe(true);
+  });
+
   it('a send that throws is reported as send-failed', async () => {
     const time = new VirtualTime();
     const { caller } = await connect(time);
@@ -477,6 +547,51 @@ describe('configuration', () => {
     const o2 = { ...base(), createPeer: (c: unknown) => ((seen = c), new FakePeer()) };
     createDirect(o2);
     expect(seen).toEqual({ iceServers: [] });
+  });
+});
+
+describe('closeReason after a failure', () => {
+  it('a failed connection does not report peer-closed', async () => {
+    const time = new VirtualTime();
+    const a = make('caller', time, { failIce: true });
+    const b = make('callee', time, { failIce: true });
+    const off = await a.c.makeOffer();
+    if (!off.ok) throw new Error(off.reason);
+    const ans = await b.c.acceptOffer(off.value);
+    if (!ans.ok) throw new Error(ans.reason);
+    await a.c.acceptAnswer(ans.value);
+    await settle();
+    await settle();
+    expect(a.c.status().phase).toBe('failed');
+    expect(a.c.status().failure).toBe('ice-failed');
+    expect(a.c.closeReason()).toBeUndefined();
+    // an app that closes after the failure does not turn it into a cancellation
+    a.c.close();
+    a.c.close('protocol');
+    expect(a.c.closeReason()).toBeUndefined();
+    expect(a.c.status().failure).toBe('ice-failed');
+  });
+
+  it('a channel that closes before the connection opened is a failure, not peer-closed', async () => {
+    const time = new VirtualTime();
+    const a = make('caller', time);
+    const b = make('callee', time);
+    const off = await a.c.makeOffer();
+    if (!off.ok) throw new Error(off.reason);
+    const ans = await b.c.acceptOffer(off.value);
+    if (!ans.ok) throw new Error(ans.reason);
+    (a.peer.channel as { emit(t: string): void }).emit('close');
+    expect(a.c.status().phase).toBe('failed');
+    expect(a.c.status().failure).toBe('channel-closed');
+    expect(a.c.closeReason()).toBeUndefined();
+  });
+
+  it('a second close never overwrites the first reason', async () => {
+    const time = new VirtualTime();
+    const a = make('caller', time);
+    a.c.close('protocol');
+    a.c.close();
+    expect(a.c.closeReason()).toBe('protocol');
   });
 });
 

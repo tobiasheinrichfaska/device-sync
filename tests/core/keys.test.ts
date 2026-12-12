@@ -105,3 +105,13 @@ describe('checkCode', () => {
     await expect(checkCode('Bad', A, k)).rejects.toThrow(/invalid appId/);
   });
 });
+
+describe('checkCode device id (review C4)', () => {
+  it('refuses a lone surrogate, a format character, a control character and "|"', async () => {
+    const pub = await publicKeys(await generateDeviceKeys());
+    for (const id of ['a\ud800b', 'a\udc00', 'a​b', 'a‮b', 'a\u0085b', 'a|b', '']) {
+      await expect(checkCode('demo', id, pub)).rejects.toThrow(TypeError);
+    }
+    await expect(checkCode('demo', 'dev-ü😀', pub)).resolves.toMatch(/^\d{4}/);
+  });
+});

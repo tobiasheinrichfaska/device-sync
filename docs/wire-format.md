@@ -23,7 +23,7 @@ the vectors in `tests/core/` pin the behaviour.
 
 Only plain JSON is canonical. Anything else throws a `TypeError` instead of being read as something
 other than what a receiver gets from the JSON text: `Date`, `Map`, `Set`, class instances (anything
-whose prototype is not `Object.prototype` or null), objects with a `toJSON`, functions, symbols,
+whose prototype is not `Object.prototype` or null), functions (so a `toJSON` member that is a function throws; any other `toJSON` member is an ordinary member), symbols,
 `bigint`, `NaN`, `Infinity`, `undefined` in an array, cycles, and nesting deeper than 512 levels.
 
 `checkValue(value)` = base64url(SHA-256(UTF-8(canonical(value)))), always 43 characters.
@@ -31,7 +31,7 @@ whose prototype is not `Object.prototype` or null), objects with a `toJSON`, fun
 ## Markers
 
 `marker(appId, kind, version)` = `${appId}-${kind}:${version}`. `appId` must match
-`^[a-z][a-z0-9]{1,15}$`. Every marker enters hashes, key derivation and AAD, so a different `appId` never
+`^[a-z][a-z0-9]{1,15}$`. `marker` throws `invalid appId` for anything else: in the low-level layers (the strict wire readers and writers of core, post and group, e.g. `readPostMessage`, `readMailbox`, `readEnvelope`, `parseHello`, `parseSealedMessage`, `readFileHeader`, `addEnvelopes`, `pruneMailbox`, `postStart`, `dayChecks`, `mailboxCheck`, `envelopeId`, `parseGrant`) and in the log layer's judging entry points (`readChanges`, `receiveJudged`, `signChange`; an empty data set is the same mistake) an invalid app id is a programming error and throws (`readChanges` and `receiveJudged` only once a key is known; before that a change is pending). Only the drivers and predicates named in `docs/sync.md` and `docs/channel.md` answer a code or `false`. Every marker enters hashes, key derivation and AAD, so a different `appId` never
 produces the same bytes. All markers of this format use version `2` (`FORMAT_VERSION`).
 
 ## Device keys and points
@@ -52,8 +52,8 @@ ${marker(appId, 'device', 2)}|${n}:${deviceId}|${n}:${sig}|${n}:${dh}
 
 where each `${n}` is the decimal **UTF-8 byte length** of the field after it, so no field can be shifted
 into another (without the prefixes, `('a', 'b|c')` and `('a|b', 'c')` gave the same code). Both keys must
-be points (`isPoint`) and the device id non-empty without a control character (U+0000 to U+001F, U+007F)
-or `|`; anything else is a programming error and throws a `TypeError`. Take the first ten bytes of the
+be points (`isPoint`) and the device id non-empty without a control character (`\p{Cc}`), format
+character (`\p{Cf}`), lone surrogate or `|` (no length cap); anything else is a programming error and throws a `TypeError`. Take the first ten bytes of the
 hash as five big-endian 16-bit numbers; each modulo 10000, zero-padded to four digits, joined by single
 spaces: `dddd dddd dddd dddd dddd`. The five groups carry about **66 bits** (5 x log2 10000 = 66.4):
 enough to catch a mistake or a casual swap, not a lasting protection against an attacker who can grind
@@ -110,7 +110,7 @@ for the parser), the origin (`time`, `by`) and the own device id with the strict
 answer `{ ok: false, reason }` instead of creating a change a conforming receiver would refuse
 (which would block everything later from this device, the numbering being gapless). Reasons:
 `invalid-name`, `invalid-value`, `too-large`, `too-many-fields`, `invalid-origin`, `invalid-device`,
-`too-many-devices` (more than `maxDevices` unresolved concurrent writes to the fields: one `knew` could not
+`too-many-devices` (more than `maxDevices` unresolved concurrent writes to the fields, for a final deletion the heads of all fields of the record: one `knew` could not
 name them all), `clock-overflow`, plus
 `no-fields`, `no-record`, `record-deleted`, `unknown-change`, `unchanged`. The stored value is a copy.
 
@@ -143,7 +143,7 @@ everything the head's author knew (the causal hold), and notices compare only he
 names the heads over all fields of the record. So the number of devices named is the number of
 **unresolved concurrent** writes, not the number of devices that ever wrote the field: a field written
 by 80 devices one after another, each synced first, stays writable (`too-many-devices` only happens with
-more than `maxDevices` unresolved heads). A record the author never held gives `{}`. Devices with
+more than `maxDevices` unresolved heads). The heads of a final deletion are counted over ALL fields: devices that hold the last writes of different fields, which do not conflict with each other, still count one each, so a record whose fields were last written by more than `maxDevices` devices cannot be finally deleted by this device (`too-many-devices`) until `maxDevices` is raised (`tests/log/audit54.test.ts`); a deletion must name every head it knew, or a receiver could not tell what it erased. A record the author never held gives `{}`. Devices with
 number 0 are left out; keys are sorted. Every decision of the model asks `knew` only about such
 devices, so it decides exactly as with the whole stand (`tests/log/basis.test.ts`, 400 random runs).
 `concurrent(a, b)`: both carry `knew`, come from different devices, and neither knew the other
@@ -174,7 +174,9 @@ the 64-byte P1363 form (r, s), 86 base64url characters. Signing normalises to **
 becomes n - s; n is the order of the P-256 group, `FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551`),
 and verification refuses a high s, because (r, n - s) also verifies and would give a signed change a
 second spelling. Verification is strict: a signature that is not canonical base64url (one spelling
-per signature), not 64 bytes, high-s, or not valid is simply `false`.
+per signature), not 64 bytes, high-s, or not valid is simply `false`. A text with a **lone surrogate** has no
+UTF-8 form (an encoder would silently write U+FFFD, so two different texts would carry one signature):
+`signText` throws a `TypeError` for it (as `canonical` does) and `verifyText` answers `false`.
 
 **Signed text of a change** (`changeSigningText(appId, change, dataSet)`):
 
@@ -192,7 +194,8 @@ ${appId}-change:2|${canonical({ v: 2, set: dataSet, device, seq, clock, collecti
   the content (`fields`, `knew`, `time`, `by`) is bound through it.
 - `prev` is the **hash chain**: the LINK of the SAME device's previous change (`seq - 1`).
   `changeLink(change)` = base64url(SHA-256(canonical({v, device, seq, clock, collection, id, kind,
-  check, prev}))), that is the signed head with its content check value and its own `prev`; only
+  check, prev}))), that is the signed head with its content check value and its own `prev`; `kind` here is the
+  signed kind, so a `redacted` change is written as `set` (an erased change keeps the link of the original `set`); only
   the app marker and the data set (the same for every change of a data set, and unknown to a replica)
   are left out. The link therefore covers EVERY signed member: two versions of one number that differ
   in clock, collection, record, kind or content have different links, and so does every later number
@@ -216,7 +219,7 @@ for that change), the first rule that applies decides. Every `false` carries a r
    `by`, `check`, `prev`, `sig` (for a `redacted` change: other than `device`, `seq`, `clock`,
    `collection`, `id`, `kind`, `check`, `prev`, `sig`): `false`, `unknown-member` (the signature does
    not cover it, so it would travel unchecked);
-2. the app's special-case hook (`checked` / `false` (`not-allowed`) / `pending`; undefined = go on);
+2. the app's special-case hook (`checked` / `false` (`not-allowed`) / `pending`; undefined = go on; any other answer, a Promise or a throw refuses as `not-allowed`);
 3. no `sig` or no `check`: `false`, `unsigned`;
 4. `prev` missing after the first change, or present on the first: `false`, `bad-prev` (a signature
    made without the chain must not make a change valid);
@@ -235,7 +238,13 @@ for that change), the first rule that applies decides. Every `false` carries a r
     different signed text (head or check value): `false`, `equivocation` (two changes of one author
     are in hand and both verified under its key: this is a proof); the same when its `prev` is not
     the link of the predecessor (`device#seq-1`) the log or the batch holds, or the batch holds a
-    successor whose `prev` names another change;
+    successor whose `prev` names another change; and a change whose `clock` is not above the clock of
+    its predecessor (`device#seq-1`, held or earlier in the batch, or a successor already in the batch
+    whose clock is not above its own) is `false`, `bad-clock` (an honest device takes `max seen + 1`, so
+    its clocks rise with its numbers; without the rule the winner of a field would depend on how much
+    of the log a replica keeps, and a caught-up replica could end with another value than a full one;
+    a snapshot with retained changes of one device whose clocks do not rise is unreadable, and a stored
+    replica of that kind is not read, `bad-clock`);
 11. a `delete` and the app's `allowFinalDelete(author, change, state)` does not say yes (it is
     **missing by default**, so a final deletion is judged `false`, `delete-not-allowed`: it is
     irreversible, the id is dead for ever, and every member's signature makes one valid);
@@ -249,7 +258,10 @@ gap of its own number). A deletion that is judged right but that `merge` holds b
 author's numbering, a `knew` it cannot reach, a clock jump) does not count: the erased change is
 `pending` (not taken, not forwarded), and the same when the deletion itself is `pending`;
 without any deletion in sight it is `false`, `redacted-without-deletion` (in a partial session, see
-below, it waits instead). Otherwise a forwarder could erase a signed write at a victim while the
+below, it waits instead). The key source (`keyFor`) is asked against that same replica, the verified erased
+changes that still wait for their deletion included (they have no content, so they only fill the numbering
+gap of their author and cannot introduce a key; otherwise an erased change B#1 waiting for the deletion C#1,
+with C's key coming from B#2 held behind B#1, would never resolve). Otherwise a forwarder could erase a signed write at a victim while the
 deletion is not applied there. In `readChanges` and `receiveJudged` the verdicts do not depend on
 the order of the batch, its piece structure, the order in which keys become known, or whether a
 verified change that `merge` holds back (a causal hold) is merged yet: the key source is asked
@@ -258,10 +270,18 @@ changes, and a device whose key was once vouched for stays checkable whether or 
 removed or has fallen out of trust since (`tests/trust/round4.test.ts`, F1: removal first, after, or
 hidden behind a causal hold). A key source whose answer depends on the replica for other reasons
 (not the trust layer's) is not covered by this sentence. The set of erased
-changes that count is the greatest set consistent with itself; it is found with one linear pass over
+changes that count is the greatest set consistent with itself; it is found with one O(n log n) pass over
 the dependencies (an erased change whose record has no deletion that can still apply is dropped, which
-opens a gap that kills the later deletions of its author, and so on) and a few merges, so a chain of
-erased changes that each need the next one costs linear time (`tests/log/review4.test.ts`, N6).
+opens a gap that kills the later changes of its author and the changes whose `knew` names past the gap;
+a change that dies no longer lifts the clock, which kills the changes only it brought within
+`MAX_CLOCK_JUMP`; and so on) and a few merges, so a chain of erased changes that each need the next
+one, directly or through a clock jump, costs O(n log n) (`tests/log/review4.test.ts`, N6;
+`tests/log/audit69.test.ts`: a chain of 400 clock-jump levels takes 3 merges). The pass counts a change
+as lifting the clock even when it could only apply after what it lifts; a cascade built on such
+cycles (signed clock jumps of more than `MAX_CLOCK_JUMP`, never in honest input) is cut after 8
+rounds: from then on no change counts on clock support from the batch, so the erased changes taken
+are still consistent (each has its deletion applied) but some that would count wait and come again
+(at most about 11 merges per batch). The sender's choice of what to leave out (an erased change whose deletion is not sent, and everything later of its author; a `knew` that names something not sent) is linear as well, also for a chain of such cuts (`tests/log/prune.test.ts`).
 
 **Verdicts.** `checked`: taken. `pending`: neither taken nor forwarded, it comes again. `false`:
 forgery. `readChanges` judges the batch (`admit`, then `settle`, which repeats while taken changes
@@ -294,6 +314,8 @@ app's `mayWrite`.
   replicas do not heal by themselves. An erased change (`y:1 redacted`) whose deletion was the other
   version is refused as `redacted-without-deletion` for ever on a device holding the harmless
   version: the signal is the reason code.
+- `field-rules`: the app's `fieldRules` answered a code for the change (`Session.refusalDetail`,
+  `Rejection.detail`); see `docs/field-rules.md`. Like `not-allowed` it refuses the whole session.
 - `tip-mismatch` (refusal `diverged`, see "A rejected change ends the session"): a `stand` names
   another link for a number this device holds. The link covers the whole signed head and the chain, so
   ANY difference in the history behind the position, in head or content, shows at the first `stand`
@@ -311,6 +333,8 @@ app's `mayWrite`.
   honest devices removed and an attacker could block all synchronisation with a forged tip.
 - `bad-prev`: a change that is not spelled right (no chain link after the first change); a sender that
   follows the format never produces it.
+- `bad-clock`: the change's clock is not above the clock of the same device's previous number; a sender
+  that follows the format never produces it.
 - `delete-not-allowed`: pass `allowFinalDelete` if the app has final deletions at all.
 - the others name the rule that failed.
 
@@ -407,25 +431,27 @@ exactly the shape, and never throw (a throwing getter, a revoked proxy or a thro
 One object, `LIMITS`, holds every default; the parsers, `pieces` and the session functions take
 `{ limits: Partial<Limits> }` to override some of them for one call.
 
-| Limit               | Default  | Meaning                                                                                         |
-| ------------------- | -------- | ----------------------------------------------------------------------------------------------- |
-| `maxFields`         | 40       | Fields in one `set` change                                                                      |
-| `maxText`           | 2000     | Characters of one text inside a value                                                           |
-| `maxValueChars`     | 16000    | JSON characters of one field value                                                              |
-| `maxDepth`          | 6        | Nested lists/objects in one value                                                               |
-| `maxEntries`        | 200      | Entries in one list or object of a value                                                        |
-| `maxDevices`        | 50       | Devices in one `knew` (concurrent heads of a field)                                             |
-| `maxStandDevices`   | 10000    | Devices in the vector of a `stand` or `done` and in its `tips` (over: session ends, no refusal) |
-| `maxChanges`        | 500      | Changes in one message                                                                          |
-| `pieceBytes`        | 12000    | Size at which a piece is cut (UTF-8 bytes of JSON)                                              |
-| `maxMessageChars`   | 1000000  | One `changes` message as JSON text (all its changes together); more is refused                  |
-| `maxSessionChanges` | 100000   | Changes one session carries: a sender cuts its answer here, a receiver ends reading here        |
-| `maxSessionChars`   | 16000000 | JSON characters of the changes one session carries (same: cut, not refusal)                     |
-| `maxGroupChanges`   | 400000   | `maxSessionChanges` while an erased change waits for its deletion (indivisible group)           |
-| `maxGroupChars`     | 64000000 | `maxSessionChars` while an erased change waits for its deletion                                 |
-| `maxPendingChanges` | 2000     | Changes still unverifiable AFTER the key-learning rounds of a session (cut, not refusal)        |
-| `maxName`           | 120      | Field name, `by`, keys inside a value                                                           |
-| `maxId`             | 200      | Collection name and record id                                                                   |
+| Limit                | Default   | Meaning                                                                                                                                                |
+| -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxFields`          | 40        | Fields in one `set` change                                                                                                                             |
+| `maxText`            | 2000      | Characters of one text inside a value                                                                                                                  |
+| `maxValueChars`      | 16000     | JSON characters of one field value                                                                                                                     |
+| `maxDepth`           | 6         | Nested lists/objects in one value (an override above 56 is lowered to 56: the readers' depth 64 minus the 8 levels of an exchange file around a value) |
+| `maxEntries`         | 200       | Entries in one list or object of a value                                                                                                               |
+| `maxDevices`         | 50        | Devices in one `knew` (concurrent heads of a field)                                                                                                    |
+| `maxStandDevices`    | 10000     | Devices in the vector of a `stand` or `done` and in its `tips` (over: session ends, no refusal)                                                        |
+| `maxChanges`         | 500       | Changes in one message                                                                                                                                 |
+| `pieceBytes`         | 12000     | Size at which a piece is cut (UTF-8 bytes of JSON)                                                                                                     |
+| `maxMessageChars`    | 1000000   | One `changes` message as JSON text (all its changes together); more is refused                                                                         |
+| `maxSessionChanges`  | 100000    | Changes one session carries: a sender cuts its answer here, a receiver ends reading here                                                               |
+| `maxSessionChars`    | 16000000  | JSON characters of the changes one session carries (same: cut, not refusal)                                                                            |
+| `maxGroupChanges`    | 400000    | `maxSessionChanges` while an erased change waits for its deletion (indivisible group)                                                                  |
+| `maxGroupChars`      | 64000000  | `maxSessionChars` while an erased change waits for its deletion                                                                                        |
+| `maxPendingChanges`  | 2000      | Changes still unverifiable AFTER the key-learning rounds of a session (cut, not refusal)                                                               |
+| `maxSnapshotChanges` | 400000    | Retained changes in one snapshot (`docs/snapshot.md`): more is refused, never cut                                                                      |
+| `maxSnapshotChars`   | 128000000 | One snapshot as JSON text (UTF-16 units): more is refused, never cut                                                                                   |
+| `maxName`            | 120       | Field name, `by`, keys inside a value                                                                                                                  |
+| `maxId`              | 200       | Collection name and record id                                                                                                                          |
 
 Where the two earlier implementations differed, the larger value is the default (fields per change,
 text per value). The check value (43) and signature (86) lengths are fixed by the core layer.
@@ -448,7 +474,15 @@ offending piece (in `receiveJudged`: of the whole session) is taken. `Session.re
   names the device whose history differs, `refusalDevice` stays unset; see `proveEquivocation`.
 - `unexpected`: a DIFFERENT second `stand` (`repeated-stand`) or a different second `done`
   (`repeated-done`) in one session. Every `stand` costs an answer, so one is enough. An IDENTICAL
-  repeat (a transport that delivers a message twice) is ignored: no answer, no refusal.
+  repeat (a transport that delivers a message twice) is ignored: no answer, no refusal. A
+  SECOND `changes` message with `last: true` that differs from the first one is refused as
+  `unexpected` with the reason `repeated-changes`: otherwise each further last piece would restart
+  the per-session budgets (`maxSessionChanges`, `maxSessionChars`, `maxGroupChanges`, the `quota`
+  hook). An identical repeat of the last piece is ignored. Pieces before the last may come in any
+  order, but after the last piece a `changes` piece that is not an identical repeat of a piece already
+  received (the non-last pieces are remembered by hash, up to 100000) is refused the same way
+  (`repeated-changes`); the refusal leaves what the session already took and sent untouched, and
+  nothing in such a piece is judged or merged.
 
 **Memory.** `receiveJudged` holds verified changes (to take), verified erased changes (waiting for
 their deletion) and changes whose author's key is unknown, at most `maxSessionChanges` changes and
@@ -490,6 +524,9 @@ A large honest history must never make a join impossible, so size limits do not 
   false when either side cut (`truncated`, `peerMore`, `sentMore`); run the next session. Sessions
   repeat until a session is complete. In a partial session an erased change without a deletion in
   sight is not a forgery but a cut: it waits (not refused).
+- **Held for approval** (`docs/approval.md`) is not a cut: `outcome(...).complete` stays true and the
+  fingerprints still differ; `outcome(...).held` counts this replica's held changes, so an app can tell
+  "decide first" (`held > 0`) from "run the next session" (`complete` false).
 - **Hostile input** is unchanged: forged, equivocating, unreadable, unexpected and not-allowed
   changes refuse the session at the piece that carries them. A hostile change AFTER the cut is not
   seen (reading had ended).
@@ -554,8 +591,8 @@ Trust is derived from the log and from `direct` (the devices met in person, with
 person), never stored (`computeTrust`, `deviceStatus`). The result is a function of the SET of changes
 and of `direct`: the order changes arrived in, the order records were created in and the order of the
 met list change nothing (property test over 400 random scenarios, `tests/trust/order.test.ts`, and a
-differential test of 3200 scenarios against an independent reference written from these rules,
-`tests/trust/reference.test.ts`). No rule iterates until it settles on its own result: the only
+differential test of 3200 scenarios (7 devices) plus 600 of 12 and 600 of 16 devices against an
+independent reference written from these rules, `tests/trust/reference.test.ts`). No rule iterates until it settles on its own result: the only
 iteration is the synchronous rounds of rule 1, with a fixed bound.
 
 **What a removal means (read this first).** A removal ends a device's standing as a VOUCHER and as a
@@ -593,6 +630,12 @@ itself is always a root and its own writes always count.
    that is later given another role by a vouching device stops vouching, but whoever it introduced
    while it vouched is not taken out of P again by that (P only grows: a device that joined stays, the
    rounds are bounded, so a derivation always ends; test `N10` in `tests/trust/review5.test.ts`).
+   Devices that demote each other (each writes a role that withdraws the other's vouching, both newer
+   than the introducing write) would make the voucher flags flip every round: a flag that has flipped
+   4 times in one derivation is pinned to non-voucher for the rest of it. Rounds are synchronous, so
+   every device pins the same members in the same round whatever the delivery order, and the work
+   stays a small multiple of the writes (`tests/trust/audit82.test.ts`); flags that never reach 4
+   flips behave as before.
    What this means in the demotion cases: whoever the voucher introduced WHILE its newest entry said
    it vouches stays in P; the voucher flag follows the newest entry, so what it introduces after the
    demotion does not join, and a device that was only waiting for a vouch from it when the demotion
@@ -611,30 +654,44 @@ itself is always a root and its own writes always count.
    verified identity field (`name`, `sig`, `dh`, `role`, `relayId`, `private`) of the entry of `w`.
 3. **Removals**, rank by rank (rank ascending), all devices of one rank acting at the same time.
    A device `r` of P that is reachable acts when it is NOT removed by a device of a STRICTLY lower
-   rank (this device itself never loses the right to remove: it holds its own log) and it vouches:
-   then for every device `t` into whose entry `r` wrote a **verified** `removed: true` (an
+   rank (this device itself never loses the right to remove: it holds its own log), it vouches,
+   and it is reachable from the roots inside P by a chain that passes no device removed so far (by
+   a strictly lower rank; this device itself is never cut off): a device whose every chain passes
+   through a removed device carries no authority, although it stays in P and checkable. Then for
+   every device `t` into whose entry `r` wrote a **verified** `removed: true` (an
    unverifiable write does not shadow a verified one, whatever the order; a write of the device into
    its own entry and a later `removed: false` count for nothing), the removal is **effective** when
-   `r` is reachable from the roots inside P by a chain that does not pass through `t`; `t` is then
-   removed. There is **no tie-break by device id** (a joining device chooses its own id): two devices
-   of EQUAL rank that remove each other are both removed, whichever id is smaller. What follows,
+   `r` is reachable from the roots inside P by a chain that passes neither through `t` nor through a
+   device removed so far; `t` is then removed. There is **no tie-break by device id** (a joining device chooses its own id): two devices
+   of EQUAL rank that remove each other are both removed, whichever id is smaller (for a viewer that
+   holds BOTH removal records: a transport that stops exchanging with a device it sees removed can keep
+   one record from a viewer, and then the viewers end in different states, `docs/sync.md`). What follows,
    stated plainly: (a) a removal made by a device PERSISTS after that device is itself removed by a
    device of the same or a higher rank; only a device of lower rank can undo the damage, by
    removing the remover (then the remover's removals no longer count, as it is removed at a lower
    rank); (b) any voucher can remove the devices it can reach (inherent in the voucher strategy: the
    app chooses `vouchRoles`, and who may hold the role); (c) a removed device cannot be restored:
    it comes back as a NEW device id; (d) a compromised voucher cannot make its own removal void by
-   tampering with the remover's entry. The result is a function of the viewer's `direct`: a viewer
+   tampering with the remover's entry; (e) a device whose every chain passes through a device
+   removed by a rank LOWER than its own (a puppet a compromised voucher entered, the voucher then
+   removed by an administrator above it) cannot remove anybody, whatever order the changes arrive
+   in; if the voucher is removed only by the puppet's rank or a higher one, the puppet's removals
+   persist as in (a); a voucher that was not removed vouching for the puppet again gives it its
+   authority back (audit 67, `tests/trust/audit67.test.ts`). The result is a function of the viewer's `direct`: a viewer
    who met B in person gives B rank 0, and a removal by B then acts before a removal by a device
    of rank 1 (so two honest viewers with different met devices can disagree about who is trusted;
    `tests/trust/round4.test.ts`, F6, states the exact outcomes). `direct` is per viewer by design.
 4. **Key consistency**, after the removals: for every device `d`, all values ever written for its
-   `sig` and `dh` by devices of P that vouch and are NOT removed (the whole history, signatures
-   checked, not only the newest) are collected. More than one distinct `sig` or `dh`: `d` is not
+   `sig` and `dh` by the devices that vouch in **T0**, rule 1 run again without the removed devices
+   (the trust after the removals, before key conflicts; the whole history, signatures checked
+   under the keys T0 gives the writer, not only the newest) are collected. A device that is in P only
+   through a removed voucher is not in T0, so the keys it writes carry no authority. More than one distinct `sig` or `dh`: `d` is not
    trusted through the chain (reason `key-conflict`); a met device keeps the keys learned in person,
-   a conflicting vouch is ignored and reported (`key-mismatch`). More than one distinct `relayId`: the
+   a conflicting vouch is ignored and reported (`key-mismatch`). A relay id may change (re-enrolment), so for it only the newest write of each voucher counts; more than one distinct
+   such newest `relayId` across the vouchers: the
    relay id is dropped (`relay-conflict`), the device stays trusted. **What a removed device wrote
-   carries no authority for key conflicts, and a removed device does not vouch** (what it introduced
+   carries no authority for key conflicts, nor does what a device in P only through a removed device
+   wrote, and a removed device does not vouch** (what it introduced
    later joins nothing, and what it wrote into other entries is not read as vouching). It does
    have effect on removals made in rank order: a removal it made persists while it is not removed by
    a device of lower rank (rule 3). Keys of an id never
@@ -650,20 +707,30 @@ itself is always a root and its own writes always count.
    signed changes verifiable: otherwise honest devices that took one of its changes could never
    take what depends on it, and the verdict would depend on what `merge` currently holds. The entry
    is read from the writes of vouchers that were not removed (keys written by a removed device are
-   not used); where only removed devices vouched, the entry as P has it, unless those disagree on the
-   signing key, which makes it ambiguous and the device not checkable. A removal ends trust from now
+   not used); where only removed devices vouched, the entry as P has it, unless the vouching writes
+   of P as it ends (a device that vouched once and has stopped, or was removed, counts for nothing)
+   name more than one signing key, which makes it ambiguous and the device not checkable. A removal ends trust from now
    on, not what the device wrote before or after. Hiding ("deleting") an entry ends nothing.
 
 Reasons (`deviceStatus(replica, id, { ...options, direct })`: `{ trusted, checkable, removed,
 reasons }`): `key-conflict`, `key-mismatch`, `relay-conflict`, `removed`, `not-vouched`.
 `listDevices` is only a display of the raw entries (what some device wrote last, whoever it was, a
 device writing its own role included): never use it for authorization. `addDevice` and `removeDevice`
-decide against the derived state, not against the raw entry. `deviceKeySource` gives the key of every
+(`removeDevice` of an id with no entry here answers `not-entered`, never a silent ok: repeat it once the entry has arrived; of the device's OWN id it answers `self`, since a write into one's own entry counts for nothing; a HIDDEN, i.e. soft-deleted, entry is removed like any other and stays hidden, because the derivation ignores hiding: `listDevices` does not show such an entry although it may still be trusted, so ask `computeTrust`/`deviceStatus`; `renameDevice` and `setDevicePrivate` answer `not-entered` for a hidden entry)
+decide against the derived state, not against the raw entry; so does `addDevice` of the device's OWN
+entry (audit 75): it answers `removed` when the derivation counts a removal of this device
+(`Trust.selfRemoved`) or when a `removed: true` in its entry comes from a writer the derivation cannot
+place (not in `checkable`, e.g. while `direct` names nobody: fail safe); a `removed: true` written by a
+placed device that does not count (a plain member, a removed device) does not lock the device out of
+its own entry. `deviceKeySource` gives the key of every
 checkable device (rule 5: not only T), derives once per replica state, and lists the device
 collection in `neverErase`.
 
 Cost. One pass over the log builds an index of the entries (kept per log array); the rounds then
-touch only the entries a newly vouching device wrote, so a chain of 400 devices derives in about 10 ms
+touch only the entries a newly vouching device wrote (a voucher flag that flips 4 times is pinned to
+non-voucher, so mutually demoting devices cannot make the rounds repeat), the removal pass rebuilds its
+reachability tree only when a removed device that has outgoing vouching edges was added (a removed
+leaf changes no chain), so a chain of 400 devices derives in about 10 ms
 once its signatures are checked (checks are remembered per change). `readChanges` of a long chain is
 linear in practice because the key source is asked against the replica plus the waiting changes (see
 "Verdicts").
@@ -680,6 +747,7 @@ What the derivation does not decide (limits an app handles):
   relay ids, removals by unreachable or removed devices), not a trusted administrator's choice of a
   name or a role.
 - Removing a device does not stop it from writing (see "What a removal means").
+- The list of devices met in person stores only the 5-group check code (`rememberDevice` refuses any other form); a stronger code (8 or more groups) is for the live comparison only.
 - The check code (`checkCode`) carries about 13.3 bits per group; use `groups` of 8 or more where it
   is the only protection against a modified invitation link.
 
@@ -704,7 +772,7 @@ escapes, more than 2000 bytes). `time` and `role` are mandatory.
 
 Valid for **120 000 ms** after `time` (inclusive: now - time <= 120 000), renewed by the showing
 device every **30 000 ms**, with a **60 000 ms** look-ahead for clocks (time - now <= 60 000).
-Otherwise `expired` / `ahead`; a wrong signature is `changed`.
+Otherwise `expired` / `ahead`; a wrong signature is `changed`. A `now` that is not a finite number is refused as `expired` (fail closed).
 
 ### Invitation
 
@@ -713,12 +781,12 @@ It is text after `#join=` (a link, pasted text or QR); the part before is any pa
 
 ```
 <page>#join=<base64url(JSON)>
-{"m":"<appId>-invite:2","device":"…","name":"…","sig":"…","dh":"…","role":"…","code":"…","until":<ms>[,"newName":"…"][,"relayId":"…"][,"private":true]}
+{"m":"<appId>-invite:2","device":"…","name":"…","sig":"…","dh":"…","role":"…","code":"…","until":<ms>[,"newName":"…"][,"relayId":"…"][,"relayInvitation":"…"][,"private":true]}
 ```
 
 `device`, `name`, `sig`, `dh` are the inviting device; `code` is the one-time code (16 random bytes,
 22 characters, canonical base64url); `newName` is the name suggested for the new device; `relayId`
-the inviter's. Payload at most 2000 characters; same strictness as above (one spelling only).
+the inviter's; `relayInvitation` (optional, between `relayId` and `private`) is the relay's own invitation `e2` for the new device (taken only when an app validator accepts it, `docs/relay-protocol.md`). Payload at most 2000 characters; same strictness as above (one spelling only).
 
 The new device answers with its introduction and a **proof**: HMAC-SHA-256, keyed by the 16 code bytes,
 over the text
@@ -760,6 +828,15 @@ against the code AND against an independent derivation written from this text wi
   into another.
 - **Device ids** (this layer's own rule; the trust layer may be stricter): 1 to 200 UTF-16 units, no
   control character (`\p{Cc}`), no format character (`\p{Cf}`), no lone surrogate, no `|`.
+  **The rule differs by layer.** The end-to-end layers (session, encrypted file, envelope, group) take
+  1 to 200 UTF-16 units; the check code (`checkCode`) applies the same character rule (no `\p{Cc}`,
+  no `\p{Cf}`, no lone surrogate, no `|`, not empty) but has **no length cap**; the log layer's
+  `deviceId` option is the app's own pattern (the default is permissive), and the trust layer is
+  stricter still. Consequence: an id of 201 or more units still gets a check code and can be written
+  in a log, but every session, file and envelope that names it is refused (`bad-own`, `bad-peer`,
+  `bad-sender`, `bad-author` and so on). A second implementation that applies one predicate everywhere
+  will accept ids another layer refuses; choose ids of at most 200 units (the default
+  `device-` + 32 hex digits is 39).
 - **Points.** A public key travels as the uncompressed point, 65 bytes, canonical unpadded base64url, 87
   characters (the spare bits of the last character are zero: one point has one text). Every point is
   checked **on the curve** before it is used (WebCrypto `importKey` refuses the point at infinity (it has
@@ -768,9 +845,32 @@ against the code AND against an independent derivation written from this text wi
 - **One spelling.** Every text is compact JSON with its members in exactly the documented order. A reader
   parses the text, rebuilds the text from the parsed values and accepts only an exact match, so a second
   spelling (spaces, other member order, escapes, a duplicate or unknown member, a `__proto__` member,
-  non-canonical base64url, a leading zero in a number, a byte order mark) is refused. Reading is bounded
+  non-canonical base64url, a leading zero in a number, a byte order mark) is refused. Pasted texts: `parseReply` takes exactly the base64url (an app trims what a user pasted before
+  it calls); `parseInvitation` takes a link or pasted text and cuts only trailing spaces, tabs and line breaks
+  after the fragment. A text the parser scans for duplicate keys may nest at most `MAX_JSON_DEPTH` (64)
+  arrays and objects (a deeper one is refused as if it had a duplicate key; one linear pass, so a depth bomb
+  ends after 64 brackets). Reading is bounded
   before parsing (the cap is a function of the limits) and answers `undefined`, never throws.
+- **Exception: members inside a change.** The log layer's JSON readers (`parseChange`, hence
+  `parseSyncMessage(Text)`, exchange files and packets, the channel body, snapshots, stored replicas and
+  the removal notice) read a change as an object: the order of its members is not checked, and where a
+  reader does not rebuild the text, the members inside a change are not rebuilt either. The texts that
+  devices exchange (`parseSyncMessageText`, `parseSnapshotText`, the channel body, packets and exchange
+  files) are compared as a whole with `JSON.stringify` of what they parsed to, so they are compact (no
+  white space between tokens, no escape or number spelling other than the one `JSON.stringify` writes) and
+  the outer frame is exact (member list and order; for a sync message and a snapshot the order is checked
+  against the writers' list). The one reader of **stored state**, `readReplicaText`, checks the member set
+  but neither the order nor the white space: what it reads was written by this device's own writer, a store
+  an attacker can write to is not protected here anyway, and nothing is signed or hashed from the bytes. This is safe because no id, check
+  value, hash link or signature is computed from received bytes: `check`, `prev` and `sig` are computed
+  from the parsed fields and the fixed signed text, and ids and receipt keys come from the envelope, a
+  separate strict format. Two spellings of one change are one change (`tests/log/spelling.test.ts`).
 - **Refusals are codes** (`reason`), never sentences, and a refusal leaves every state exactly as it was.
+- **What "never throws" covers.** Wire-derived values (bytes, texts, parsed JSON) and plain JavaScript
+  inputs of any type, `null` and `undefined` included in every argument position of the strict readers.
+  It does not cover hostile host objects (a `Proxy` whose `getPrototypeOf` throws, an object with a
+  throwing getter) in every one of the roughly thirty readers: the entry points that document it catch
+  such a throw and answer a refusal, the others may throw. No wire data can produce such an object.
 
 ## Session
 
@@ -794,14 +894,41 @@ opened.
 The caller supplies: `appId`, own `device` and agreement pair, the `peer` (`device`, `dh`), the own
 ephemeral pair and both hellos. Refused with a code: `bad-own`, `bad-peer`, `bad-hello` (a hello that is
 not exactly device and eph), `own-hello-mismatch` (own hello has another device id or another point than
-the ephemeral pair), `wrong-device` (the peer's hello names another device than `peer.device`),
+the ephemeral pair), `bad-own` also when the "ephemeral" pair has the same public point as the static agreement pair (every
+secret would be a static one: no forward secrecy), `wrong-device` (the peer's hello names another device than `peer.device`),
 `same-device`, `mirrored` (both hellos carry the same ephemeral point: a message fed back), `bad-peer-key`
 (not a point), `same-key` (the peer's static point is this device's own), `bad-point` (the peer's
-ephemeral point is not on the curve), `ephemeral-reused`, `crypto-failure`. An invalid app id is a
-`TypeError` (programming error). **One ephemeral pair opens one session**: the same pair would derive the
+ephemeral point is not on the curve), `ephemeral-reused`, `crypto-failure`. An invalid app id throws an
+`Error` (programming error). **One ephemeral pair opens one session**: the same pair would derive the
 same keys again and a second session would repeat nonces; the library remembers the pair (in memory, per
 process) and refuses a second use. A refused opening leaves the pair usable (it is marked only when a
 session is made).
+
+**Exact precedence** (the first rule that fails gives the code; checked in this order in
+`openSession`):
+
+| #   | Check                                                                                                             | Code                 |
+| --- | ----------------------------------------------------------------------------------------------------------------- | -------------------- |
+| 1   | `own` is not an object with a valid device id (core rule below)                                                   | `bad-own`            |
+| 2   | `peer` is not an object with a valid device id                                                                    | `bad-peer`           |
+| 3   | either hello is not exactly `device` + `eph` strings (shape only, no curve check)                                 | `bad-hello`          |
+| 4   | own hello's device differs from `own.device`                                                                      | `own-hello-mismatch` |
+| 5   | peer hello's device differs from `peer.device`                                                                    | `wrong-device`       |
+| 6   | `own.device` equals `peer.device`                                                                                 | `same-device`        |
+| 7   | both hellos carry the same `eph` text                                                                             | `mirrored`           |
+| 8   | `peer.dh` is not 65 bytes starting with 0x04 (shape only)                                                         | `bad-peer-key`       |
+| 9   | reading the public point of the own static pair or of the ephemeral pair throws, or the static one cannot be read | `bad-own`            |
+| 10  | the ephemeral pair's public point differs from the own hello's `eph`                                              | `own-hello-mismatch` |
+| 11  | the ephemeral pair's public point equals the own static point                                                     | `bad-own`            |
+| 12  | `peer.dh` equals the own static point                                                                             | `same-key`           |
+| 13  | the peer's ephemeral point is not on the curve (checked BEFORE the peer's static point)                           | `bad-point`          |
+| 14  | the peer's static point is not on the curve                                                                       | `bad-peer-key`       |
+| 15  | the ephemeral pair (its public point) already opened a session in this process                                    | `ephemeral-reused`   |
+| 16  | a derivation step throws (the pair is released again)                                                             | `crypto-failure`     |
+
+So `bad-own` and `own-hello-mismatch` can come from rows 1, 9 to 11 (the key reads), not only from the
+id and hello rows; an off-curve peer static point is `bad-peer-key` (row 14) and an off-curve peer
+ephemeral point is `bad-point` (row 13), and when both are bad the answer is `bad-point`.
 
 ### Key derivation
 
@@ -852,7 +979,7 @@ keys, one per direction.
   message is still accepted.
 - **Sending**: the counter is taken (before the first `await`, so concurrent seals get different numbers)
   and moves; at `maxMessages` sealing is refused (`counter-limit`) and nothing moves; a plaintext over the
-  limit is `too-large`. The counter never wraps.
+  limit is `too-large`. If the encryption itself fails, `seal` answers `seal-failed` and gives the counter back (nothing was produced under that nonce), unless a later seal already took a number. The counter never wraps.
 - `confirmed` becomes true when the first message of the peer has verified: only then is it shown that the
   peer holds the keys.
 
@@ -908,7 +1035,8 @@ Not protected:
   direction; then open a new session.
 - **State is in memory only.** The counters are the nonces: never restore a session from storage with an
   older counter (it would repeat nonces). After a restart make new hellos. The "one pair, one session" guard
-  is per process; the caller must never keep an ephemeral pair across a restart.
+  is per process, keyed by the ephemeral public point (a structured clone of the same pair is refused too) and
+  bounded (the oldest 100 000 entries are forgotten); the caller must never keep an ephemeral pair across a restart.
 - **No deniability claim and no signatures**: the peer has the same keys and could have made any message
   itself; nobody else can be convinced who wrote one. A cloned device (the same keys on two devices) is not
   detected here.
@@ -1006,6 +1134,10 @@ vectors in `tests/vectors/envelope.json` and `tests/vectors/mailbox.json` are ch
 text with `node:crypto` (`tests/core/envelope-reference.ts`). The common rules of the end-to-end layer
 (primitives, length-prefixed fields, device ids, points, one spelling, refusals are codes) hold here too.
 
+The envelope's own markers (`envelope`, `envid`, `envsig`, the header, slot and commitment texts) carry the
+version `:3` since the key commitment `kc` was added (`ENVELOPE_VERSION`; the content's additional data was widened by the slot digest while the version stayed `:3`, at 0.0.0 before any release: an envelope sealed before that change, with the header alone as additional data, is unreadable and answers `damaged` although its marker says `:3`; nothing was released, so there is no migration); the markers of the mailbox and the
+exchange (`post`, `postday`, `postbox`, `poststand`) stay at `:2`. An envelope of version 2 is not an envelope.
+
 ## Envelope
 
 ### Wire text
@@ -1013,13 +1145,20 @@ text with `node:crypto` (`tests/core/envelope-reference.ts`). The common rules o
 UTF-8 (in fact ASCII) bytes of one compact JSON text, members in this order:
 
 ```
-{"m":"<appId>-envelope:2","id":"<id>","day":"<YYYY-MM-DD>","eph":"<ephemeral point>","iv":"<12 bytes>","ct":"<base64url of ciphertext || tag>","k":["<48 bytes>", ...]}
+{"m":"<appId>-envelope:3","id":"<id>","day":"<YYYY-MM-DD>","eph":"<ephemeral point>","iv":"<12 bytes>","kc":"<32 bytes>","ct":"<base64url of ciphertext || tag>","k":["<48 bytes>", ...]}
 ```
 
 - `day` is a real calendar day, `YYYY-MM-DD`, year 1970 to 9999 (`2026-02-30` is not one). A carrier drops
   the envelope after a while (see the mailbox).
 - `eph` is a fresh ephemeral ECDH P-256 point per envelope (87 characters, canonical, first byte 4).
 - `iv` is the 12-byte nonce of the content (16 characters); `ct` is at least 16 bytes.
+- `kc` is the **key commitment** (32 bytes, 43 characters): SHA-256 over the UTF-8 text
+  `<appId>-envelope:3|commit|<header text>|` followed by the 32 raw bytes of the content key (the header
+  text is defined below). AES-GCM does not commit to its key: an author could craft one ciphertext and tag
+  that decrypt under two different keys and wrap one key for reader A and the other for reader B, so that
+  the two readers would get different signed bodies under one id. Every reader checks `kc` against the
+  key its slot gave it before it decrypts the content (see "Opening"), so every reader that gets a
+  content at all gets the same one. A hash of a random 256-bit key tells a carrier nothing.
 - `k` is the **fan**: 8, 16, 24 ... up to `maxFans` slots, each exactly 48 bytes (64 characters, the
   wrapped 32-byte content key plus the 16-byte tag). Some slots are real, the rest are random bytes of the
   same size; their order is shuffled, so no slot can be told from another.
@@ -1035,7 +1174,7 @@ UTF-8 (in fact ASCII) bytes of one compact JSON text, members in this order:
 `<n>:<text>` with `<n>` the UTF-8 byte length (the count of slots is a plain decimal):
 
 ```
-<appId>-envid:2|<n>:<day>|<n>:<eph>|<n>:<iv>|<n>:<ct>|<number of slots>|<n>:<slot 1>|<n>:<slot 2>|...
+<appId>-envid:3|<n>:<day>|<n>:<eph>|<n>:<iv>|<n>:<kc>|<n>:<ct>|<number of slots>|<n>:<slot 1>|<n>:<slot 2>|...
 ```
 
 A changed copy cannot pass under the id of the real envelope, and the id is the same on every device, so a
@@ -1051,23 +1190,59 @@ twice is one reader. Steps:
 1. Sign (below), make a fresh ephemeral ECDH key `E` (WebCrypto), draw 32 random bytes as the **content
    key** `CK`, 12 as `iv`, 48 for every padding slot and 4 per slot for the shuffle (all from the
    `random(n)` the caller passes; sealing itself uses no clock and draws nothing else except `E`).
-2. Header text: `<appId>-envelope:2|header|<n>:<day>|<n>:<eph>` (the same text for every reader).
+   **Draw order** (each draw is one call `random(n)` and must return a `Uint8Array` of exactly `n`
+   bytes): `random(32)` for `CK`, `random(12)` for `iv`, then one `random(48)` per padding slot in slot
+   order (`fans - readers` calls, none when the readers fill the slots), then one `random(4 * fans)`
+   for the shuffle, where `fans` is the number of readers (after removing duplicates) rounded up to the
+   next multiple of 8. All draws happen before the signature and before `E` is made.
+   **Slot order before the shuffle:** the readers in the order of the `recipients` argument with a
+   repeated point dropped (the first occurrence stays), then the padding slots in draw order. The
+   shuffle (step 4) is applied to this list.
+2. Header text: `<appId>-envelope:3|header|<n>:<day>|<n>:<eph>` (the same text for every reader).
 3. For every reader with agreement point `dh`: `secret = ECDH(E, dh)` (the 32-byte X coordinate), key
    encryption key `KEK = HKDF-SHA-256(ikm = secret, salt = SHA-256(header text), info =
-"<appId>-envelope:2|slot|<n>:<dh>")` (32 bytes), slot = AES-256-GCM(`KEK`, **zero nonce**, no additional
+"<appId>-envelope:3|slot|<n>:<dh>")` (32 bytes), slot = AES-256-GCM(`KEK`, **zero nonce**, no additional
    data, `CK`) = 48 bytes. A zero nonce is safe because `KEK` is unique per envelope and reader (fresh `E`,
    `dh` in the info).
 4. Pad with random 48-byte slots to the next multiple of 8, then shuffle the list (Fisher-Yates from the
    last element down, `j = u32(bytes[4i .. 4i+4]) mod (i + 1)`, big endian; the modulo bias is below
    2^-26 per step).
-5. `ct` = AES-256-GCM(`CK`, `iv`, additional data = the header text, the inside text below).
-6. Compute `id`, write the text, refuse it with `too-large` if it is longer than `maxEnvelopeBytes`.
+5. `kc` = SHA-256(`<appId>-envelope:3|commit|<header text>|` followed by `CK`), base64url.
+6. `ct` = AES-256-GCM(`CK`, `iv`, additional data = the header text, `|`, and the **slot digest**, the inside
+   text below). The slot digest is the base64url SHA-256 of the UTF-8 text
+   `<appId>-envelope:3|slots|<number of slots>|<n>:<slot 1>|<n>:<slot 2>|...` over the slots in WIRE order
+   (after the shuffle). This binds the whole slot list to the content: a carrier without keys that
+   overwrites one slot with random bytes (or adds, drops or reorders slots) and recomputes the id makes
+   the content `damaged` for every reader whose own slot is untouched, so it cannot mint valid copies of
+   one envelope under new ids. (The reader whose slot was overwritten gets `not-for-me`.) What stays: a
+   carrier can still repeat or drop an envelope unchanged, and a READER can seal what it read again
+   under a new id; apps dedupe on content where that matters.
+7. Compute `id`, write the text, refuse it with `too-large` if it is longer than `maxEnvelopeBytes`.
 
-Making is refused with a code, changing nothing: `bad-author` (device id or signing key unusable),
+Making is refused with a code, changing nothing: `bad-author` (device id unusable, or the signing key is not an ECDSA private key that can sign),
 `bad-channel`, `bad-day`, `bad-input` (the content is not bytes), `bad-random` (the source is not a
 function, throws or gives the wrong number of bytes), `no-recipients`, `too-many-recipients` (more than
-`maxFans` readers listed), `bad-recipient` (not a point, or not on the curve), `too-large` (the content or
-the finished text is over the limit), `crypto-failure`. An invalid app id is an exception (programming error).
+`maxFans` entries in the list as passed, duplicates counted), `bad-recipient` (not a point, or not on the curve), `too-large` (the content or
+the finished text is over the limit), `crypto-failure`.
+
+**Order of the checks** (the first that fails is the code): (1) `bad-author` (device id unusable, key not
+an ECDSA private key with `sign`), (2) `bad-channel`, (3) `bad-day`, (4) `bad-input`, (5) `bad-random`
+when `random` is not a function, (6) `no-recipients` (not an array, or empty), (7) `too-many-recipients`
+(the length of the list as passed, duplicates counted, over `maxFans`: a recipient listed twice gets ONE slot
+but both entries count here), (8) `bad-recipient` for the
+shape of every listed entry (not a string, or not 65 bytes starting with 0x04), (9) `too-large` when the
+**content** is longer than `floor(maxEnvelopeBytes * 3 / 4)` bytes (8250 at the default
+`maxEnvelopeBytes` of 11000), (10) `bad-recipient` again when a point is not on the curve, (11)
+`bad-random` when a draw throws or returns the wrong type or length (the draws of the order above),
+(12) only now the signature, the ephemeral key and the encryption (`crypto-failure` if they throw), and
+last (13) `too-large` when the finished text is longer than `maxEnvelopeBytes` characters. Check (9) is
+only the cheap first bound; the real ceiling is (13): the text holds the content as base64url inside the
+inside text, then encrypted and encoded again (about 16/9 characters per content byte) plus the fixed
+parts and 64 characters (plus 3) per slot. At the defaults, with the author id `device-author`, the
+channel `chan-1` and 1 to 8 readers (8 slots), the longest content that fits is 5618 bytes (5619 gives
+`too-large`; `tests/vectors/envelope-random.json` has both cases); longer ids, or 9 or more readers
+(16 slots), lower it. So `bad-random` is
+decided before any signing, and a bad `random` never costs a signature. An invalid app id is an exception (programming error).
 
 ### Inside and signature
 
@@ -1081,7 +1256,7 @@ The **author's signature** (ECDSA P-256 / SHA-256, low-s, 64 bytes, as the log l
 UTF-8 text
 
 ```
-<appId>-envsig:2|<n>:<from>|<n>:<channel>|<n>:<day>|<n>:<body as base64url>
+<appId>-envsig:3|<n>:<from>|<n>:<channel>|<n>:<day>|<n>:<body as base64url>
 ```
 
 so it binds the app, the author's device id, the channel, the day and the content. The recipients are not
@@ -1097,15 +1272,19 @@ function `authorKey(from)` that gives the author's signing public point as the t
 nothing). Refused with a code: `bad-own` (no usable agreement pair), `not-an-envelope` (not exactly the
 spelling above, another marker or app id, too long, wrong id), `bad-point` (the ephemeral point is not on
 the curve), `not-for-me` (no slot opens with this device's key: the answer for every stranger, and also for
-an envelope whose day or ephemeral key was changed), `damaged` (a slot opened but the content does not
-decrypt or its inside is not exactly the spelling above), `unknown-author` (`authorKey` gave nothing, a
+an envelope whose day or ephemeral key was changed), `key-mismatch` (a slot opened, but not one holds the
+key that `kc` commits to: the author wrapped another key for this reader; nothing was decrypted),
+`damaged` (the slot with the committed key opened but the content does not
+decrypt, also when any slot of the list was changed, or its inside is not exactly the spelling above), `unknown-author` (`authorKey` gave nothing, a
 point that is not on the curve, or threw), `bad-signature`.
 
 Cost of an envelope that is **not for this device**: one point check, one ECDH, one HKDF derivation and at
 most `maxFans` small AES-GCM trials (one per slot); nothing else (the test counts the calls). Cost of one that
 is: the same, one decryption of the content, one `authorKey` call (made once, with the author found
-**inside**) and one signature check. The first slot that opens decides: a sealer that wraps the key for
-one reader in several slots cannot make the reader decrypt more than once.
+**inside**) and one signature check. The first slot that opens **and holds the committed key** decides (a slot that opens but holds another key
+is skipped; if none holds the committed one the answer is `key-mismatch`): a sealer that wraps the key for
+one reader in several slots cannot make the reader decrypt the content more than once, and the extra work
+is one SHA-256 per slot that opened.
 
 ### Limits
 
@@ -1115,8 +1294,11 @@ one reader in several slots cannot make the reader decrypt more than once.
 | `maxFans`          | 64 slots     | Readers plus padding; rounded down to a multiple of 8, 8 to 4 096      |
 
 A partial override (`resolveEnvelopeLimits`) takes own, safe, non-negative integers only; anything else keeps
-the default. The largest content that can fit is a little under 8 250 bytes (3/4 of the size limit, less
-the fixed members and the fan).
+the default. A `maxEnvelopeBytes` below about 1000 refuses every envelope (the exact smallest envelope depends on the app id and the ids; about 987 characters for app id `ab`, author `a`, channel `c`, an empty body and one reader, more with longer ids; even the smallest is longer: `too-large` when sealing, nothing is read), so such a limit is a configuration error, not a way to disable only large content. The largest content that fits depends on the number of readers: with the default limits and ONE reader it is
+about 5 600 bytes (5 619 with short ids) (the wire text is base64url of the sealed content, 4/3 larger, plus the header, the ephemeral
+key, the nonce and the fan of slots, which grows with the readers up to `maxFans`). More readers, a longer
+device id or channel name leave less room. The tests pin the exact boundary for one reader
+(`tests/core/envelope.test.ts`).
 
 ### What the envelope hides, and what it does not
 
@@ -1132,7 +1314,13 @@ Hidden from a carrier (a device that holds the text and no reader key):
 
 Not hidden:
 
-- **Size** (content length plus fixed overhead plus the number of slot groups), **the day**, **the id**,
+- **Size** (content length plus fixed overhead plus the number of slot groups; measured: the length of the wire
+  text follows the body length at the granularity of base64 (3 octets), and the author's id and the channel
+  name are inside the content, so a longer author id adds its own length to the size (a 40-character id adds
+  about 58 characters, measured against a short one) and a longer channel name likewise (about 52 characters for
+  the name tested): an observer who knows the app's id lengths can read the body length to within a few
+  octets, and ids or names of different lengths tell authors or channels apart by size; an app that must hide
+  that makes its ids and channel names one length), **the day**, **the id**,
   **when and from whom a carrier got it**, and which carriers hold it. Two envelopes of the same author
   have unrelated ephemeral keys, nonces and slots, so nothing repeats that links them.
 - **A reader's identity to the other readers** is not hidden from them: the author's id is inside the
@@ -1164,7 +1352,7 @@ Mailbox = { items: [ { id, day, text } ], delivered?: { day, per: { <device id>:
 ```
 
 `items` are the carried envelopes in the order they came (the wire text is kept as it is); `delivered`
-counts the new envelopes each other device brought on one day; `acknowledged` remembers ids a receipt
+counts the new envelopes each other device brought on one day (a clock stepped back by up to `FUTURE_DAYS` keeps counting in the record of the latest day seen, it does not start a fresh quota; a record dated further ahead, from a clock that was wrong once, is replaced by a fresh one); `acknowledged` remembers ids a receipt
 covered. Every operation is a pure function that returns a new value (or the very same object when
 nothing changed, so a watcher is not woken for nothing); "today" and the sending device are parameters.
 The state is plain JSON: `readMailbox` reads stored state back strictly (every envelope is read again, no
@@ -1179,10 +1367,12 @@ not: clocks differ). `addEnvelopes(mailbox, incoming, today, { from })` works in
 
 1. refuse with a code, changing nothing: `bad-day` (today is not a day), `bad-supplier` (`from` is not a
    device id), `bad-input` (`incoming` is not a list), `too-many` (more than `maxEnvelopes` in one call);
-2. drop what is too old or acknowledged from the mailbox (and acknowledgements older than `postDays`);
+2. drop what is too old or acknowledged from the mailbox (and acknowledgements older than `postDays`); nothing is dropped for being dated ahead (a clock that was wrong, stepped back to 1970 or forward to 2099, must not destroy mail or acknowledgements): an item expires by its own day plus `postDays` only, and the 2-day ahead limit applies to incoming envelopes only. When trimming to `maxEnvelopes`/`maxChars`, items dated more than `FUTURE_DAYS` after today come LAST (nearest day first), so an item from a forward clock never evicts an item dated today or earlier;
 3. for each incoming envelope: skip it if its id is already there or acknowledged, or its day is not
    carried; count it as `invalid` if it is not an envelope of this app with exactly that id and day (an
-   object this package made or read is trusted; any other object is read again strictly);
+   object this package made or read is trusted, but only within the limits of this call: its size and its
+   number of fan slots are remembered and checked against the limits of the mailbox, because it may have
+   been read under larger ones; any other object is read again strictly);
 4. **quota**: with `from` (another device brought them: a session or a file) at most `maxPerSupplier` (400)
    new envelopes per day from that device are taken, the newest days first (within a day in the order
    given), the rest is refused and counted (`rejected`); a further device beyond `maxSuppliers` different
@@ -1191,9 +1381,13 @@ not: clocks differ). `addEnvelopes(mailbox, incoming, today, { from })` works in
    newest and stopping at the first envelope that does not fit; the order of what stays is kept. Every
    step above is linear: the days are bucketed (at most about 32 different days are carried).
 
-`pruneMailbox` does steps 2 and 5. `keepNewest(mailbox, n)` keeps the newest n; `storeMailbox(write,
-mailbox)` writes with a callback and, when a write fails, halves the mailbox (newest stay) up to 8 times
-and tells how many envelopes did not fit (it never throws; the mailbox is nobody's data, only a carrier).
+`pruneMailbox` does steps 2 and 5. `keepNewest(mailbox, n, today?)` keeps the newest n (with `today`, in the same trimming order: current days before far-future ones; `storeMailbox(write, mailbox, today?)` passes it on; a `days` message carries at most `maxDays` days, chosen in that order) (`Infinity` keeps all; `NaN` or a negative number keeps none); `storeMailbox(write,
+mailbox)` writes with a callback and, when a write fails, halves the mailbox (newest stay) and tries again,
+at most 8 writes in all (`STORE_ATTEMPTS`: 2000 envelopes are tried at 2000, 1000, 500 ... 15, not down to
+nothing). It never throws and never answers with a bare number: the result is `{ ok: true, kept, dropped,
+mailbox }` (what was written; `dropped` 0 means everything was kept) or `{ ok: false, kept: 0, dropped }`
+when every write failed (the old stored state stays as it was; `dropped` is everything the mailbox held, 0
+for an empty one). The mailbox is nobody's data, only a carrier.
 
 ### Receipts
 
@@ -1201,13 +1395,26 @@ A receipt is `{ by, ids }`: the device `by` took these envelopes in. The package
 acknowledge: `applyReceipts(mailbox, receipts, mayAcknowledge, today)` asks the app's predicate once per
 `by` (a predicate that throws, or does not answer `true`, means no) and drops only what an allowed receipt
 covers. Receipts that are malformed or not allowed are ignored and counted (`refused`). The covered ids
-are remembered in `acknowledged` (with the envelope's day, or today for an id not held) so that a neighbour
+are remembered in `acknowledged` (with the envelope's day, or two days after today (`FUTURE_DAYS`, never later than `9999-12-31`) for an id not held, so the memory outlives an envelope that arrives later with a day up to two days ahead) so that a neighbour
 that still holds the envelope cannot hand it back; the memory is capped by `maxAcknowledged` (newest days
-stay) and forgotten with its day after `postDays`. At most `maxReceipts` receipts of at most
+stay, and within a day the most recently added: a fresh receipt is never the one forgotten) and forgotten with its day after `postDays`. At most `maxReceipts` receipts of at most
 `maxReceiptIds` ids each per call (`too-many` otherwise). A receipt cannot do more than its signer may: the
 app checks the signature and the right before it passes the receipt on. A compromised device that is
 allowed to acknowledge can make carriers drop envelopes early (a denial of service, nothing more).
 `readReceipts` reads receipts from untrusted data strictly (fresh copies).
+
+The receipt record in the app's data (`writeReceiptRecord`, `receiptsOf`): one field per day with the sorted ids of
+that day, read only from the author's own records (`device`, `device~k`; a field written into another device's
+record counts for nobody), and carried forward by `writeReceiptRecord` only from fields whose newest write is this
+device's own (a planted field is treated as empty and replaced, so its ids are never signed again: audit 75). One
+field of the log holds at most 200 ids (default limits), so a day with more ids continues in the same
+field of the next record of the device (`device~1`, ...): at most `maxReceiptIds` (400) ids a day in all. Ids once
+written stay (no flapping); new ids are added in sorted order until the day is full, the rest is not acknowledged
+and its envelopes stay with the carriers until they expire. `receiptsOf(replica, { mayAcknowledge })` applies the
+app's predicate to the authors before the `maxReceipts` cut, so a writer the app does not accept cannot take the
+places of accepted ones. A device whose own id contains `~` cannot keep receipts: its record name could collide
+with another device's overflow record `device~k`, so `writeReceiptRecord` refuses it (`invalid-name`) and `receiptsOf`
+ignores fields written by such an author.
 
 ### Check values
 
@@ -1237,7 +1444,10 @@ before parsing: at most `max(pieceChars, maxEnvelopeBytes) + 512` characters):
 
 A piece is cut at `pieceChars` (12 000) characters and `maxPerMessage` (400) items; one envelope may exceed
 the piece alone. There is always at least one `ids` and one `envelopes` message (an empty one carries
-`last`).
+`last`). **Only the last message of a kind may be empty**: an `ids` or `envelopes` message with an empty
+list and `last: false` is refused by the reader (an honest sender never makes one, and without the rule a
+neighbour could keep a session open for ever with empty messages, each one costing a pass over the
+mailbox).
 
 ### The session
 
@@ -1275,8 +1485,8 @@ one-id messages costs a linear amount, and the memory per session is bounded.
 | `pieceChars`      | 12 000 characters | A message is cut at this; one envelope may exceed it alone    |
 | `maxTheirIds`     | 4 000 ids         | Most ids the other side may announce in one session           |
 
-plus `maxEnvelopeBytes` and `maxFans` from the envelope. `resolvePostLimits` takes a partial override of
-own, safe, non-negative integers only; anything else keeps the default. Where several apps share one
+plus `maxEnvelopeBytes` and `maxFans` from the envelope. `postStep`'s `maxSend` (not a wire member) must be a non-negative safe integer; anything else (NaN, negative, fractional, Infinity) sends nothing. `resolvePostLimits` takes a partial override of
+own, safe, non-negative integers only; anything else keeps the default. A zero in any `PostLimits` member (or a `maxEnvelopeBytes` below about 1000, the exact smallest envelope depends on the app id and the ids) makes the mailbox refuse everything that member bounds: no envelope is stored, no id announced, no day exchanged; it is not "unbounded". The supplier quota is counted per record of the latest day seen: a later `today` starts a fresh count, a clock stepped back by up to `FUTURE_DAYS` keeps counting in the same record (no fresh quota); a record dated further ahead than that is a clock glitch and starts fresh. When acknowledgements are trimmed to `maxAcknowledged`, those dated beyond `FUTURE_DAYS` ahead go first. Where several apps share one
 mailbox store, the app id keeps them apart: ids, check values and every message carry it.
 
 ### What the mailbox protects, and what it does not
@@ -1353,6 +1563,11 @@ collection, id, kind, check[, prev]}`, a `redacted` change counting as `set`; `p
 - Check code of a device: `check-code.json`.
 - `verification.json` holds one public key (a throw-away made for that file) and one signed change
   that every implementation must accept, with the variants it must refuse.
+  Schema of `refused`: each entry is `{name, change, appId?, dataSet?}`. `change` is judged exactly as
+  written: members that `valid` does not have (`extra`, `prev`) are part of the case (an unknown member is
+  refused; `prev` on a first change is refused). An entry with `appId` or `dataSet` keeps the valid change
+  and verifies it under that other app id or data set instead of the top-level one, which must fail.
+  Every entry must be refused.
 - `chain.json` holds a second throw-away key and the hash chain: three signed changes (the second with `prev`),
   their links, the signed erased version of the second, a `stand` with `tips`, a stand with a changed tip,
   two signed versions of one number (a double signature: what `proveEquivocation` proves) and the
@@ -1365,13 +1580,50 @@ collection, id, kind, check[, prev]}`, a `redacted` change counting as `set`; `p
   both hellos, the transcript text, the four secrets, the salt, the two keys and four messages; `file.json`
   holds one file with the header text, the salt, the secret input and the key. A port derives the keys
   from the JWKs and must reproduce every hex value and decrypt every message.
+- Extra vectors (each verified against an independent `node:crypto` derivation in `tests/vectors/extra.test.ts`):
+  `check-code.json` also has `groupCases` (`groups` 5, 6, 8, 10; a multibyte id; a 250-unit id, which the
+  check code accepts and the end-to-end layers refuse) and `refusedGroups`; `session-multibyte.json`: a
+  session between ids that sort differently in UTF-8 and UTF-16 (`d-` + U+FF5E and `d-` + U+1F600),
+  `helloRefusals` (texts `parseHello` must refuse) and `openCases` (inputs of `openSession` with the exact
+  reason, following the precedence table above); `file.json` also has `mustRefuse` (opener, claimed
+  sender and the reason for a wrong recipient, a changed header member, a changed ciphertext, another app
+  id); `envelope-random.json`: an envelope made from a fixed stream of `random` bytes (`drawLengths`,
+  `drawsHex`, `slotOrder`) and `refusalCases` for the order of the checks; `push-extra.json`: VAPID tokens
+  of this package and Web Push bodies with `rs` other than 4096 (see `docs/push.md`).
 - Envelope and mailbox (`envelope.json`, `mailbox.json`): every text is the exact JSON spelling documented
   in "Wire format: envelope and mailbox"; every variable field of a hashed, derived or signed text is
   length-prefixed by its UTF-8 byte length; the fan slots are AES-GCM with a zero nonce under a key from
   HKDF (salt = SHA-256 of the header text, info names the reader's point); the author signature is over
   the `envsig` text. `envelope.json` holds the author's PUBLIC signing point and two readers' throw-away
   private keys (JWK), the id's hashed text, the header text, the salt, each reader's key encryption key,
-  slot index and content key, the inside text and the signature, and variants that must be refused with
+  slot index and content key, the commitment prefix and value, the inside text and the signature, and variants that must be refused with
   the code that is written down; `mailbox.json` holds three envelopes without crypto content, the check
   value texts with their hashes, and one message of each kind. A port derives the keys from the JWKs and
   must reproduce every hex value and open the envelope.
+
+## Further reason codes
+
+Codes of the log limits, the trust layer and the key export that are not named elsewhere in this document. Each is a
+`reason` of a result, never an exception.
+
+| Code                   | Where                                         | Meaning                                                                                                                                                                                                                                                                                                                   |
+| ---------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session-changes`      | `LimitReason` of a session (`Session.limit`)  | reading stopped because the session already holds `maxSessionChanges` changes (a cut, not a refusal: the next session goes on)                                                                                                                                                                                            |
+| `session-chars`        | `LimitReason` of a session                    | the same for `maxSessionChars` characters                                                                                                                                                                                                                                                                                 |
+| `wrong-keys`           | `importDeviceKeys`                            | the keys do not match the `expect` public keys, or `expect` / the options are not usable (fails closed)                                                                                                                                                                                                                   |
+| `bad-inviter`          | `createInvitation`                            | the inviter's introduction is not a valid introduction                                                                                                                                                                                                                                                                    |
+| `bad-relay-invitation` | `createInvitation`                            | the relay's own invitation text was refused by the app's `relayInvitation` validator                                                                                                                                                                                                                                      |
+| `too-large`            | `createInvitation`                            | the invitation link would pass the 2000-character payload cap `parseInvitation` accepts (a long name from an app validator); `invitationLink`, `replyText` and `signMeetingCode` THROW for the same reason (replies: 2000 characters, meeting codes: 2000 bytes). App validators must keep encoded size within these caps |
+| `bad-keys`             | `addDevice`                                   | the id and name are valid but the keys are not two different canonical points (not points, or signing key equal to agreement key)                                                                                                                                                                                         |
+| `bad-relay-id`         | `addDevice`                                   | the relay id was refused by the `relayId` validator (the default also refuses control characters and lone surrogates), or is a value the log would refuse (lone surrogate, over 2000 characters)                                                                                                                          |
+| `private-role`         | `addDevice`, `createInvitation`               | a private device with a role the `privateRoles` validator does not allow                                                                                                                                                                                                                                                  |
+| `write-refused`        | `addDevice` and the other device-list writes  | the log refused the record write (a limit, a name or a value rule)                                                                                                                                                                                                                                                        |
+| `no-invitation`        | `checkReply`                                  | there is no open invitation to check the reply against                                                                                                                                                                                                                                                                    |
+| `wrong-inviter`        | `checkReply`                                  | the reply is addressed to another device than this one                                                                                                                                                                                                                                                                    |
+| `bad-introduction`     | `checkReply`, `rememberDevice`                | the introduction inside the reply, or the met introduction, is not a valid introduction (id, keys)                                                                                                                                                                                                                        |
+| `own-device`           | `checkReply`, `rememberDevice`                | the introduction names this device itself                                                                                                                                                                                                                                                                                 |
+| `bad-time`             | `createInvitation`                            | the clock reading is not a finite non-negative number (a fractional one is floored)                                                                                                                                                                                                                                       |
+| `bad-since`            | `rememberDevice`                              | `since` is not a date `YYYY-MM-DD` (the reader of the list would drop the entry)                                                                                                                                                                                                                                          |
+| `bad-check-code`       | `rememberDevice`                              | the check code is not exactly five groups of four digits (the reader of the list would drop the entry)                                                                                                                                                                                                                    |
+| `bad-name`             | `rememberDevice`, `addDevice`, `renameDevice` | the name is not valid: for `rememberDevice` the met device's name (`renameKnown` leaves the list unchanged for such a name); for `addDevice`/`renameDevice` the name was refused by the `name` validator or is a text the log would refuse (lone surrogate, over the text limit)                                          |
+| `bad-proof`            | `checkReply`                                  | the proof (or the invitation code) is not well formed, its HMAC does not verify, or the app id is not valid (asked first)                                                                                                                                                                                                 |

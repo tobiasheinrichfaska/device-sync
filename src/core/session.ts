@@ -21,6 +21,8 @@ import {
   sha256,
 } from './secure.ts';
 import { base64url } from './encoding.ts';
+import { isUint8Array } from './bytes.ts';
+import { claimEphemeral, releaseEphemeral } from './ephemerals.ts';
 
 const utf8 = new TextEncoder();
 const AGREEMENT = { name: 'ECDH', namedCurve: 'P-256' } as const;
@@ -150,7 +152,7 @@ export type SessionOpening =
   | { readonly ok: true; readonly session: EncryptedSession }
   | { readonly ok: false; readonly reason: SessionRefusal };
 
-export type SealRefusal = 'bad-input' | 'too-large' | 'counter-limit';
+export type SealRefusal = 'bad-input' | 'too-large' | 'counter-limit' | 'seal-failed';
 export type SealResult =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly reason: SealRefusal };
@@ -178,9 +180,6 @@ export interface EncryptedSession {
   open(text: unknown): Promise<OpenResult>;
 }
 
-/** Ephemeral keys that already opened a session: a second session on the same pair would repeat nonces. */
-const usedEphemerals = new WeakSet<CryptoKey>();
-
 /** A fresh ephemeral ECDH pair and the hello that carries its public point. */
 export async function createHello(
   device: string,
@@ -201,7 +200,7 @@ export function nonceFor(n: number) {
 /**
  * Opens the session between this device and a known peer. Refused (a code, never a throw) when
  * anything about the two sides does not fit: ids, keys, hellos, a mirrored hello, a key off the
- * curve, an ephemeral pair that was used already. An invalid `appId` is a TypeError (programming error).
+ * curve, an ephemeral pair that was used already. An invalid `appId` throws an Error (programming error).
  */
 export async function openSession(params: SessionParams): Promise<SessionOpening> {
   const { appId, own, peer, ephemeral, ownHello, peerHello } = params;
@@ -227,8 +226,10 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
   } catch {
     return refuse('bad-own');
   }
-  if (ownDh === undefined) return refuse('bad-own');
+  if (ownDh === undefined || ephPublic === undefined) return refuse('bad-own');
   if (ephPublic !== ownHello.eph) return refuse('own-hello-mismatch');
+  // the static pair as the "ephemeral" one would give the four secrets static terms: no forward secrecy
+  if (ephPublic === ownDh) return refuse('bad-own');
   if (peer.dh === ownDh) return refuse('same-key');
 
   const peerEph = await importPoint(peerHello.eph);
@@ -237,8 +238,7 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
   if (!peerStatic) return refuse('bad-peer-key');
 
   // Synchronously check-and-mark: two concurrent openings on one pair cannot both pass.
-  if (usedEphemerals.has(ephemeral.privateKey)) return refuse('ephemeral-reused');
-  usedEphemerals.add(ephemeral.privateKey);
+  if (!claimEphemeral(ephPublic)) return refuse('ephemeral-reused');
 
   let sendKey: CryptoKey;
   let receiveKey: CryptoKey;
@@ -268,7 +268,7 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
     receiveKey = await aesKey(ikm, salt, `${sessionMarker}|key|${field(peer.device)}`);
   } catch {
     // no session was made, no key was used: the pair stays usable
-    usedEphemerals.delete(ephemeral.privateKey);
+    releaseEphemeral(ephPublic);
     return refuse('crypto-failure');
   }
 
@@ -293,23 +293,30 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
       return confirmed;
     },
     async seal(plaintext) {
-      if (!(plaintext instanceof Uint8Array)) return { ok: false, reason: 'bad-input' };
+      if (!isUint8Array(plaintext)) return { ok: false, reason: 'bad-input' };
       if (plaintext.length > limits.maxPlaintextBytes) return { ok: false, reason: 'too-large' };
       if (sent >= limits.maxMessages) return { ok: false, reason: 'counter-limit' };
       // The counter is taken before the first await, so concurrent calls get different numbers.
       const n = sent;
       sent += 1;
-      const ct = new Uint8Array(
-        await crypto.subtle.encrypt(
-          {
-            name: 'AES-GCM',
-            iv: new Uint8Array(nonceFor(n)),
-            additionalData: aad(ownId, peerId, n),
-          },
-          sendKey,
-          new Uint8Array(plaintext),
-        ),
-      );
+      let ct: Uint8Array;
+      try {
+        ct = new Uint8Array(
+          await crypto.subtle.encrypt(
+            {
+              name: 'AES-GCM',
+              iv: new Uint8Array(nonceFor(n)),
+              additionalData: aad(ownId, peerId, n),
+            },
+            sendKey,
+            new Uint8Array(plaintext),
+          ),
+        );
+      } catch {
+        // Nothing was produced under this nonce, so it may be used again: give the number back unless a later seal already took one.
+        if (sent === n + 1) sent = n;
+        return { ok: false, reason: 'seal-failed' };
+      }
       return { ok: true, text: messageText(appId, n, base64url(ct)) };
     },
     async open(text) {

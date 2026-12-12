@@ -19,8 +19,30 @@ By submitting code you confirm that you have read and accepted these terms.
 
 - Open an Issue before starting significant work so we can align on scope.
 - Fork the repository, make your changes on a feature branch, then open a Pull Request.
-- Follow the existing code style and conventions documented in CLAUDE.md.
+- Follow the existing code style and conventions documented in the `docs/` folder and in the repository checkout.
 - Keep Pull Requests focused — one logical change per PR.
+
+## Rules for changes
+
+- **No private names.** Neither files nor commit messages, author names or emails may name private
+  projects or real people's data. `tests/coupling.test.ts` scans the files and the whole git history and
+  fails on a hit.
+- **Checks before a PR** (all must pass; CI runs them):
+
+  ```bash
+  npm run typecheck
+  npm run format:check   # npm run format fixes it
+  npm test
+  npm run build
+  ```
+
+- **Crypto and wire-format code changes only together with the tests that guard it** (reference
+  derivations, test vectors, tamper and fuzz cases). A format change updates the vectors in
+  `tests/vectors/` on purpose and the matching document in `docs/`.
+- Public API changes update `tests/api-surface.test.ts` (the list of exported names) and, where it
+  applies, the README quick start (`tests/readme-example.test.ts`) and `docs/getting-started.md` (`tests/getting-started.test.ts`).
+- Commit only throw-away test keys, never real keys or data.
+- Security problems: do not open a public issue, see [SECURITY.md](SECURITY.md).
 
 ## Code of Conduct
 

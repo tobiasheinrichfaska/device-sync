@@ -22,5 +22,153 @@
   "ikmHex": "3f1506ce98489c9d990858d200b4869a6ccf02ea2c169772b4ebe8cfaa87ca990ceabadb367d433d632c0c879a6e7d6e00859f3e20b54071a1f7fa66c0d7d27c",
   "keyHex": "318c4ef24215e56df0de986f5678566b402b4b570537d988f480c13e72ec78d8",
   "nonceHex": "101112131415161718191a1b",
-  "plaintextHex": "7b2268656c6c6f223a2266696c65222c226e223a5b312c322c335d7d"
+  "plaintextHex": "7b2268656c6c6f223a2266696c65222c226e223a5b312c322c335d7d",
+  "otherParty": {
+    "device": "device-other",
+    "staticPrivateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "nSS2i2enlKMdKsR4tvoab5K6nx6ftVpao7ssAawkmRY",
+      "y": "HQOS0_u0nCcPaw82M4w9r4DdE6Rp-yKlwnSmwnIl8_k",
+      "d": "99ItNarpCbMe3DNH7OS9wh-MckMfUOlfzTvuPmft41Y"
+    },
+    "staticPoint": "BJ0ktotnp5SjHSrEeLb6Gm-Sup8en7VaWqO7LAGsJJkWHQOS0_u0nCcPaw82M4w9r4DdE6Rp-yKlwnSmwnIl8_k"
+  },
+  "mustRefuseAbout": "Each entry is opened by `opener` (\"recipient\": the recipient of this file with its own key; \"sameIdOtherKey\": a device with the recipient's id but another agreement key; \"otherDevice\": a device with another id and another key) naming `claimedSender` (\"sender\" = the real sender and its real static point; \"wrongPoint\": the sender id with the recipient's point as the sender's point; \"otherId\": the real point with another sender id; \"otherIdFile\": the real sender point with the sender id `device-other`, used with the case whose header `from` was changed to that id, expected `cannot-open`). An entry with `appId: \"other\"` is opened with that app id instead of the vectors' `appId` (expected `not-a-file`). `appId` replaces the app id when present. The reason is the exact refusal code.",
+  "mustRefuse": [
+    {
+      "name": "the file as made",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "ok"
+    },
+    {
+      "name": "opened by another device (another id)",
+      "opener": "otherDevice",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "wrong-recipient"
+    },
+    {
+      "name": "opened by a device with the recipient id but another key",
+      "opener": "sameIdOtherKey",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "sender named with another id",
+      "opener": "recipient",
+      "claimedSender": "otherId",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "wrong-sender"
+    },
+    {
+      "name": "sender named with another static point",
+      "opener": "recipient",
+      "claimedSender": "wrongPoint",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "another app id",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "appId": "other",
+      "reason": "not-a-file"
+    },
+    {
+      "name": "header: from and to swapped",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"to\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "wrong-recipient"
+    },
+    {
+      "name": "header: to changed to another id",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-other\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "wrong-recipient"
+    },
+    {
+      "name": "header: from changed to another id (and named so by the caller)",
+      "opener": "recipient",
+      "claimedSender": "otherIdFile",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-other\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "header: from changed, sender named as the real one",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-other\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "wrong-sender"
+    },
+    {
+      "name": "header: ephemeral point replaced by another valid point",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BJ0ktotnp5SjHSrEeLb6Gm-Sup8en7VaWqO7LAGsJJkWHQOS0_u0nCcPaw82M4w9r4DdE6Rp-yKlwnSmwnIl8_k\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "header: ephemeral point off the curve",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarI\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "bad-point"
+    },
+    {
+      "name": "iv changed",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"ABESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "ciphertext: first byte flipped",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"Eb4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "ciphertext: last tag byte flipped",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtU\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "ciphertext: shortened by one byte",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMg\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "members in another order",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"from\":\"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "not-a-file"
+    },
+    {
+      "name": "a space after a colon",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\": \"device-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "not-a-file"
+    },
+    {
+      "name": "from equals to",
+      "opener": "recipient",
+      "claimedSender": "sender",
+      "file": "{\"m\":\"demo-file:2\",\"from\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"to\":\"device-f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2\",\"eph\":\"BE6afyiPRaLaM86iCXZCvfZwPWSTgmyrQ7Z10ZEBwDLr7d8vtuyB4LCBpw9tMIc_8Um2IoUiDrXH1vWYQiUtarM\",\"iv\":\"EBESExQVFhcYGRob\",\"ct\":\"EL4Kk0Xv4kj-sIoz2vsoaMvB6jI7-wfd6U6PtFXarU5nMQETw-5yhxDjMtQ\"}",
+      "reason": "not-a-file"
+    }
+  ]
 }

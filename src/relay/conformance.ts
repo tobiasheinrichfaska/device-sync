@@ -6,6 +6,7 @@
 // `control` object (spec: "Test interface"); a case that needs one the caller did not give is skipped,
 // never counted as passed. It uses Web Crypto only, so it runs in browsers and in Node.
 import { base64url, fromBase64url } from '../core/encoding.ts';
+import { bodyHash, possessionText } from './possession.ts';
 
 export interface ConformanceFixture {
   /** HMAC secrets (base64url) the server under test must be configured with, by name. */
@@ -16,6 +17,14 @@ export interface ConformanceFixture {
   >;
   /** The apps the server must serve (documentation for the server owner; the runner does not read it). */
   readonly apps: Readonly<Record<string, unknown>>;
+  /** Revision 2: the developer's key pairs (founder tickets): the raw public key goes into the server, the private JWK signs. */
+  readonly developerKeys?: Readonly<
+    Record<string, { readonly publicRaw: string; readonly privateJwk: JsonWebKey }>
+  >;
+  /** Revision 2: developer passwords the server must hold (documentation; the runner sends them as the cases say). */
+  readonly developerPasswords?: readonly unknown[];
+  /** Revision 2: the names of the two request headers; the server under test may use others, the caller then says so here. */
+  readonly headers?: { readonly possession: string; readonly version: string };
 }
 
 export type BodySpec =
@@ -37,8 +46,39 @@ export interface Expectation {
   readonly headers?: Readonly<Record<string, string | null>>;
   /** Exact JSON, with the typed patterns of the spec ("Conformance case format"). */
   readonly body?: unknown;
+  /** Revision 2: for a header whose value is a comma separated list: every token named here is in it (case and spaces do not matter). */
+  readonly headersInclude?: Readonly<Record<string, readonly string[]>>;
   /** The answer has no body (a preflight answer). */
   readonly empty?: boolean;
+  /**
+   * The server may close the connection instead of answering (the runner then counts the step as
+   * passed). For a body far larger than the socket buffers: a server that answers 413 at once and
+   * closes while the client is still writing can make the client see a reset instead of the answer
+   * (RFC 9112, 9.6); an answer that does arrive must still match.
+   */
+  readonly mayCloseConnection?: boolean;
+}
+
+/** Revision 2: sign the request with a key the runner made (placeholder `devicekey`), for a certificate. */
+export interface PossessionSpec {
+  /** The name of the runner's device key. */
+  readonly key: string;
+  /** The certificate that goes in the signed text (placeholders allowed). */
+  readonly certificate: string;
+  /** Seconds added to the server's now for the signed time. Default 0. */
+  readonly offset?: number;
+  /**
+   * For a time boundary: before the signed time is taken, wait (at most about a second, real time)
+   * until the millisecond within the second of the server's clock is in `[alignMs, alignMs + 300)`, so a
+   * request that completes within 680 ms never crosses a second boundary (the signed time and the
+   * server's clock are whole seconds, a crossing moves the difference by one).
+   */
+  readonly alignMs?: number;
+  /** Made once under this name and reused (a replay of the same request). */
+  readonly name?: string;
+  /** Sign this path / this body instead of the ones sent (a signature for another request). */
+  readonly signPath?: string;
+  readonly signBody?: string;
 }
 
 export interface ControlStep {
@@ -55,6 +95,16 @@ export interface ConformanceStep {
     readonly path: string;
     readonly headers?: Readonly<Record<string, string>>;
     readonly body?: BodySpec;
+    /** Revision 2: adds the possession header. */
+    readonly possession?: PossessionSpec;
+    /** Revision 2: adds the version header with this number. */
+    readonly version?: number;
+    /**
+     * For a time boundary of a minted token (a proof, a founder ticket): before the step's placeholders are
+     * made, wait as for `possession.alignMs` (the millisecond within the second of the server's clock in
+     * `[alignMs, alignMs + 300)`), so a request that completes within 680 ms cannot cross a second.
+     */
+    readonly alignMs?: number;
   };
   readonly expect?: Expectation;
   /** JSON pointers into the answer body; the string found is kept under that name. */
@@ -118,6 +168,8 @@ class Context {
   readonly vars = new Map<string, string>();
   readonly proofs = new Map<string, string>();
   readonly invitations = new Map<string, string>();
+  readonly keys = new Map<string, { publicRaw: string; privateKey: CryptoKey }>();
+  readonly possessions = new Map<string, string>();
 }
 
 const randomHex = (bytes: number): string =>
@@ -156,10 +208,49 @@ async function signProof(jwk: JsonWebKey, text: string): Promise<string> {
   return base64url(new Uint8Array(sig));
 }
 
+async function deviceKey(
+  name: string,
+  env: { readonly ctx: Context },
+): Promise<{ publicRaw: string; privateKey: CryptoKey }> {
+  let k = env.ctx.keys.get(name);
+  if (!k) {
+    const pair = (await globalThis.crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['sign', 'verify'],
+    )) as CryptoKeyPair;
+    const raw = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', pair.publicKey));
+    k = { publicRaw: base64url(raw), privateKey: pair.privateKey };
+    env.ctx.keys.set(name, k);
+  }
+  return k;
+}
+
 interface Env {
   readonly fixture: ConformanceFixture;
   readonly nowMs: () => number;
   readonly ctx: Context;
+}
+
+/**
+ * Wait until the injected clock's millisecond in the second is in [from, from + 300). Bounded by the
+ * injected clock and by a number of tries: when that clock does not advance across a wait (frozen),
+ * the run goes on unaligned. Best effort only: a coarse injected clock (whole seconds, or one that
+ * jumps) can give up early, and then the run goes on unaligned and a boundary case can be flaky.
+ */
+async function alignToSecond(nowMs: () => number, from: number): Promise<void> {
+  const startClock = nowMs();
+  for (let tries = 0; tries < 60; tries++) {
+    const t = nowMs();
+    const ms = ((t % 1000) + 1000) % 1000;
+    if (ms >= from && ms < from + 300) return;
+    if (t - startClock > 1100) return;
+    const wait = ms < from ? from - ms : 1000 - ms + from;
+    await new Promise<void>((resolve) =>
+      globalThis.setTimeout(resolve, Math.max(1, Math.min(wait, 50))),
+    );
+    if (tries > 0 && nowMs() === t) return;
+  }
 }
 
 async function mint(kind: string, args: string[], env: Env): Promise<string> {
@@ -223,6 +314,52 @@ async function mint(kind: string, args: string[], env: Env): Promise<string> {
       env.ctx.proofs.set(name ?? '', text);
       return text;
     }
+    case 'header': {
+      const names = env.fixture.headers ?? {
+        possession: 'x-relay-signature',
+        version: 'x-relay-protocol',
+      };
+      const name = names[(args[0] ?? '') as 'possession' | 'version'];
+      if (!name) throw new Error(`unknown header "${args[0]}"`);
+      return name;
+    }
+    case 'devicekey':
+      return (await deviceKey(args[0] ?? '', env)).publicRaw;
+    case 'certificate': {
+      // certificate:APP:GROUP:DEVICE:ROLE:KEY:OFFSET:SECRET[:NAME]; in a role `~` stands for `:`
+      const [app, group, deviceName, role, keyName, off, secret, memo] = args;
+      const kept = memo === undefined ? undefined : env.ctx.vars.get(`certificate:${memo}`);
+      if (kept) return kept;
+      const device = await mint('device', [deviceName ?? ''], env);
+      const key = (await deviceKey(keyName ?? '', env)).publicRaw;
+      const head = `c1.${app}.${group}.${device}.${(role ?? '').replace('~', ':')}.${key}.${nowS + offset(off)}`;
+      const text = `${head}.${await hmac(secretBytes(secret), `zertifikat:${head}`)}`;
+      if (memo !== undefined) env.ctx.vars.set(`certificate:${memo}`, text);
+      return text;
+    }
+    case 'invitation2': {
+      // invitation2:APP:GROUP:INVITER:ROLE:OFFSET:SECRET:NAME
+      const [app, group, inviter, role, off, secret, name] = args;
+      const have = env.ctx.invitations.get(name ?? '');
+      if (have) return have;
+      const device = await mint('device', [inviter ?? ''], env);
+      const head = `e2.${app}.${group}.${device}.${(role ?? '').replace('~', ':')}.${nowS + offset(off)}.${randomB64(16)}`;
+      const text = `${head}.${await hmac(secretBytes(secret), `einladung:${head}`)}`;
+      env.ctx.invitations.set(name ?? '', text);
+      return text;
+    }
+    case 'founder': {
+      // founder:APP:GROUP:OFFSET:DEVELOPERKEY:NAME
+      const [app, group, off, keyName, name] = args;
+      const have = env.ctx.invitations.get(`g:${name}`);
+      if (have) return have;
+      const key = env.fixture.developerKeys?.[keyName ?? ''];
+      if (!key) throw new Error(`unknown developer key "${keyName}"`);
+      const head = `g1.${app}.${group}.${nowS + offset(off)}.${randomB64(16)}`;
+      const text = `${head}.${await signProof(key.privateJwk, head)}`;
+      env.ctx.invitations.set(`g:${name}`, text);
+      return text;
+    }
     default:
       throw new Error(`unknown placeholder "${kind}"`);
   }
@@ -232,7 +369,7 @@ async function mint(kind: string, args: string[], env: Env): Promise<string> {
 async function expandText(text: string, env: Env): Promise<string> {
   const parts: string[] = [];
   let last = 0;
-  for (const m of text.matchAll(/\{\{([a-z]+)((?::[^:{}]*)*)\}\}/g)) {
+  for (const m of text.matchAll(/\{\{([a-z0-9]+)((?::[^:{}]*)*)\}\}/g)) {
     parts.push(text.slice(last, m.index));
     const args = m[2] === '' ? [] : (m[2] as string).slice(1).split(':');
     parts.push(await mint(m[1] as string, args, env));
@@ -244,9 +381,15 @@ async function expandText(text: string, env: Env): Promise<string> {
 
 async function expand(value: unknown, env: Env): Promise<unknown> {
   if (typeof value === 'string') return expandText(value, env);
-  if (Array.isArray(value)) return Promise.all(value.map((v) => expand(v, env)));
+  if (Array.isArray(value)) {
+    // one after the other, as for objects: a named token is made once and its second use is the same
+    const out: unknown[] = [];
+    for (const v of value) out.push(await expand(v, env));
+    return out;
+  }
   if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {};
+    // No prototype: a case member named `__proto__` stays an own member (and is serialised).
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [k, v] of Object.entries(value)) out[k] = await expand(v, env);
     return out;
   }
@@ -263,6 +406,9 @@ function match(expected: unknown, actual: unknown, at: string, reasons: string[]
     if (t === 'any') return;
     if (t === 'string') {
       if (typeof actual !== 'string') return void reasons.push(`${at}: expected a string`);
+      const { maxLength } = expected;
+      if (typeof maxLength === 'number' && actual.length > maxLength)
+        reasons.push(`${at}: ${actual.length} characters, over ${maxLength}`);
       const pattern = expected['pattern'];
       if (typeof pattern === 'string' && !new RegExp(pattern).test(actual)) {
         reasons.push(
@@ -307,12 +453,12 @@ function match(expected: unknown, actual: unknown, at: string, reasons: string[]
     const open = expected['$open'] === true;
     for (const [k, v] of Object.entries(expected)) {
       if (k === '$open') continue;
-      if (!(k in actual)) reasons.push(`${at}.${k}: missing`);
+      if (!Object.hasOwn(actual, k)) reasons.push(`${at}.${k}: missing`);
       else match(v, actual[k], `${at}.${k}`, reasons);
     }
     if (!open) {
       for (const k of Object.keys(actual)) {
-        if (!(k in expected)) reasons.push(`${at}.${k}: member not in the protocol`);
+        if (!Object.hasOwn(expected, k)) reasons.push(`${at}.${k}: member not in the protocol`);
       }
     }
     return;
@@ -356,10 +502,11 @@ async function runStep(
   const times = Math.max(1, step.repeat ?? 1);
   for (let round = 1; round <= times; round += 1) {
     const tag = times > 1 ? `${label} #${round}` : label;
+    if (step.request.alignMs !== undefined) await alignToSecond(env.nowMs, step.request.alignMs);
     const path = (await expand(step.request.path, env)) as string;
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(step.request.headers ?? {})) {
-      headers[k] = (await expand(v, env)) as string;
+      headers[await expandText(k, env)] = (await expand(v, env)) as string;
     }
     let body: string | undefined;
     const spec = step.request.body;
@@ -372,6 +519,34 @@ async function runStep(
         const suffix = await expandText(g.suffix, env);
         body = prefix + g.fill.repeat(Math.max(0, g.count)) + suffix;
       }
+    }
+    const pz = step.request.possession;
+    if (pz) {
+      const certificate = await expandText(pz.certificate, env);
+      let value = pz.name === undefined ? undefined : env.ctx.possessions.get(pz.name);
+      if (value === undefined) {
+        const key = await deviceKey(pz.key, env);
+        if (pz.alignMs !== undefined) await alignToSecond(env.nowMs, pz.alignMs);
+        const t = Math.floor(env.nowMs() / 1000) + (pz.offset ?? 0);
+        const text = possessionText(
+          step.request.method,
+          pz.signPath === undefined ? path : await expandText(pz.signPath, env),
+          t,
+          await bodyHash(pz.signBody === undefined ? (body ?? '') : pz.signBody),
+          certificate,
+        );
+        const sig = await globalThis.crypto.subtle.sign(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          key.privateKey,
+          utf8.encode(text),
+        );
+        value = `${t}.${base64url(new Uint8Array(sig))}`;
+        if (pz.name !== undefined) env.ctx.possessions.set(pz.name, value);
+      }
+      headers[env.fixture.headers?.possession ?? 'x-relay-signature'] = value;
+    }
+    if (step.request.version !== undefined) {
+      headers[env.fixture.headers?.version ?? 'x-relay-protocol'] = String(step.request.version);
     }
     const controller = new AbortController();
     const timer = globalThis.setTimeout(() => controller.abort(), options.timeoutMs ?? 30_000);
@@ -386,6 +561,7 @@ async function runStep(
       });
       text = await response.text();
     } catch (e) {
+      if (step.expect?.mayCloseConnection === true && !controller.signal.aborted) return;
       reasons.push(`${tag}: no answer (${e instanceof Error ? e.name : 'error'})`);
       return;
     } finally {
@@ -405,6 +581,15 @@ async function runStep(
           );
         }
       }
+      for (const [name, tokens] of Object.entries(expect.headersInclude ?? {})) {
+        const got = (response.headers.get(name) ?? '')
+          .split(',')
+          .map((x) => x.trim().toLowerCase());
+        for (const raw of tokens) {
+          const want = (await expandText(raw, env)).toLowerCase();
+          if (!got.includes(want)) reasons.push(`${tag}: header ${name} lacks "${want}"`);
+        }
+      }
       if (expect.empty && text !== '') reasons.push(`${tag}: expected no body`);
     }
     let json: unknown;
@@ -416,6 +601,7 @@ async function runStep(
         if (expect?.body !== undefined || step.capture) reasons.push(`${tag}: body is not JSON`);
       }
     }
+    if (expect?.body !== undefined && text === '') reasons.push(`${tag}: body is empty`);
     if (expect?.body !== undefined && json !== undefined) {
       const expectedBody = await expand(expect.body, env);
       match(expectedBody, json, `${tag}: body`, reasons);
@@ -445,10 +631,13 @@ function commonHeaders(
   if (h.get('vary') !== 'Origin') reasons.push(`${tag}: Vary is not Origin`);
   if (
     expect.status !== 204 &&
-    !(h.get('content-type') ?? '').toLowerCase().startsWith('application/json')
+    (h.get('content-type') ?? '').toLowerCase().replace(/\s+/g, ' ').trim() !==
+      'application/json; charset=utf-8'
   ) {
-    reasons.push(`${tag}: Content-Type is not application/json`);
+    reasons.push(`${tag}: Content-Type is not "application/json; charset=utf-8"`);
   }
+  // No cookies are used or set (a header no case needs to list: it must be absent from every answer).
+  if (h.get('set-cookie') !== null) reasons.push(`${tag}: the answer sets a cookie`);
 }
 
 /** Runs every case against the server at `baseUrl` and reports each. Never throws for a server's behaviour. */

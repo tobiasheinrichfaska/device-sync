@@ -152,7 +152,32 @@ describe('streamSource', () => {
     const started = s.start(() => {});
     s.stop();
     refuse(domError('NotAllowedError'));
-    expect(await started).toEqual({ ok: false, reason: 'denied' });
+    expect(await started).toEqual({ ok: false, reason: 'stopped' });
+  });
+
+  it('a prompt refused without a stop is the error code', async () => {
+    const s = streamSource({
+      mediaDevices: devices(() => Promise.reject(domError('NotAllowedError'))),
+      constraints: {},
+      attach: () => () => {},
+    });
+    expect(await s.start(() => {})).toEqual({ ok: false, reason: 'denied' });
+  });
+
+  it('a getUserMedia that resolves with no stream is `failed`, attach is never called', async () => {
+    for (const bad of [null, undefined, {}, 5, { getTracks: 1 }]) {
+      let attached = false;
+      const s = streamSource({
+        mediaDevices: devices(async () => bad as unknown as MediaStreamLike),
+        constraints: {},
+        attach: () => {
+          attached = true;
+          return () => {};
+        },
+      });
+      expect(await s.start(() => {})).toEqual({ ok: false, reason: 'failed' });
+      expect(attached).toBe(false);
+    }
   });
 
   it('starting twice, or after stop, is refused and does not ask for a second stream', async () => {
@@ -275,6 +300,53 @@ describe('cameraSource', () => {
     expect(stream.stops).toEqual([1, 1]);
   });
 
+  it('a reader or a handler that throws is reported as a code, never escapes the timer, polling goes on', async () => {
+    const time = new VirtualTime();
+    let n = 0;
+    const problems: string[] = [];
+    const cam = cameraSource({
+      mediaDevices: devices(async () => new FakeStream()),
+      frameReader: () => ({
+        read: () => {
+          if (n++ % 2 === 0) throw new Error('video element gone');
+          return goodFrame;
+        },
+        close: () => {},
+      }),
+      timers: time,
+      intervalMs: 100,
+      onProblem: (code) => problems.push(code),
+    });
+    const got: unknown[] = [];
+    await cam.start((f) => {
+      got.push(f);
+      if (got.length === 2) throw new Error('handler bug');
+    });
+    expect(() => time.advanceTo(1000)).not.toThrow();
+    expect(n).toBe(10);
+    expect(got.length).toBe(5);
+    expect(problems.filter((c) => c === 'read-failed').length).toBe(5);
+    expect(problems.filter((c) => c === 'handler-failed').length).toBe(1);
+    cam.stop();
+  });
+
+  it('without onProblem a throwing reader is still contained', async () => {
+    const time = new VirtualTime();
+    const cam = cameraSource({
+      mediaDevices: devices(async () => new FakeStream()),
+      frameReader: () => ({
+        read: () => {
+          throw new Error('x');
+        },
+        close: () => {},
+      }),
+      timers: time,
+    });
+    await cam.start(() => {});
+    expect(() => time.advanceTo(1000)).not.toThrow();
+    cam.stop();
+  });
+
   it('a frame callback that stops the camera from inside does not schedule another read', async () => {
     const { time, cam } = setup([goodFrame]);
     let n = 0;
@@ -284,6 +356,16 @@ describe('cameraSource', () => {
     });
     time.advanceTo(2000);
     expect(n).toBe(1);
+  });
+});
+
+describe('readSamples copies', () => {
+  it('returns a copy, so the caller reusing its buffer cannot change what was accepted', () => {
+    const buf = new Float32Array([0.1, 0.2]);
+    const out = readSamples(buf, 44_100);
+    buf[0] = 0.9;
+    expect(out?.[0]).toBeCloseTo(0.1);
+    expect(out).not.toBe(buf);
   });
 });
 
@@ -347,9 +429,9 @@ describe('strict readers', () => {
 
   it('readSamples: finite values in [-1, 1], 1 to samplesMax long, rate 8000 to 192000', () => {
     const ok = new Float32Array([0, 1, -1, 0.5]);
-    expect(readSamples(ok, 44_100)).toBe(ok);
-    expect(readSamples(ok, 8_000)).toBe(ok);
-    expect(readSamples(ok, 192_000)).toBe(ok);
+    expect(readSamples(ok, 44_100)).toEqual(ok);
+    expect(readSamples(ok, 8_000)).toEqual(ok);
+    expect(readSamples(ok, 192_000)).toEqual(ok);
     expect(readSamples(ok, 7_999)).toBeUndefined();
     expect(readSamples(ok, 192_001)).toBeUndefined();
     expect(readSamples(ok, 44_100.5)).toBeUndefined();

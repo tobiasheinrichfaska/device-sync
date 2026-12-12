@@ -1,3 +1,6 @@
+import { MAX_JSON_DEPTH } from '../core/json.ts';
+import { overrideNumbers } from '../core/secure.ts';
+
 /**
  * Every limit of the exchange in one place. The parsers and the session take an optional partial
  * override (`ParseOptions.limits`); anything not named keeps its default. Documented in
@@ -10,7 +13,7 @@ export interface Limits {
   readonly maxText: number;
   /** One field value as JSON text may be at most this long (also bounds the work of reading it). */
   readonly maxValueChars: number;
-  /** Most nested lists/objects inside one field value (the value itself counts as level one). */
+  /** Most nested lists/objects inside one field value (the value itself counts as level one). At most 56 (`MAX_VALUE_DEPTH`, the readers' JSON depth 64 minus the 8 levels of the deepest wrapper, an exchange file): a larger override is lowered to it. */
   readonly maxDepth: number;
   /** Most entries in one list or object of a value. */
   readonly maxEntries: number;
@@ -57,6 +60,13 @@ export interface Limits {
   readonly maxSessionChars: number;
   /** Most changes of a session that wait because their author cannot be checked yet. */
   readonly maxPendingChanges: number;
+  /**
+   * Most retained changes in one snapshot, and its size as JSON (UTF-16 units). A snapshot is one
+   * text that a transport cuts into frames; a receiver refuses what is over (`too-large`), it never
+   * takes a prefix.
+   */
+  readonly maxSnapshotChanges: number;
+  readonly maxSnapshotChars: number;
   /** Longest field name, author label (`by`) and object key inside a value. */
   readonly maxName: number;
   /** Longest collection name and record id. */
@@ -79,20 +89,31 @@ export const LIMITS: Limits = Object.freeze({
   maxGroupChanges: 400_000,
   maxGroupChars: 64_000_000,
   maxPendingChanges: 2000,
+  maxSnapshotChanges: 400_000,
+  maxSnapshotChars: 128_000_000,
   maxName: 120,
   maxId: 200,
 });
 
+/**
+ * The deepest value a limit can allow: the text readers refuse more than `MAX_JSON_DEPTH` nested brackets
+ * and the deepest wrapper around a field value is an exchange file (file, sets, set, pieces, piece,
+ * changes, change, fields = 8 levels; a sync message, stored replica and snapshot need 4, a packet 5).
+ */
+export const MAX_VALUE_DEPTH = MAX_JSON_DEPTH - 8;
+
 /** The default piece size, as a name of its own. */
 export const PIECE_BYTES = LIMITS.pieceBytes;
 
-/** The defaults with a partial override on top; members that are not numbers are ignored. */
+/**
+ * The defaults with a partial override on top: only own members that are safe, non-negative integers count
+ * (the same rule as the other layers' resolvers). An inherited member, a fraction, a negative or unsafe
+ * number, `NaN`, an infinite value or a non-number is ignored and keeps its default.
+ */
 export function resolveLimits(override?: Partial<Limits>): Limits {
   if (!override) return LIMITS;
-  const out: Record<string, number> = { ...LIMITS };
-  for (const key of Object.keys(LIMITS)) {
-    const value = (override as Record<string, unknown>)[key];
-    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
-  }
-  return out as unknown as Limits;
+  const out = overrideNumbers({ ...LIMITS }, override);
+  // A value nested deeper than the readers' JSON depth minus the wrapper around it can neither be read
+  // from text nor signed: the depth limit never goes above `MAX_VALUE_DEPTH`.
+  return out.maxDepth > MAX_VALUE_DEPTH ? { ...out, maxDepth: MAX_VALUE_DEPTH } : out;
 }

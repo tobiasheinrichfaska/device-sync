@@ -326,6 +326,8 @@ describe('option validation', () => {
       'https://app.example/#frag',
       'https://app.example/a b',
       'https://user@app.example/',
+      'https://a.example./',
+      'https://a..example/',
       'app/relative',
       '',
       5,

@@ -93,6 +93,8 @@ class Tx implements IdbTransactionLike {
   }
   private async run(): Promise<void> {
     await tick();
+    // Read-write transactions run one after another: the snapshot is taken when this one starts.
+    if (this.mode === 'readwrite') this.working = new Map(this.conn.db.stores.get(this.store));
     while (this.ops.length && !this.finished) this.ops.shift()?.();
     if (this.finished) return;
     const f = this.conn.fake.faults;
@@ -146,6 +148,14 @@ class Tx implements IdbTransactionLike {
       put: (v, k) => {
         writable();
         return add(() => {
+          this.working.set(k, structuredClone(v));
+          return k;
+        });
+      },
+      add: (v, k) => {
+        writable();
+        return add(() => {
+          if (this.working.has(k)) throw err('ConstraintError');
           this.working.set(k, structuredClone(v));
           return k;
         });

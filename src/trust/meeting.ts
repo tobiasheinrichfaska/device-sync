@@ -1,4 +1,6 @@
+import { isUint8Array } from '../core/bytes.ts';
 import { FORMAT_VERSION, importPublicKey, marker, signText, verifyText } from '../core/index.ts';
+import { isAppId } from '../core/appid.ts';
 import { resolveValidators } from './ids.ts';
 import type { Introduction, ProtocolOptions } from './types.ts';
 import { decodeUtf8, isCount, isPlain, isSignature, parseIntroduction, parseJson } from './wire.ts';
@@ -65,22 +67,29 @@ export async function signMeetingCode(
   const valid = resolveValidators(o.valid);
   if (!parseIntroduction(who, valid)) throw new Error('invalid introduction');
   if (!valid.role(role)) throw new Error('invalid role');
+  // A finite fractional clock reading is floored (as the checks do); anything else could never be read back.
+  if (typeof time !== 'number' || !Number.isFinite(time) || time < 0) {
+    throw new Error('invalid time');
+  }
+  time = Math.floor(time);
   if (!isCount(time)) throw new Error('invalid time');
   if (isPrivate && !valid.privateRoles(role)) throw new Error('role may not be private');
   const proof = await signText(signingKey, meetingSigningText(o.appId, who, role, time, isPrivate));
-  return encode(o.appId, {
+  const bytes = encode(o.appId, {
     introduction: who,
     role,
     time,
     ...(isPrivate ? { private: true as const } : {}),
     proof,
   });
+  if (bytes.length > MAX_BYTES) throw new Error('meeting code too large');
+  return bytes;
 }
 
 /** A scanned code, strictly read; undefined for anything that is not exactly the shape. Never throws. */
 export function parseMeetingCode(o: ProtocolOptions, bytes: Uint8Array): MeetingCode | undefined {
   try {
-    if (!(bytes instanceof Uint8Array) || bytes.length > MAX_BYTES) return undefined;
+    if (!isUint8Array(bytes) || bytes.length > MAX_BYTES) return undefined;
     const text = decodeUtf8(bytes);
     if (text === undefined) return undefined;
     const raw = parseJson(text);
@@ -110,14 +119,18 @@ export function parseMeetingCode(o: ProtocolOptions, bytes: Uint8Array): Meeting
 export type MeetingCheck =
   { readonly ok: true } | { readonly ok: false; readonly reason: 'expired' | 'ahead' | 'changed' };
 
-/** Whether a scanned code is from now and signed by the device it names. */
+/** Whether a scanned code is from now and signed by the device it names. A `now` that is not a finite number is refused as `expired`. */
 export async function checkMeetingCode(
   o: ProtocolOptions,
   code: MeetingCode,
   now: number,
 ): Promise<MeetingCheck> {
+  // A `now` that is not a finite number cannot show the code is from now: refuse as expired (fail closed).
+  if (typeof now !== 'number' || !Number.isFinite(now)) return { ok: false, reason: 'expired' };
   if (now - code.time > MEETING_VALID_MS) return { ok: false, reason: 'expired' };
   if (code.time - now > MEETING_AHEAD_MS) return { ok: false, reason: 'ahead' };
+  // An invalid app id cannot have signed this code: the nearest existing code is `changed`.
+  if (!isAppId(o.appId)) return { ok: false, reason: 'changed' };
   const key = await importPublicKey(code.introduction.sig, 'sig');
   const text = meetingSigningText(
     o.appId,

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   FRAMING_LIMITS,
+  resolveFramingLimits,
   FrameAssembler,
+  type AssembleResult,
   RELAY_LIMITS,
   frameMark,
   readFrame,
@@ -27,6 +29,35 @@ function frames(bytes: Uint8Array, id = ID, limits: FramingLimits = FRAMING_LIMI
 }
 
 const small: FramingLimits = { ...FRAMING_LIMITS, partBytes: 10 };
+
+describe('framing: integer-only limits', () => {
+  it('a fractional or unsafe limit is ignored like a missing one, so the frames assemble', () => {
+    const data = payload(100_000, 7);
+    for (const bad of [
+      10.5,
+      0.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      2 ** 60,
+      -3,
+      '10' as never,
+    ]) {
+      const fs = frames(data, ID, { ...FRAMING_LIMITS, partBytes: bad as number });
+      expect(fs.length, String(bad)).toBe(Math.ceil(data.length / FRAMING_LIMITS.partBytes));
+      const a = new FrameAssembler('alpha');
+      let done: unknown;
+      for (const f of fs) done = a.accept(SENDER, f, 1_000);
+      expect(done, String(bad)).toMatchObject({ kind: 'complete' });
+    }
+  });
+  it('a part size no relay message can hold is bad-limits, not unassemblable frames', () => {
+    const r = splitPayload('alpha', payload(200_000), ID, {
+      ...FRAMING_LIMITS,
+      partBytes: 2 ** 40,
+    });
+    expect(r).toEqual({ ok: false, reason: 'bad-limits' });
+  });
+});
 
 describe('framing: split and read', () => {
   it('round trip of payloads from 1 byte to several parts, in any order', () => {
@@ -210,8 +241,8 @@ describe('framing: reassembly', () => {
     expect(a.bufferedBytes).toBe(0);
     // the late last part starts a fresh incomplete transfer, it does not complete the old one
     expect(a.accept(SENDER, fs[2] as Uint8Array, 6500).kind).toBe('pending');
-    // a clock that goes back drops nothing
-    expect(a.sweep(0)).toEqual([]);
+    // a clock set back ends the wait (the age is unknown): the transfer is dropped, not pinned
+    expect(a.sweep(0)).toEqual([{ from: SENDER, id: ID }]);
   });
 
   it('time passing inside accept drops an expired transfer first', () => {
@@ -284,6 +315,116 @@ describe('framing: reassembly', () => {
     expect(a.transferCount).toBe(3);
   });
 
+  it('caller limits are laid over the defaults: a missing or invalid per-sender cap does not disable it', () => {
+    const sender = `geraet-${'1'.padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    // the two payloads are cut once, not once per bad value (this made the test take 30 s on a slow runner)
+    const cut = [1, 2].map((n) => frames(new Uint8Array(190 * FRAMING_LIMITS.partBytes), id(n)));
+    for (const bad of [undefined, Number.NaN, -1, 0, Infinity, '9' as unknown as number]) {
+      const given = { maxBufferedBytesPerSender: bad } as Partial<FramingLimits>;
+      expect(resolveFramingLimits(given)).toEqual(FRAMING_LIMITS);
+      // one sender sends two almost-full payloads: the second must hit the default per-sender share
+      const a = new FrameAssembler('alpha', given);
+      let refused = 0;
+      for (let n = 1; n <= 2; n += 1) {
+        const fs = cut[n - 1] as Uint8Array[];
+        for (const f of fs.slice(0, 150)) {
+          const r = a.accept(sender, f, 0);
+          if (r.kind === 'refused') refused += 1;
+        }
+      }
+      expect(refused).toBeGreaterThan(0);
+      expect(a.bufferedBytes).toBeLessThanOrEqual(FRAMING_LIMITS.maxBufferedBytesPerSender);
+    }
+    expect(resolveFramingLimits({ holdMs: 5 }).holdMs).toBe(5);
+    expect(resolveFramingLimits({ holdMs: 5 }).maxParts).toBe(FRAMING_LIMITS.maxParts);
+  }, 120_000);
+
+  it('one sender cannot fill the whole buffer: its share is refused as sender-full, others still fit', () => {
+    const lim: FramingLimits = {
+      ...small,
+      maxBufferedBytes: 100,
+      maxBufferedBytesPerSender: 40,
+    };
+    const a = new FrameAssembler('alpha', lim);
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    for (let n = 1; n <= 4; n += 1) {
+      expect(a.accept(sender(1), frames(payload(25), id(n), lim)[0] as Uint8Array, 0).kind).toBe(
+        'pending',
+      );
+    }
+    expect(a.bufferedBytes).toBe(40);
+    // a fifth transfer of the same sender would push the oldest out but still exceed nothing: allowed
+    expect(a.accept(sender(1), frames(payload(25), id(5), lim)[0] as Uint8Array, 0).kind).toBe(
+      'pending',
+    );
+    // a second part of a held transfer would go over the share
+    const more = frames(payload(25), id(5), lim)[1] as Uint8Array;
+    expect(a.accept(sender(1), more, 0)).toEqual({ kind: 'refused', reason: 'sender-full' });
+    expect(a.bufferedBytes).toBe(40);
+    // other senders are not starved
+    expect(a.accept(sender(2), frames(payload(25), id(9), lim)[0] as Uint8Array, 0).kind).toBe(
+      'pending',
+    );
+    expect(a.bufferedBytes).toBe(50);
+  });
+
+  it('two senders fill the buffer: a third still gets in by pushing out the heaviest sender', () => {
+    const lim: FramingLimits = { ...small, maxBufferedBytes: 40, maxBufferedBytesPerSender: 40 };
+    const a = new FrameAssembler('alpha', lim);
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    const first = (n: number, who: number): AssembleResult =>
+      a.accept(sender(who), frames(payload(25), id(n), lim)[0] as Uint8Array, 0);
+    for (const n of [1, 2]) expect(first(n, 1).kind).toBe('pending');
+    for (const n of [3, 4]) expect(first(n, 2).kind).toBe('pending');
+    expect(a.bufferedBytes).toBe(40);
+    expect(first(5, 3).kind).toBe('pending');
+    expect(a.bufferedBytes).toBe(40);
+    // sender 1 now holds 10, sender 3 holds 10, sender 2 holds 20: a second transfer of sender 1 would
+    // make it as heavy as the heaviest, so it pushes nobody out and is refused, state unchanged
+    expect(first(6, 1)).toEqual({ kind: 'refused', reason: 'buffer-full' });
+    expect(a.bufferedBytes).toBe(40);
+  });
+
+  it('a payload more than half complete is not pushed out by a small newcomer (audit W3)', () => {
+    const lim: FramingLimits = { ...small, maxBufferedBytes: 100, maxBufferedBytesPerSender: 100 };
+    const sender = (n: number): string => `geraet-${n.toString(16).padStart(32, '0')}`;
+    const id = (n: number): string => n.toString(16).padStart(16, '0');
+    // sender 1 holds `heldParts` of 8 parts, sender 2 holds `otherParts` of one payload of 10 parts, then
+    // sender 3 sends the first part of a small payload into the full buffer; at the end sender 1 sends
+    // the rest of its payload: does it complete?
+    const run = (heldParts: number, otherParts: number): boolean => {
+      const a = new FrameAssembler('alpha', lim);
+      const big = frames(payload(80), id(1), lim);
+      for (let k = 0; k < heldParts; k += 1) a.accept(sender(1), big[k] as Uint8Array, 0);
+      const other = frames(payload(100), id(2), lim);
+      for (let k = 0; k < otherParts; k += 1) a.accept(sender(2), other[k] as Uint8Array, 0);
+      expect(a.bufferedBytes).toBe(100);
+      const r = a.accept(sender(3), frames(payload(20), id(9), lim)[0] as Uint8Array, 0);
+      expect(r.kind).toBe('pending');
+      let done = false;
+      for (let k = heldParts; k < 8; k += 1) {
+        if (a.accept(sender(1), big[k] as Uint8Array, 0).kind === 'complete') done = true;
+      }
+      return done;
+    };
+    // 5 of 8 parts held (heaviest sender, more than half complete): kept, sender 2 makes room instead
+    expect(run(5, 5)).toBe(true);
+    // 4 of 8 parts held (not more than half): the heaviest sender is pushed out as before
+    expect(run(4, 6)).toBe(false);
+  });
+
+  it('a lone sender still completes a payload at the default maximum', () => {
+    const a = new FrameAssembler('alpha');
+    const sender = `geraet-${'1'.padStart(32, '0')}`;
+    const fs = frames(new Uint8Array(FRAMING_LIMITS.maxPayloadBytes), ID);
+    let last: AssembleResult = { kind: 'pending' };
+    for (const f of fs) last = a.accept(sender, f, 0);
+    expect(last.kind).toBe('complete');
+  });
+
   it('memory and work stay bounded under a flood of random frames from many senders', () => {
     const lim: FramingLimits = { ...FRAMING_LIMITS, partBytes: 2000, maxBufferedBytes: 200_000 };
     const a = new FrameAssembler('alpha', lim);
@@ -321,5 +462,83 @@ describe('framing: reassembly', () => {
       expect(() => a.accept(rng() < 0.9 ? SENDER : 'x', bytes, i)).not.toThrow();
       expect(() => readFrame('alpha', bytes, small)).not.toThrow();
     }
+  });
+});
+
+describe('the sweep is amortized', () => {
+  it('many senders and frames before any expiry cause no full scan; one at the expiry, and expiry still works', () => {
+    const hold = FRAMING_LIMITS.holdMs;
+    const a = new FrameAssembler('alpha');
+    let sweeps = 0;
+    const real = a.sweep.bind(a);
+    a.sweep = (now: number) => {
+      sweeps += 1;
+      return real(now);
+    };
+    const senders = Array.from(
+      { length: 60 },
+      (_, i) => `geraet-${i.toString(16).padStart(32, '0')}`,
+    );
+    senders.forEach((s, i) => {
+      const fr = frames(payload(600_000, i + 1), (i + 1).toString(16).padStart(16, '0'));
+      expect(fr.length).toBeGreaterThan(1);
+      a.accept(s, fr[0] as Uint8Array, 1000 + i);
+      a.accept(s, fr[0] as Uint8Array, 1000 + i); // a duplicate
+    });
+    expect(a.transferCount).toBe(60);
+    expect(sweeps).toBe(0);
+    // the earliest transfer started at 1000: a frame at 1000 + hold scans once and drops it
+    const fr = frames(payload(10, 99), ID);
+    a.accept(senders[0] as string, fr[0] as Uint8Array, 1000 + hold);
+    expect(sweeps).toBe(1);
+    expect(a.transferCount).toBe(59); // the first expired; the new one is complete at once
+  });
+});
+
+describe('framing: clock jitter', () => {
+  it('a 1 ms step back between frames drops nothing and the transfer completes', () => {
+    const a = new FrameAssembler('alpha', small);
+    const fs = frames(payload(25), ID, small);
+    expect(a.accept(SENDER, fs[0]!, 1000).kind).toBe('pending');
+    expect(a.accept(SENDER, fs[1]!, 999).kind).toBe('pending');
+    expect(a.transferCount).toBe(1);
+    expect(a.accept(SENDER, fs[2]!, 1000).kind).toBe('complete');
+  });
+
+  it('jitter neither delays nor refreshes expiry (counted from the latest time seen)', () => {
+    const lim = { ...small, holdMs: 1000 }; // tolerance is min(5000, 250)
+    const fs = frames(payload(25), ID, lim);
+    const a = new FrameAssembler('alpha', lim);
+    a.accept(SENDER, fs[0]!, 5000);
+    a.accept(SENDER, fs[1]!, 5100);
+    expect(a.sweep(5099)).toEqual([]); // jitter: still held
+    expect(a.sweep(5999)).toEqual([]);
+    expect(a.sweep(6000)).toEqual([{ from: SENDER, id: ID }]);
+  });
+
+  it('a step back beyond the tolerance still drops a transfer that began after the new time', () => {
+    const lim = { ...small, holdMs: 1000 };
+    const fs = frames(payload(25), ID, lim);
+    const a = new FrameAssembler('alpha', lim);
+    a.accept(SENDER, fs[0]!, 5000);
+    expect(a.sweep(5000 - 251)).toEqual([{ from: SENDER, id: ID }]);
+  });
+});
+
+describe('framing: clock set back', () => {
+  it('a transfer that began in the future of the clock is dropped, not pinned for the step-back', () => {
+    const a = new FrameAssembler('alpha');
+    const fs = frames(payload(25), ID, small);
+    const T = 10_000_000;
+    expect(a.accept(SENDER, fs[0]!, T).kind).toBe('pending');
+    expect(a.bufferedBytes).toBeGreaterThan(0);
+    // an hour back: the first transfer cannot be told apart from an expired one
+    a.accept(SENDER, frames(payload(25, 2), ID2, small)[0]!, T - 3_600_000);
+    const bytes = a.bufferedBytes;
+    expect(bytes).toBe(10);
+    expect(a.sweep(T - 3_600_000 - 1)).toEqual([]); // 1 ms of jitter drops nothing
+    const gone = a.sweep(T - 3_600_000 - 6000); // beyond the tolerance (5 s): age unknown, expired
+    expect(gone.length).toBe(1);
+    expect(a.bufferedBytes).toBe(0);
   });
 });

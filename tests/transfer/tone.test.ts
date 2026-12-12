@@ -317,3 +317,41 @@ describe('streaming listener', () => {
     expect(createToneListener(APP, ultra, 32000)).toEqual({ ok: false, reason: 'bad-rate' });
   });
 });
+
+describe('encoder output against the decoder limit (grid)', () => {
+  const rates = [8_000, 16_000, 22_050, 32_000, 44_100, 48_000, 96_000, 192_000];
+  it('every plan x rate x length is either refused or decodes', () => {
+    for (const plan of TONE_PLANS)
+      for (const rate of rates) {
+        if (!rateFits(plan, rate)) continue;
+        let longest = 0;
+        for (let n = 1; n <= 16; n++) {
+          const payload = Uint8Array.from({ length: n }, (_, i) => (i * 37 + n) & 0xff);
+          const enc = encodeToneMessage(APP, payload, plan, rate);
+          if (!enc.ok) {
+            expect(enc.reason).toBe('bad-samples');
+            continue;
+          }
+          longest = n;
+          expect(enc.value.length + rate).toBeLessThanOrEqual(1_048_576);
+          const dec = decodeToneMessage(APP, enc.value, plan, rate);
+          expect(dec.ok).toBe(true);
+        }
+        const expected = rate >= 192_000 ? 4 : rate >= 96_000 ? 15 : 16;
+        expect(longest).toBe(expected);
+      }
+  });
+});
+
+describe('tone: a plan that is not an object', () => {
+  it('is bad-rate, never a throw', () => {
+    for (const bad of [undefined, null, 5, 'x'] as unknown[]) {
+      const d = decodeToneMessage('app', new Float32Array(100), bad as never, 44100);
+      expect(d).toEqual({ ok: false, reason: 'bad-rate' });
+      expect(createToneListener('app', bad as never, 44100)).toEqual({
+        ok: false,
+        reason: 'bad-rate',
+      });
+    }
+  });
+});

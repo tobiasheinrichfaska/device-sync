@@ -1,5 +1,5 @@
 {
-  "description": "Web Push test vectors copied from the RFCs (all keys are the RFCs' published example keys). rfc8291: appendix A and the example of section 5. rfc8292: the example token of section 2.4 (its private key is not published; the signature is verified with the public key).",
+  "description": "Web Push test vectors copied from the RFCs (all keys are the RFCs' published example keys). rfc8291: appendix A and the example of section 5. rfc8292: the example token of section 2.4 (its private key is not published; the signature verifies with the public key under plain ECDSA only: it is high-s, so checkVapid refuses it as `signature` by this package's low-s rule).",
   "rfc8291": {
     "plaintext": "V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24",
     "senderPublic": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",

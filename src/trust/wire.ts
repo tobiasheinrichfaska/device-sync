@@ -1,15 +1,24 @@
+import { guarded } from '../core/hook.ts';
 import { base64url, fromBase64url, isPoint } from '../core/index.ts';
 import type { Introduction, Validators } from './types.ts';
 
 /** A plain data object (from JSON): no array, no class instance. */
 export function isPlain(v: unknown): v is Record<string, unknown> {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  const proto = Object.getPrototypeOf(v) as unknown;
-  return proto === Object.prototype || proto === null;
+  try {
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+    const proto = Object.getPrototypeOf(v) as unknown;
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false; // a proxy whose trap throws
+  }
 }
 
 /** A device's introduction from its parts, strictly read; the two keys must differ. */
 export function parseIntroduction(raw: unknown, valid: Validators): Introduction | undefined {
+  return guarded(() => introductionOf(raw, valid));
+}
+
+function introductionOf(raw: unknown, valid: Validators): Introduction | undefined {
   if (!isPlain(raw)) return undefined;
   const { device, name, sig, dh } = raw;
   return typeof device === 'string' &&
@@ -56,7 +65,7 @@ export function parseJson(text: string): unknown {
 /** UTF-8 text of bytes, or undefined when they are not valid UTF-8. */
 export function decodeUtf8(bytes: Uint8Array): string | undefined {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return undefined;
   }

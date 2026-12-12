@@ -338,8 +338,7 @@ describe('a new device joins by invitation and is trusted only through the vouch
 
   it('a device removed by a trusted device that removes itself by hand: selfRemoved is reported', async () => {
     const ra = await join(a, emptyOf(a), b, 'admin', 14);
-    const removed = await signed(ok(removeDevice(ra, O, r.id, {})), a); // nothing entered: no-op
-    expect(removed).toBe(ra);
+    expect(removeDevice(ra, O, r.id, {})).toEqual({ ok: false, reason: 'not-entered' }); // nothing entered
     const withR = await join(a, ra, r, 'member', 15);
     const gone = await signed(ok(removeDevice(withR, O, r.id, { time: 2 })), a);
     const mine = merge(emptyOf(r), gone.log).replica;

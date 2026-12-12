@@ -1,4 +1,5 @@
 import type { DeviceKeys } from '../core/keys.ts';
+import { wrapKeyProblem } from '../group/rest.ts';
 import { BROWSER_LIMITS, fail, isName, pass, type BrowserResult } from './limits.ts';
 import {
   errorName,
@@ -16,6 +17,7 @@ export const RECORD_NAMES = {
   deviceKeys: 'device-keys',
   deviceId: 'device-id',
   relayCredential: 'relay-credential',
+  groupWrapKey: 'group-wrap-key',
 } as const;
 
 export type StoreReason =
@@ -42,15 +44,36 @@ export interface KeyStore {
   putKeys(name: string, keys: DeviceKeys): Promise<StoreResult<null>>;
   getText(name: string): Promise<StoreResult<string | undefined>>;
   putText(name: string, text: string): Promise<StoreResult<null>>;
+  /** A non-extractable AES-256-GCM key (the wrap key of the group state), structured-cloned. */
+  getWrapKey(name: string): Promise<StoreResult<CryptoKey | undefined>>;
+  putWrapKey(name: string, key: CryptoKey): Promise<StoreResult<null>>;
+  /**
+   * Stores the key only when no record of that name exists (one atomic `add`, so two tabs racing agree).
+   * Answers the key the store really holds: `created: true` when this call wrote it, `created: false`
+   * when another writer was first (then `key` is theirs and the offered one is dropped).
+   */
+  putWrapKeyIfAbsent(
+    name: string,
+    key: CryptoKey,
+  ): Promise<StoreResult<{ key: CryptoKey; created: boolean }>>;
+  /** A sealed text (up to `sealedMax` characters); the layer does not look inside. */
+  getSealed(name: string): Promise<StoreResult<string | undefined>>;
+  putSealed(name: string, text: string): Promise<StoreResult<null>>;
   /** Removes one record (no error when it does not exist). */
   remove(name: string): Promise<StoreResult<null>>;
-  /** Deletes every record and then the database itself. The store is closed afterwards. */
+  /**
+   * Deletes every record and then the database itself. The store is closed afterwards. When both steps
+   * failed, the answer is the failure and a second `wipe()` tries the delete again (writes stay refused).
+   */
   wipe(): Promise<StoreResult<null>>;
   /** Closes the connection; every later call answers `closed`. */
   close(): void;
   /** False once closed, by `close`, `wipe` or a version change from another tab. */
   isOpen(): boolean;
 }
+
+/** The kinds of stored record. */
+export type RecordKind = 'text' | 'keys' | 'sealed' | 'wrapkey';
 
 // ── records ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -121,15 +144,26 @@ function keysProblem(keys: unknown): 'bad' | 'extractable' | undefined {
  */
 export function readRecord(
   value: unknown,
-  kind: 'text' | 'keys',
-): StoreResult<string | DeviceKeys> {
+  kind: RecordKind,
+): StoreResult<string | DeviceKeys | CryptoKey> {
   if (!plain(value)) return fail('corrupt');
   const v = value['v'];
   if (typeof v === 'number' && Number.isInteger(v) && v > BROWSER_LIMITS.recordVersion)
     return fail('unsupported-version');
   if (v !== BROWSER_LIMITS.recordVersion) return fail('corrupt');
   const k = value['kind'];
-  if (k !== 'text' && k !== 'keys') return fail('corrupt');
+  if (k !== 'text' && k !== 'keys' && k !== 'sealed' && k !== 'wrapkey') return fail('corrupt');
+  if (k === 'sealed') {
+    if (!sameMembers(value, ['v', 'kind', 'text'])) return fail('corrupt');
+    const text = value['text'];
+    if (typeof text !== 'string' || text.length > BROWSER_LIMITS.sealedMax) return fail('corrupt');
+    return k === kind ? pass(text) : fail('wrong-kind');
+  }
+  if (k === 'wrapkey') {
+    if (!sameMembers(value, ['v', 'kind', 'key'])) return fail('corrupt');
+    if (wrapKeyProblem(value['key'])) return fail('corrupt');
+    return k === kind ? pass(value['key'] as CryptoKey) : fail('wrong-kind');
+  }
   if (k === 'text') {
     if (!sameMembers(value, ['v', 'kind', 'text'])) return fail('corrupt');
     const text = value['text'];
@@ -241,6 +275,24 @@ export async function openKeyStore(
 
 function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStore {
   let open = true;
+  // Set the moment `wipe()` is called: later calls answer `closed`; only the clear itself still runs.
+  let wiping = false;
+  // A wipe that failed (the clear AND the delete failed): the handle is closed, a second `wipe()` tries
+  // the delete again (it removes every record with the database); writes stay refused meanwhile.
+  let wipeFailed = false;
+  let wipeRetrying = false;
+  const deleteDb = () =>
+    new Promise<StoreResult<null>>((resolve) => {
+      let req;
+      try {
+        req = idb.deleteDatabase(dbName);
+      } catch (e) {
+        return resolve(fail(reasonOf(e, 'failed')));
+      }
+      req.onsuccess = () => resolve(pass(null));
+      req.onerror = () => resolve(fail(reasonOf(req.error, 'failed')));
+      req.onblocked = () => resolve(fail('blocked'));
+    });
   const closeDb = (): void => {
     if (!open) return;
     open = false;
@@ -260,9 +312,10 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
   function transact(
     mode: 'readonly' | 'readwrite',
     body: (os: IdbObjectStoreLike) => IdbRequestLike,
+    allowClosing = false,
   ): Promise<StoreResult<unknown>> {
     return new Promise((resolve) => {
-      if (!open) return resolve(fail('closed'));
+      if (!open || (wiping && !allowClosing)) return resolve(fail('closed'));
       let done = false;
       const finish = (r: StoreResult<unknown>): void => {
         if (done) return;
@@ -309,8 +362,8 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
 
   const read = async (
     name: string,
-    kind: 'text' | 'keys',
-  ): Promise<StoreResult<string | DeviceKeys | undefined>> => {
+    kind: RecordKind,
+  ): Promise<StoreResult<string | DeviceKeys | CryptoKey | undefined>> => {
     if (!isName(name)) return fail('bad-name');
     const r = await transact('readonly', (os) => os.get(name));
     if (!r.ok) return r;
@@ -324,7 +377,7 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
   };
 
   return {
-    isOpen: () => open,
+    isOpen: () => open && !wiping,
     close: closeDb,
     async getKeys(name) {
       const r = await read(name, 'keys');
@@ -352,6 +405,41 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
         return fail('bad-value');
       return write(name, { v: BROWSER_LIMITS.recordVersion, kind: 'text', text });
     },
+    async getWrapKey(name) {
+      return (await read(name, 'wrapkey')) as StoreResult<CryptoKey | undefined>;
+    },
+    async putWrapKey(name, key) {
+      if (!isName(name)) return fail('bad-name');
+      if (wrapKeyProblem(key))
+        return fail(key?.extractable ? 'extractable-private-key' : 'bad-value');
+      return write(name, { v: BROWSER_LIMITS.recordVersion, kind: 'wrapkey', key });
+    },
+    async putWrapKeyIfAbsent(name, key) {
+      if (!isName(name)) return fail('bad-name');
+      if (wrapKeyProblem(key))
+        return fail(key?.extractable ? 'extractable-private-key' : 'bad-value');
+      let req: IdbRequestLike | undefined;
+      const r = await transact('readwrite', (os) => {
+        req = os.add({ v: BROWSER_LIMITS.recordVersion, kind: 'wrapkey', key }, name);
+        return req;
+      });
+      if (r.ok) return pass({ key, created: true });
+      if (errorName(req?.error) !== 'ConstraintError') return r;
+      // Another writer was first: the stored key is the one every caller must use.
+      const stored = await read(name, 'wrapkey');
+      if (!stored.ok) return stored;
+      if (!stored.value) return fail('failed');
+      return pass({ key: stored.value as CryptoKey, created: false });
+    },
+    async getSealed(name) {
+      return (await read(name, 'sealed')) as StoreResult<string | undefined>;
+    },
+    async putSealed(name, text) {
+      if (!isName(name)) return fail('bad-name');
+      if (typeof text !== 'string' || text.length > BROWSER_LIMITS.sealedMax)
+        return fail('bad-value');
+      return write(name, { v: BROWSER_LIMITS.recordVersion, kind: 'sealed', text });
+    },
     async remove(name) {
       if (!isName(name)) return fail('bad-name');
       const r = await transact('readwrite', (os) => os.delete(name));
@@ -359,20 +447,32 @@ function wrap(idb: IdbFactoryLike, dbName: string, db: IdbDatabaseLike): KeyStor
     },
     async wipe() {
       // Clear first: the data is gone even if another tab keeps the database from being deleted.
-      const cleared = await transact('readwrite', (os) => os.clear());
+      // The store is final from this call on: a write issued later answers `closed`, so it cannot queue
+      // behind the clear and survive it (writes issued before this call run before the clear).
+      if (wipeFailed) {
+        if (wipeRetrying) return fail('closed');
+        wipeRetrying = true;
+        const again = await deleteDb();
+        wipeRetrying = false;
+        wipeFailed = !again.ok;
+        return again;
+      }
+      if (wiping) return fail('closed');
+      wiping = true;
+      if (!open) {
+        // closed by `close()` or a version change: no handle to clear through, but deleting the
+        // database needs none, and it removes every record
+        const removed = await deleteDb();
+        if (removed.ok) return pass(null);
+        wipeFailed = true;
+        return removed;
+      }
+      const cleared = await transact('readwrite', (os) => os.clear(), true);
       closeDb();
-      const deleted = await new Promise<StoreResult<null>>((resolve) => {
-        let req;
-        try {
-          req = idb.deleteDatabase(dbName);
-        } catch (e) {
-          return resolve(fail(reasonOf(e, 'failed')));
-        }
-        req.onsuccess = () => resolve(pass(null));
-        req.onerror = () => resolve(fail(reasonOf(req.error, 'failed')));
-        req.onblocked = () => resolve(fail('blocked'));
-      });
-      return cleared.ok || deleted.ok ? pass(null) : deleted;
+      const deleted = await deleteDb();
+      if (cleared.ok || deleted.ok) return pass(null);
+      wipeFailed = true;
+      return deleted;
     },
   };
 }

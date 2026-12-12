@@ -1,0 +1,628 @@
+{
+  "description": "A session between two devices whose ids differ in UTF-8 byte order and in UTF-16 order: \"d-\" + U+FF5E (UTF-8 EF BD 9E, UTF-16 FF5E) and \"d-\" + U+1F600 (UTF-8 F0 9F 98 80, UTF-16 surrogates D83D DE00). By UTF-8 bytes device a is `lo`; by UTF-16 code units device b would be smaller (wrong). Length prefixes are UTF-8 byte lengths (5 for a, 6 for b). THROW-AWAY KEYS made for this file. helloRefusals: texts that parseHello must refuse (the independent rule: exactly {\"m\":\"<appId>-hello:2\",\"device\":<id>,\"eph\":<canonical 87-char point starting with 0x04>} compact, id of 1 to 200 UTF-16 units without \\p{Cc}, \\p{Cf}, lone surrogates or \"|\"). openCases: openSession inputs (every key is named by its owner; ownStatic and ownEphemeral name the pair, \"astatic\" means the static pair of device a used as the ephemeral pair) and the exact reason, following the precedence table in docs/wire-format.md; reason \"ok\" means a session is made.",
+  "appId": "demo",
+  "utf8OrderLo": "a",
+  "utf16OrderLo": "b",
+  "devices": {
+    "a": {
+      "device": "d-～",
+      "staticPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "iSzKBbYbk7yjadtZTIEsb2F1jKB66fhbw9bpiHwtDPo",
+        "y": "VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM",
+        "d": "RawLxW5fXT3RY45r0NpsaAl5O5Eby0hlYY47Y0aVjP4"
+      },
+      "staticPoint": "BIksygW2G5O8o2nbWUyBLG9hdYygeun4W8PW6Yh8LQz6VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM",
+      "ephemeralPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "6upxj13LmSQJM6rEIZlfq9xv96Ne3p3yuMKIcCqAdqw",
+        "y": "z8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw",
+        "d": "a-njDOJH_DWsKoE8dTFoIhHrlE6n8JlOv4-AfBKJI1M"
+      }
+    },
+    "b": {
+      "device": "d-😀",
+      "staticPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "U8WKe0a15c2LJ-2HVgZW8IWFOQ529HUvQl8bK2vLO9w",
+        "y": "fumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac",
+        "d": "XHUMAY9pOCpYk54u4jmhjGSCPicke-p1iLaI1mkir7k"
+      },
+      "staticPoint": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac",
+      "ephemeralPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "lGdweTiuuJOixT4OV-rpD2GhSGe5wx2_DQQC8dJSvUU",
+        "y": "7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk",
+        "d": "q-8L1HCUMeoeFybHb4NOaD8qhB9ioDph02rGIpLl8Js"
+      }
+    },
+    "c": {
+      "staticPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "GP8YhN2Y-AGBxgFHt7E9E9G_PrOk-uBvuGIRc6-0B-8",
+        "y": "0ycs6iE6dQyCSopvWyQMaFUSF7iofhlxDQwRBm3eF6Q",
+        "d": "GsgdCT3tJEZ1GzRPeYg7AkHQJL09W5SBymOW3HWa_1o"
+      },
+      "staticPoint": "BBj_GITdmPgBgcYBR7exPRPRvz6zpPrgb7hiEXOvtAfv0ycs6iE6dQyCSopvWyQMaFUSF7iofhlxDQwRBm3eF6Q",
+      "ephemeralPrivateJwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "mtZM3BLDCdqmjj9LKXo6ZLRd-RinooASUkTQGi4aA00",
+        "y": "ivPjFUyZop9p3ViYebZigM2htIy45GMsSyS86FNMsGQ",
+        "d": "jvf22-wweAzVeckbcuRI4pYCaUoPZKLMKs0-Es5HkyQ"
+      }
+    }
+  },
+  "hellos": {
+    "a": "{\"m\":\"demo-hello:2\",\"device\":\"d-～\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}",
+    "b": "{\"m\":\"demo-hello:2\",\"device\":\"d-😀\",\"eph\":\"BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk\"}"
+  },
+  "lo": "a",
+  "transcript": "demo-session:2|5:d-～|87:BIksygW2G5O8o2nbWUyBLG9hdYygeun4W8PW6Yh8LQz6VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM|87:BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw|6:d-😀|87:BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac|87:BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk",
+  "saltHex": "1d337e4c11ab65be481298bd5d79a4de9c86c5655a6e3fa861d502a76445a7c3",
+  "secrets": {
+    "ee": "86bcf89f20e6a748b203e10c00a688a36ce1548caa4242fd49c62b57be8daeea",
+    "loEphemeralHiStatic": "2434872a74b3f9d923badacb29ecbb257261ff32d98096b29a244637ca61f07c",
+    "loStaticHiEphemeral": "5aa59b4f8c81f6422680d73d0a952998c6e21003c5c2bcbfa7456faf94f533e6",
+    "ss": "92c36c68a36a332a16dd34ca2a53816a8780a5a5cf826db582f5e0068076fef2"
+  },
+  "ikmHex": "86bcf89f20e6a748b203e10c00a688a36ce1548caa4242fd49c62b57be8daeea2434872a74b3f9d923badacb29ecbb257261ff32d98096b29a244637ca61f07c5aa59b4f8c81f6422680d73d0a952998c6e21003c5c2bcbfa7456faf94f533e692c36c68a36a332a16dd34ca2a53816a8780a5a5cf826db582f5e0068076fef2",
+  "keysBySender": {
+    "d-～": "c5b901926b6078584022fdfdcc636389b0e98c4defeaaf7a459ed8b3741d30d1",
+    "d-😀": "506fde3301a57b0f7b46d885eb6fb210d28f895ae41c125e82565e5b204611ea"
+  },
+  "messages": [
+    {
+      "from": "a",
+      "n": 0,
+      "plaintextHex": "68c3a96c6c6f20f09f9880",
+      "aad": "demo-msg:2|5:d-～|6:d-😀|0",
+      "nonceHex": "000000000000000000000000",
+      "wire": "{\"m\":\"demo-msg:2\",\"n\":0,\"ct\":\"aCY6uo4AxQbCkz69eo5cJ3BFcA4La32ELdxQ\"}"
+    },
+    {
+      "from": "b",
+      "n": 0,
+      "plaintextHex": "6261636b20efbd9e",
+      "aad": "demo-msg:2|6:d-😀|5:d-～|0",
+      "nonceHex": "000000000000000000000000",
+      "wire": "{\"m\":\"demo-msg:2\",\"n\":0,\"ct\":\"Sz2VsUfrOG8C7CJH1uiSYlK0HVyXCiJL\"}"
+    },
+    {
+      "from": "a",
+      "n": 1,
+      "plaintextHex": "",
+      "aad": "demo-msg:2|5:d-～|6:d-😀|1",
+      "nonceHex": "000000000000000000000001",
+      "wire": "{\"m\":\"demo-msg:2\",\"n\":1,\"ct\":\"uUOB-qsm_5alLouc6D_oVw\"}"
+    },
+    {
+      "from": "b",
+      "n": 1,
+      "plaintextHex": "78",
+      "aad": "demo-msg:2|6:d-😀|5:d-～|1",
+      "nonceHex": "000000000000000000000001",
+      "wire": "{\"m\":\"demo-msg:2\",\"n\":1,\"ct\":\"Ni1TtovD9n_gav8LsJzLzNA\"}"
+    }
+  ],
+  "helloRefusals": [
+    {
+      "name": "another app id",
+      "text": "{\"m\":\"other-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "another version",
+      "text": "{\"m\":\"demo-hello:1\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "members in another order",
+      "text": "{\"m\":\"demo-hello:2\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\",\"device\":\"x\"}"
+    },
+    {
+      "name": "an extra member",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\",\"x\":1}"
+    },
+    {
+      "name": "a missing member",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\"}"
+    },
+    {
+      "name": "spaces between members",
+      "text": "{\"m\":\"demo-hello:2\", \"device\":\"x\", \"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "a byte order mark in front",
+      "text": "﻿{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "trailing newline",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}\n"
+    },
+    {
+      "name": "duplicate key",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"device\":\"y\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "device id with the separator",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"a|b\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "empty device id",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "device id of 201 units",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "device id with a format character",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"a​b\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "device id with a control character",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"a\\u0001b\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "device id as an escaped lone surrogate",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"a\\ud800b\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "eph with a padding character",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw=\"}"
+    },
+    {
+      "name": "eph in the standard alphabet",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb/ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "eph that is a compressed point (33 bytes)",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHas\"}"
+    },
+    {
+      "name": "eph with a first byte other than 4",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"AurqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "eph one byte short",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":\"x\",\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactQ\"}"
+    },
+    {
+      "name": "device id not a string",
+      "text": "{\"m\":\"demo-hello:2\",\"device\":5,\"eph\":\"BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw\"}"
+    },
+    {
+      "name": "not an object",
+      "text": "[]"
+    },
+    {
+      "name": "not JSON",
+      "text": "hello"
+    }
+  ],
+  "openCases": [
+    {
+      "name": "a valid opening",
+      "reason": "ok",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "own device id with the separator",
+      "reason": "bad-own",
+      "ownDevice": "a|b",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "a|b",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "own device id of 201 units",
+      "reason": "bad-own",
+      "ownDevice": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "peer device id empty",
+      "reason": "bad-peer",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "peer hello with another member order is a shape the caller made (extra member)",
+      "reason": "bad-hello",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk",
+        "extra": 1
+      }
+    },
+    {
+      "name": "own hello names another device",
+      "reason": "own-hello-mismatch",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-😀",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "peer hello names another device",
+      "reason": "wrong-device",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "someone-else",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "both devices are the same",
+      "reason": "same-device",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-～",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-～",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "both hellos carry one ephemeral point",
+      "reason": "mirrored",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      }
+    },
+    {
+      "name": "peer static point has the wrong shape (first byte 2)",
+      "reason": "bad-peer-key",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "AlPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "own hello carries another point than the ephemeral pair",
+      "reason": "own-hello-mismatch",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BJrWTNwSwwnapo4_Syl6OmS0XfkYp6KAElJE0BouGgNNivPjFUyZop9p3ViYebZigM2htIy45GMsSyS86FNMsGQ"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "the ephemeral pair is the static pair",
+      "reason": "bad-own",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "astatic",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BIksygW2G5O8o2nbWUyBLG9hdYygeun4W8PW6Yh8LQz6VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "peer static point is the own static point",
+      "reason": "same-key",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BIksygW2G5O8o2nbWUyBLG9hdYygeun4W8PW6Yh8LQz6VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "peer ephemeral point off the curve",
+      "reason": "bad-point",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVg"
+      }
+    },
+    {
+      "name": "peer static point off the curve",
+      "reason": "bad-peer-key",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-HlaY"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "both peer points off the curve: the ephemeral one is named",
+      "reason": "bad-point",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-HlaY"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVg"
+      }
+    },
+    {
+      "name": "same-key before bad-point",
+      "reason": "same-key",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BIksygW2G5O8o2nbWUyBLG9hdYygeun4W8PW6Yh8LQz6VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVg"
+      }
+    },
+    {
+      "name": "own-hello-mismatch (device) before wrong-device",
+      "reason": "own-hello-mismatch",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-😀",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "x",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "wrong-device before mirrored",
+      "reason": "wrong-device",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BFPFintGteXNiyfth1YGVvCFhTkOdvR1L0JfGytryzvcfumFKiQexYhZmF7iCStqhmDJimEz7HMXFUIpAs-Hlac"
+      },
+      "peerHello": {
+        "device": "x",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      }
+    },
+    {
+      "name": "mirrored before bad-peer-key",
+      "reason": "mirrored",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "AAAA"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BOrqcY9dy5kkCTOqxCGZX6vcb_ejXt6d8rjCiHAqgHasz8DxKITsF65P7qIrfHia7TZvcIhTYq8pOmX8BjactWw"
+      }
+    },
+    {
+      "name": "bad-peer-key (shape) before own-hello-mismatch (point)",
+      "reason": "bad-peer-key",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BJrWTNwSwwnapo4_Syl6OmS0XfkYp6KAElJE0BouGgNNivPjFUyZop9p3ViYebZigM2htIy45GMsSyS86FNMsGQ"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "AAAA"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    },
+    {
+      "name": "own-hello-mismatch (point) before same-key",
+      "reason": "own-hello-mismatch",
+      "ownDevice": "d-～",
+      "ownStatic": "a",
+      "ownEphemeral": "a",
+      "ownHello": {
+        "device": "d-～",
+        "eph": "BJrWTNwSwwnapo4_Syl6OmS0XfkYp6KAElJE0BouGgNNivPjFUyZop9p3ViYebZigM2htIy45GMsSyS86FNMsGQ"
+      },
+      "peer": {
+        "device": "d-😀",
+        "dh": "BIksygW2G5O8o2nbWUyBLG9hdYygeun4W8PW6Yh8LQz6VFedM6VWVmJsfPLpmpXsQmBet0FxGrm-Ug3G7hb_ntM"
+      },
+      "peerHello": {
+        "device": "d-😀",
+        "eph": "BJRncHk4rriTosU-Dlfq6Q9hoUhnucMdvw0EAvHSUr1F7xxR_4S9kZ6Zydzn4LJvSsuMIBnkvCvCNwUlD_lLUVk"
+      }
+    }
+  ]
+}

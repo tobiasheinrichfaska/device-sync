@@ -1,0 +1,21 @@
+{
+  "description": "Group state sealed at rest (grest, AES-256-GCM). The wrap key is a throw-away raw 32-byte key (wrapKeyHex), the 12-byte IV is the one `random(12)` returns (ivHex), the plaintext is stateText (the output of storeGroupState). `sealed` is the exact text sealGroupState writes: {\"m\":\"<app>-grest:1\",\"set\":...,\"iv\":b64url,\"ct\":b64url}; the AES-GCM additional data binds the marker and the data set (see rest-reference.ts / docs/group.md). Every entry of `refused` must be refused by openGroupState (options appId and, where the reason is wrong-data-set, dataSet \"other\") with that reason.",
+  "appId": "vecapp",
+  "dataSet": "set-one",
+  "wrapKeyHex": "0b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4",
+  "ivHex": "050c131a21282f363d444b52",
+  "stateText": "{\"m\":\"vecapp-gstate:2\",\"set\":\"set-one\",\"floor\":1,\"keys\":[{\"epoch\":1,\"author\":\"dev-a\",\"key\":\"AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw\",\"audience\":[\"dev-a\",\"dev-b\"]}]}",
+  "sealed": "{\"m\":\"vecapp-grest:1\",\"set\":\"set-one\",\"iv\":\"BQwTGiEoLzY9REtS\",\"ct\":\"kjdeMgJITd5XwwWFmh8tz7N7A0t6bZOn89H4tjEqkldrNPdrp5Jne08Itjc3bpgzG3tB3P_6sQMZ-nOVNxg12LoRmfn5sbnr2fqe8ZR8Ylgnopf3tW49ws6T9uj2ZxMwTU1oSDaZxkW2NFSsPVAYqFc3wA0xkNagN0jh1V7wtyFyxBW-rQym6WeFZfNDz9_7z51unVxA_X8jHzFnwVPYPg7rVnarUfZn8lf63nIGr8K-G-sLv5DHzQ\"}",
+  "refused": [
+    {
+      "name": "first ciphertext character changed",
+      "text": "{\"m\":\"vecapp-grest:1\",\"set\":\"set-one\",\"iv\":\"BQwTGiEoLzY9REtS\",\"ct\":\"AjdeMgJITd5XwwWFmh8tz7N7A0t6bZOn89H4tjEqkldrNPdrp5Jne08Itjc3bpgzG3tB3P_6sQMZ-nOVNxg12LoRmfn5sbnr2fqe8ZR8Ylgnopf3tW49ws6T9uj2ZxMwTU1oSDaZxkW2NFSsPVAYqFc3wA0xkNagN0jh1V7wtyFyxBW-rQym6WeFZfNDz9_7z51unVxA_X8jHzFnwVPYPg7rVnarUfZn8lf63nIGr8K-G-sLv5DHzQ\"}",
+      "reason": "cannot-open"
+    },
+    {
+      "name": "not a sealed text",
+      "text": "{\"m\":\"vecapp-gstate:2\",\"set\":\"set-one\",\"floor\":1,\"keys\":[{\"epoch\":1,\"author\":\"dev-a\",\"key\":\"AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw\",\"audience\":[\"dev-a\",\"dev-b\"]}]}",
+      "reason": "not-sealed"
+    }
+  ]
+}

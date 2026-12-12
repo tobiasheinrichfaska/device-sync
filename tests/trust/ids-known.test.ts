@@ -202,3 +202,78 @@ describe('the list of devices met in person', () => {
     expect(noteRelayId(list, 'device-' + '0'.repeat(32), 'r1')).toBe(list);
   });
 });
+
+describe('parseKnownList: one entry per device id', () => {
+  it('is independent of the order, drops a conflicting id, collapses exact repeats', async () => {
+    const [a, b, c, me] = [
+      await dev('Anna'),
+      await dev('Berta'),
+      await dev('Carla'),
+      await dev('Me'),
+    ];
+    const make = (d: typeof a) => {
+      const r = rememberDevice(
+        [],
+        me.id,
+        d.intro,
+        'member',
+        '2026-11-09',
+        '1234 5678 9012 3456 7890',
+      );
+      if (!r.ok) throw new Error('setup');
+      return JSON.parse(JSON.stringify(r.list[0])) as Record<string, unknown>;
+    };
+    const ea = make(a);
+    const eb = make(b);
+    const ec = make(c);
+    const ebWithCKeys = { ...eb, sig: ec.sig, dh: ec.dh };
+    const list = [ea, eb, ebWithCKeys, ec, ec];
+    for (let i = 0; i < 40; i++) {
+      const sh = [...list];
+      for (let j = sh.length - 1; j > 0; j--) {
+        const k = (i * 7 + j * 3 + i * j) % (j + 1);
+        [sh[j], sh[k]] = [sh[k]!, sh[j]!];
+      }
+      const out = parseKnownList(sh);
+      expect(out.map((e) => e.device).sort()).toEqual([a.id, c.id].sort());
+    }
+  });
+
+  it('same id and keys but another role, name or check code keeps one entry, the same in either order', async () => {
+    const [a, c, me] = [await dev('Anna'), await dev('Carla'), await dev('Me')];
+    const make = (d: typeof a) => {
+      const r = rememberDevice(
+        [],
+        me.id,
+        d.intro,
+        'member',
+        '2026-11-09',
+        '1234 5678 9012 3456 7890',
+      );
+      if (!r.ok) throw new Error('setup');
+      return JSON.parse(JSON.stringify(r.list[0])) as Record<string, unknown>;
+    };
+    const ea = make(a);
+    const ec = make(c);
+    for (const other of [
+      { ...ea, role: 'admin' },
+      { ...ea, checkCode: '0000 0000 0000 0000 0000' },
+      { ...ea, since: '2026-11-10' },
+    ]) {
+      for (const list of [
+        [ea, other, ec],
+        [other, ea, ec],
+      ]) {
+        const out = parseKnownList(list);
+        expect(out.map((e) => e.device).sort()).toEqual([a.id, c.id].sort());
+        const kept = out.find((e) => e.device === a.id);
+        const want = [ea, other].map((e) => JSON.stringify(Object.entries(e).sort())).sort()[0];
+        expect(JSON.stringify(Object.entries(kept as object).sort())).toBe(want);
+      }
+    }
+    // different keys under one id still drop the id
+    const evil = { ...ea, sig: ec.sig, dh: ec.dh };
+    expect(parseKnownList([ea, evil, ec]).map((e) => e.device)).toEqual([c.id]);
+    expect(parseKnownList([evil, ea, ec]).map((e) => e.device)).toEqual([c.id]);
+  });
+});

@@ -39,11 +39,25 @@ export function vapidAudience(endpoint: unknown): string | undefined {
   const m = HTTPS_ENDPOINT.exec(endpoint);
   if (!m) return undefined;
   const host = (m[1] as string).toLowerCase();
-  if (host.split('.').some((label) => label.length === 0)) return undefined;
+  const labels = host.split('.');
+  if (labels.some((label) => label.length === 0)) return undefined;
+  // A last label of digits or 0x-hex makes a URL parser read the host as an IPv4 address (`https://4/`).
+  const last = labels[labels.length - 1] as string;
+  if (/^[0-9]+$/.test(last) || /^0x[0-9a-f]*$/.test(last)) return undefined;
   const port = m[2];
-  if (port === undefined) return `https://${host}`;
-  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65_535) return undefined;
-  return port === '443' ? `https://${host}` : `https://${host}:${port}`;
+  let aud: string;
+  if (port === undefined) aud = `https://${host}`;
+  else {
+    if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65_535) return undefined;
+    aud = port === '443' ? `https://${host}` : `https://${host}:${port}`;
+  }
+  // What a URL parser makes of the endpoint must be the very audience we computed.
+  try {
+    if (new URL(endpoint).origin !== aud) return undefined;
+  } catch {
+    return undefined;
+  }
+  return aud;
 }
 
 const VAPID_HEADER =

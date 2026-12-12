@@ -1,6 +1,7 @@
 // Camera and audio behind narrow interfaces. Nothing here codes or decodes a QR code or a tone: the later
 // transfer layer takes a `CameraSource` / `AudioSource` / `AudioSink` and the two strict readers below.
 import { BROWSER_LIMITS, fail, pass, type BrowserResult } from './limits.ts';
+import { isFloat32Array, isUint8ClampedArray } from '../core/bytes.ts';
 import { errorName } from './idb.ts';
 import type { TimerLike } from './listener.ts';
 
@@ -102,6 +103,12 @@ export function streamSource<T>(o: StreamSourceOptions<T>): {
   let state: 'idle' | 'starting' | 'running' | 'stopped' = 'idle';
   let stream: MediaStreamLike | undefined;
   let detach: (() => void) | undefined;
+  // A value the audio graph or frame loop still emits after stop() must not reach the handler.
+  const guard =
+    (emit: (value: T) => void) =>
+    (value: T): void => {
+      if (state === 'running' || state === 'starting') emit(value);
+    };
   const stop = (): void => {
     const was = state;
     state = 'stopped';
@@ -127,21 +134,41 @@ export function streamSource<T>(o: StreamSourceOptions<T>): {
       try {
         got = await md.getUserMedia(o.constraints);
       } catch (e) {
-        if (state === 'starting') state = 'stopped';
+        // stop() ran while the request was pending: that ends as `stopped`, whatever the browser said.
+        if (state !== 'starting') return fail('stopped');
+        state = 'stopped';
         return fail(mediaErrorCode(e));
       }
+      const usable = typeof (got as MediaStreamLike | null | undefined)?.getTracks === 'function';
       if (state !== 'starting') {
         // stop() came first: the stream arrived too late to be used.
         stopStream(got);
         return fail('stopped');
       }
+      if (!usable) {
+        // a getUserMedia that resolved with something that is no stream
+        state = 'stopped';
+        return fail('failed');
+      }
       stream = got;
+      let undo: (() => void) | undefined;
       try {
-        detach = o.attach(got, emit);
+        undo = o.attach(got, guard(emit));
       } catch {
         stop();
         return fail('failed');
       }
+      if (state !== 'starting') {
+        // stop() ran while attach was still running (a synchronous first emit): it could not undo
+        // anything yet and has stopped the tracks; undo the attach now.
+        try {
+          undo?.();
+        } catch {
+          // the tracks are stopped in any case
+        }
+        return fail('stopped');
+      }
+      detach = undo;
       state = 'running';
       return pass(null);
     },
@@ -163,11 +190,18 @@ export interface CameraSourceOptions {
   readonly intervalMs?: number;
   /** `user` or `environment` (default `environment`). */
   readonly facingMode?: 'user' | 'environment';
+  /** Told when a poll went wrong; polling goes on either way (the callback itself is also contained). */
+  readonly onProblem?: (code: 'read-failed' | 'handler-failed') => void;
 }
 
 /** A camera that polls a frame reader. Frames that `readCameraFrame` refuses are dropped. */
 export function cameraSource(o: CameraSourceOptions): CameraSource {
-  const interval = Math.max(BROWSER_LIMITS.frameIntervalMinMs, Math.floor(o.intervalMs ?? 100));
+  const wanted =
+    typeof o.intervalMs === 'number' && Number.isFinite(o.intervalMs) ? o.intervalMs : 100;
+  const interval = Math.min(
+    2_147_483_647,
+    Math.max(BROWSER_LIMITS.frameIntervalMinMs, Math.floor(wanted)),
+  );
   const inner = streamSource<FrameLike>({
     mediaDevices: o.mediaDevices,
     constraints: { video: { facingMode: o.facingMode ?? 'environment' }, audio: false },
@@ -177,9 +211,32 @@ export function cameraSource(o: CameraSourceOptions): CameraSource {
       let live = true;
       const next = (): void => {
         if (!live) return;
-        const frame = readCameraFrame(reader.read());
-        if (frame) emit(frame);
-        if (live) handle = o.timers.set(next, interval);
+        const report = (code: 'read-failed' | 'handler-failed'): void => {
+          try {
+            o.onProblem?.(code);
+          } catch {
+            // a throwing report must not end the polling either
+          }
+        };
+        try {
+          let frame: FrameLike | undefined;
+          try {
+            frame = readCameraFrame(reader.read());
+          } catch {
+            report('read-failed');
+          }
+          if (frame) {
+            try {
+              emit(frame);
+            } catch {
+              report('handler-failed');
+            }
+          }
+        } finally {
+          // Nothing escapes the timer callback, and a reader or handler that throws must not end the
+          // polling for good.
+          if (live) handle = o.timers.set(next, interval);
+        }
       };
       handle = o.timers.set(next, interval);
       return () => {
@@ -196,6 +253,8 @@ export interface MicrophoneSourceOptions {
   readonly mediaDevices: MediaDevicesLike | undefined;
   /** Connects the stream to an audio graph; `emit` takes buffers of samples; returns the undo. */
   readonly attach: Attach<{ samples: Float32Array; sampleRate: number }>;
+  /** Told when the `onSamples` handler threw (`handler-failed`); the throw never reaches the audio graph. The callback itself is also contained. */
+  readonly onProblem?: (code: 'handler-failed') => void;
 }
 
 export function microphoneSource(o: MicrophoneSourceOptions): AudioSource {
@@ -208,7 +267,16 @@ export function microphoneSource(o: MicrophoneSourceOptions): AudioSource {
     start: (onSamples) =>
       inner.start((b) => {
         const s = readSamples(b?.samples, b?.sampleRate);
-        if (s) onSamples(s, b.sampleRate);
+        if (!s) return;
+        try {
+          onSamples(s, b.sampleRate);
+        } catch {
+          try {
+            o.onProblem?.('handler-failed');
+          } catch {
+            // a throwing report is contained as well
+          }
+        }
       }),
     stop: inner.stop,
   };
@@ -220,15 +288,14 @@ export function readCameraFrame(x: unknown): FrameLike | undefined {
   const { width, height, data } = x as { width?: unknown; height?: unknown; data?: unknown };
   const side = (n: unknown): n is number =>
     Number.isInteger(n) && (n as number) >= 1 && (n as number) <= BROWSER_LIMITS.frameSideMax;
-  if (!side(width) || !side(height) || !(data instanceof Uint8ClampedArray)) return undefined;
+  if (!side(width) || !side(height) || !isUint8ClampedArray(data)) return undefined;
   if (data.length !== width * height * 4) return undefined;
   return { width, height, data };
 }
 
-/** Strict reader of audio samples: 1 to `samplesMax` finite values in [-1, 1], rate 8000 to 192000 Hz. */
+/** Strict reader of audio samples (returns a copy: the caller may reuse its buffer): 1 to `samplesMax` finite values in [-1, 1], rate 8000 to 192000 Hz. */
 export function readSamples(x: unknown, sampleRate: unknown): Float32Array | undefined {
-  if (!(x instanceof Float32Array) || x.length < 1 || x.length > BROWSER_LIMITS.samplesMax)
-    return undefined;
+  if (!isFloat32Array(x) || x.length < 1 || x.length > BROWSER_LIMITS.samplesMax) return undefined;
   if (
     !Number.isInteger(sampleRate) ||
     (sampleRate as number) < 8_000 ||
@@ -239,5 +306,5 @@ export function readSamples(x: unknown, sampleRate: unknown): Float32Array | und
     const v = x[i] as number;
     if (!Number.isFinite(v) || v < -1 || v > 1) return undefined;
   }
-  return x;
+  return x.slice();
 }

@@ -419,16 +419,29 @@ describe('N6: the fixpoint of erased changes is not quadratic', () => {
     const full = await attack(2001);
     const results: Record<number, number> = {};
     for (const size of sizes) {
-      const r = await timedSettle(full.slice(0, size));
-      expect(r.refused).toBe(false);
-      expect(r.taken).toBe(0);
-      results[size] = r.ms;
+      // One settle takes only a few milliseconds, so one timing is mostly jitter. A measurement is
+      // the sum of five settles; the best of three measurements is kept (a slow one is garbage
+      // collection or a loaded machine, a quadratic settle is slow in every one: ratio about 4).
+      let best = Infinity;
+      for (let run = 0; run < 3; run += 1) {
+        let sum = 0;
+        for (let rep = 0; rep < 5; rep += 1) {
+          const r = await timedSettle(full.slice(0, size));
+          expect(r.refused).toBe(false);
+          expect(r.taken).toBe(0);
+          sum += r.ms;
+        }
+        best = Math.min(best, sum);
+      }
+      results[size] = best;
     }
     process.stderr.write(
       `\nsettle of the erasure chain: ${sizes.map((s) => `${s}: ${(results[s] as number).toFixed(0)} ms`).join(', ')}\n`,
     );
     expect(results[4000] as number).toBeLessThan(2500);
-    expect((results[4000] as number) / Math.max(results[2000] as number, 1)).toBeLessThan(3);
+    // A doubling is too close to the noise (linear 2, quadratic 4). Over a factor of four linear is 4 and
+    // quadratic is 16, so the middle (8) separates them with room for jitter on a loaded machine.
+    expect((results[4000] as number) / Math.max(results[1000] as number, 1)).toBeLessThan(8);
   }, 120_000);
 
   it('the session path: a cut answer with the chain takes nothing, refuses nothing, and repeats the same', async () => {

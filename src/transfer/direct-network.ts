@@ -21,18 +21,75 @@ const LOCAL_ADDRESSES: readonly RegExp[] = [
   /^::1?$/,
 ];
 
+const IPV4 = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
+
+/** Dotted IPv4 in one spelling: four octets 0 to 255, no leading zeros (`010.0.0.1` is refused). */
+function readIpv4(a: string): string | undefined {
+  const m = IPV4.exec(a);
+  if (!m || m.slice(1).some((part) => Number(part) > 255)) return undefined;
+  return a;
+}
+
+/** The eight 16-bit groups of an IPv6 text (an IPv4 tail counts as two), or undefined when malformed. */
+function readIpv6(a: string): number[] | undefined {
+  if (!/^[0-9a-f:.]+$/i.test(a)) return undefined;
+  const halves = a.split('::');
+  if (halves.length > 2) return undefined;
+  const side = (t: string, last: boolean): number[] | undefined => {
+    if (t === '') return [];
+    const out: number[] = [];
+    const parts = t.split(':');
+    for (const [i, part] of parts.entries()) {
+      if (part.includes('.')) {
+        if (!last || i !== parts.length - 1 || !readIpv4(part)) return undefined;
+        const o = part.split('.').map(Number);
+        out.push(
+          ((o[0] as number) << 8) | (o[1] as number),
+          ((o[2] as number) << 8) | (o[3] as number),
+        );
+      } else if (/^[0-9a-f]{1,4}$/i.test(part)) out.push(parseInt(part, 16));
+      else return undefined;
+    }
+    return out;
+  };
+  const head = side(halves[0] ?? '', halves.length === 1);
+  const tail = halves.length === 2 ? side(halves[1] ?? '', true) : [];
+  if (!head || !tail) return undefined;
+  if (halves.length === 1) return head.length === 8 ? head : undefined;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return undefined;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+/**
+ * Family and scope of an address. One spelling per address: IPv4 without leading zeros, IPv6 well formed
+ * (anything else is `undefined`). An IPv4-mapped IPv6 address (`::ffff:a.b.c.d` or `::ffff:hhhh:hhhh`)
+ * is classified by the IPv4 address it carries; its family stays `ipv6`.
+ */
 export function addressKind(address: string): { family: Family; scope: Scope } | undefined {
   if (typeof address !== 'string' || address.length > 100) return undefined;
-  const a = address.trim().replace(/^\[|\]$/g, '');
+  // Brackets only as a balanced pair around an IPv6 address; any other bracket is a bad spelling.
+  const bracketed = /^\[([^[\]]*)\]$/.exec(address);
+  const a = bracketed ? (bracketed[1] as string) : address;
+  if (/[[\]]/.test(a) || (bracketed && !a.includes(':'))) return undefined;
   if (/^[0-9a-z-]+\.local$/i.test(a)) return { family: 'mdns', scope: 'local' };
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
-  let family: Family;
-  if (v4) {
-    if (v4.slice(1).some((part) => Number(part) > 255)) return undefined;
-    family = 'ipv4';
-  } else if (a.includes(':') && /^[0-9a-f:.]+$/i.test(a)) family = 'ipv6';
-  else return undefined;
-  return { family, scope: LOCAL_ADDRESSES.some((r) => r.test(a)) ? 'local' : 'public' };
+  const local = (text: string): Scope =>
+    LOCAL_ADDRESSES.some((r) => r.test(text)) ? 'local' : 'public';
+  if (a.includes('.') && !a.includes(':')) {
+    return readIpv4(a) ? { family: 'ipv4', scope: local(a) } : undefined;
+  }
+  if (!a.includes(':')) return undefined;
+  const g = readIpv6(a);
+  if (!g) return undefined;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    const v4 = `${(g[6] as number) >> 8}.${(g[6] as number) & 255}.${(g[7] as number) >> 8}.${(g[7] as number) & 255}`;
+    return { family: 'ipv6', scope: local(v4) };
+  }
+  const first = g[0] as number;
+  const unspecifiedOrLoopback = g.slice(0, 7).every((x) => x === 0) && (g[7] as number) <= 1;
+  const isLocal =
+    unspecifiedOrLoopback || (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  return { family: 'ipv6', scope: isLocal ? 'local' : 'public' };
 }
 
 export interface CandidateInfo {

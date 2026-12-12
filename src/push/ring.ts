@@ -1,8 +1,11 @@
 // The ring request: exactly what `RelayClient.ring` takes (docs/relay-protocol.md, `klingeln`). Built from a
 // browser push subscription; the push is content-free (an encrypted empty message, optionally padded).
+import { isUint8Array } from '../core/bytes.ts';
+import { base64url } from '../core/encoding.ts';
 import { isPoint } from '../core/keys.ts';
 import { isPlain, readBytes } from '../core/secure.ts';
 import type { RingRequest } from '../relay/client.ts';
+import { RELAY_LIMITS } from '../relay/limits.ts';
 import { isRingEndpoint, isRingVapid } from './endpoint.ts';
 import { fail, pass, PUSH_LIMITS, type PushResult } from './limits.ts';
 import { encryptPushMessage } from './message.ts';
@@ -94,6 +97,21 @@ export type RingRefusal =
   | 'crypto'
   | 'internal';
 
+/**
+ * The JSON body `RelayClient.ring` would send fits the relay's body limit in UTF-8 octets (a `"` or `\\` in
+ * the endpoint takes two characters in the body, the content takes four thirds).
+ */
+function bodyFits(r: RingRequest): boolean {
+  const body = JSON.stringify({
+    endpunkt: r.endpoint,
+    vapid: r.vapid,
+    ttl: r.ttl,
+    dringlichkeit: r.urgency,
+    inhalt: base64url(r.content),
+  });
+  return new TextEncoder().encode(body).length <= RELAY_LIMITS.maxBodyRing;
+}
+
 /** Whether a value is a ring request a relay accepts (the same checks the client and the relay make). */
 export function isRingRequest(r: unknown): r is RingRequest {
   if (!isPlain(r)) return false;
@@ -107,9 +125,10 @@ export function isRingRequest(r: unknown): r is RingRequest {
     q.ttl >= 0 &&
     q.ttl <= PUSH_LIMITS.ringTtlMax &&
     URGENCIES.includes(q.urgency as Urgency) &&
-    q.content instanceof Uint8Array &&
+    isUint8Array(q.content) &&
     q.content.length >= 1 &&
-    q.content.length <= PUSH_LIMITS.ringContentMax
+    q.content.length <= PUSH_LIMITS.ringContentMax &&
+    bodyFits(r as unknown as RingRequest)
   );
 }
 
@@ -137,9 +156,9 @@ export async function buildRingRequest(
     const room = PUSH_LIMITS.ringContentMax - PUSH_LIMITS.headerBytes - PUSH_LIMITS.recordOverhead;
     if (!Number.isSafeInteger(padding) || padding < 0 || padding > room) return fail('padding');
     if (typeof p.random !== 'function') return fail('random');
-    const salt = p.random(PUSH_LIMITS.saltBytes);
-    if (!(salt instanceof Uint8Array) || salt.length !== PUSH_LIMITS.saltBytes)
-      return fail('random');
+    const drawn: unknown = p.random(PUSH_LIMITS.saltBytes);
+    if (!isUint8Array(drawn) || drawn.length !== PUSH_LIMITS.saltBytes) return fail('random');
+    const salt = Uint8Array.from(drawn);
 
     const vapid = await buildVapid({
       endpoint: sub.value.endpoint,
@@ -177,7 +196,24 @@ export async function buildRingRequest(
       urgency: p.urgency,
       content: content.value,
     };
-    return isRingRequest(request) ? pass(request) : fail('internal');
+    if (isRingRequest(request)) return pass(request);
+    // A header over the relay's limit comes from the endpoint (its host is the audience) or from a long
+    // `subject`: input, not a bug. With a subject, the header is built again without it to tell which.
+    if (vapid.value.header.length <= PUSH_LIMITS.ringVapidMax) {
+      // the body (escaped endpoint plus content) is over the relay's body limit: input, not a bug
+      return fail(bodyFits(request) ? 'internal' : (p.padding ?? 0) > 0 ? 'padding' : 'endpoint');
+    }
+    if (p.vapid.subject === undefined) return fail('endpoint');
+    const bare = await buildVapid({
+      endpoint: sub.value.endpoint,
+      privateKey: p.vapid.privateKey,
+      publicKey: p.vapid.publicKey,
+      nowS: p.nowS,
+      ...(p.lifetimeS === undefined ? {} : { lifetimeS: p.lifetimeS }),
+    });
+    return fail(
+      bare.ok && bare.value.header.length <= PUSH_LIMITS.ringVapidMax ? 'subject' : 'endpoint',
+    );
   } catch {
     return fail('crypto');
   }

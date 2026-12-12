@@ -10,11 +10,13 @@ import {
   readLeaderMessage,
   writeLeaderMessage,
   type LeaderConfig,
+  type LeaderState,
 } from '../../src/browser/index.ts';
-import { Sim, scenario } from './leader-sim.ts';
+import { Sim, rng, scenario } from './leader-sim.ts';
 
 const BASE = { heartbeatMs: 1000, delayMs: 500, lateMs: 500, timeoutMs: 2500 } as const;
 const cfg: LeaderConfig = { id: 'b', ...BASE };
+const follower0 = (): LeaderState => leaderStart(cfg, 0).state;
 
 describe('configuration', () => {
   it('the defaults are valid', () => {
@@ -265,6 +267,40 @@ describe('simulation: targeted', () => {
   });
 });
 
+describe('a clock that steps back', () => {
+  const DAY = 86_400_000;
+  it('a leader whose lease starts in the future is no leader, steps down at its next tick or message', () => {
+    const cfg = { id: 'b', ...BASE };
+    const lead: LeaderState = { ...follower0(), role: 'leader', leaseFrom: 1_000_000 };
+    const now = 1_000_000 - DAY;
+    expect(isLeaseValid(cfg, lead, now)).toBe(false);
+    const t = leaderTick(cfg, lead, now);
+    expect(t.state.role).toBe('follower');
+    expect(t.lost).toBe(true);
+    expect(t.send).toEqual([]);
+    expect(t.wake).toBe(now + cfg.timeoutMs);
+    const m = leaderMessage(cfg, lead, { t: 'claim', id: 'a', at: now }, now);
+    expect(m.state.role).toBe('follower');
+    expect(m.send.some((x) => x.t === 'beat')).toBe(false);
+  });
+  it('seeded: a leader stepped back (a minute to a day) never overlaps a new tab and a leader is back', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const r = rng(seed);
+      const sim = new Sim({ seed, cfg: BASE });
+      sim.join('b', 0);
+      sim.run(8_000);
+      const [lead] = sim.validLeaders();
+      expect(lead).toBe('b');
+      const by = -(60_000 + Math.floor(r() * DAY));
+      sim.skew('b', 8_000, by);
+      sim.join('a', 8_000 + Math.floor(r() * 6_000));
+      sim.run(60_000);
+      expect(sim.violations, `seed ${seed}`).toEqual([]);
+      expect(sim.validLeaders().length, `seed ${seed}`).toBe(1);
+    }
+  });
+});
+
 describe('simulation: seeded schedules', () => {
   const check = (name: string, timersFirst: boolean, withPauses: boolean): void => {
     it(name, () => {
@@ -317,5 +353,60 @@ describe('simulation: seeded schedules', () => {
       if (sim.violations.length > 0) seen++;
     }
     expect(seen).toBeGreaterThan(0);
+  });
+});
+
+describe('wake times after a step back of the clock', () => {
+  const DAY = 86_400_000;
+  const bye = { t: 'bye', id: 'c' } as const;
+  it('a follower with a reading in the future wakes a timeout after now', () => {
+    const s: LeaderState = { ...follower0(), lastSeen: 1e6 };
+    const now = 1e6 - DAY;
+    for (const m of [bye, { t: 'bye', id: 'b' } as const]) {
+      expect(leaderMessage(cfg, s, m, now).wake).toBe(now + cfg.timeoutMs);
+    }
+    expect(leaderMessage(cfg, { ...s, role: 'released' }, bye, now).wake).toBeUndefined();
+  });
+  it('a leader whose lease lies in the future or is over wakes now; a valid one at its beat', () => {
+    const l: LeaderState = { ...follower0(), role: 'leader', leaseFrom: 1e6 };
+    expect(leaderMessage(cfg, l, { t: 'bye', id: 'b' }, 1e6 - DAY).wake).toBe(1e6 - DAY);
+    expect(leaderMessage(cfg, l, { t: 'bye', id: 'b' }, 1e6 + 100).wake).toBe(
+      1e6 + cfg.heartbeatMs,
+    );
+  });
+  it('a candidate with a claim in the future or far past wakes now; a fresh one at its delay', () => {
+    const c: LeaderState = { ...follower0(), role: 'candidate', claimAt: 1e6 };
+    expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 - DAY).wake).toBe(1e6 - DAY);
+    expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 + 5000).wake).toBe(1e6 + 5000);
+    expect(leaderMessage(cfg, c, { t: 'bye', id: 'b' }, 1e6 + 10).wake).toBe(1e6 + cfg.delayMs);
+  });
+});
+
+describe('clock step back of a follower and fractional readings', () => {
+  it('a follower whose clock stepped back takes over timeoutMs after the lower reading', () => {
+    const start = leaderStart(cfg, 10_000);
+    const back = leaderTick(cfg, start.state, 1_000);
+    expect(back.state.lastSeen).toBe(1_000);
+    expect(back.wake).toBe(3_500);
+    const taken = leaderTick(cfg, back.state, 3_500);
+    expect(taken.send).toEqual([{ t: 'claim', id: 'b', at: 3_500 }]);
+    // a message that changes nothing keeps the lower reading too
+    const again = leaderMessage(cfg, start.state, { t: 'bye', id: 'zz' }, 1_000);
+    expect(again.state.lastSeen).toBe(1_000);
+  });
+
+  it('a fractional clock reading is floored: claims carry safe integers and two tabs cannot both lead', () => {
+    const start = leaderStart(cfg, 0.4);
+    expect(start.state.lastSeen).toBe(0);
+    const claimed = leaderTick(cfg, start.state, 2_500.9);
+    const claim = claimed.send[0];
+    expect(claim).toEqual({ t: 'claim', id: 'b', at: 2_500 });
+    expect(readLeaderMessage(writeLeaderMessage(claim as never))).toEqual(claim);
+    const led = leaderTick(cfg, claimed.state, 3_000.5);
+    expect(led.gained).toBe(true);
+    expect(Number.isSafeInteger(led.state.leaseFrom)).toBe(true);
+    expect(isLeaseValid(cfg, led.state, 3_000.5)).toBe(true);
+    expect(isLeaseValid(cfg, led.state, 3_000 + 2_500.2)).toBe(false);
+    expect(isLeaseValid(cfg, led.state, Number.NaN)).toBe(false);
   });
 });
