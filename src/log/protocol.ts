@@ -692,6 +692,11 @@ export async function receiveJudged(
   if (!message) return refused(session, replica, 'unreadable', 'unparsable');
   if (message.t !== 'changes') return onSyncMessage(session, replica, message, options);
   if (session.allReceived) return piecesAgain(session, replica, message);
+  // An identical repeat of a non-last piece (a transport that delivers twice) is not judged again:
+  // it would be counted twice against `maxSessionChanges`, `maxSessionChars` and the `quota` hook.
+  if (!message.last && session.pieceHashes?.includes(hashOfChanges(message))) {
+    return { session, replica, send: [] };
+  }
   if (options.fieldRules && !judge.fieldRules) judge = { ...judge, fieldRules: options.fieldRules };
   const limits = resolveLimits(options.limits);
   const admission = await admit(
