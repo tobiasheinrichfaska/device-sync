@@ -8,7 +8,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 ## 1. State
 
 - Work happens on a feature branch and goes in through a pull request (only the owner merges). CI
-  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 318 files, 2999 passed (1 skipped),
+  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 319 files, 3000 passed (1 skipped),
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.
@@ -73,7 +73,7 @@ directories above. The opt-in suites are not in CI.
 
 0. **Audit loop (standing rule of the owner):** improvements end only after TWO consecutive full-coverage
    audit rounds report no findings in all five packages (log, core/trust, post/sync, relay/push,
-   transfer/browser + integrator). The counter is 0: rounds 76 to 82 each still found small items (all fixed, see CHANGELOG "audit 77" to "audit 82"). Open from
+   transfer/browser + integrator). The counter is 0: rounds 76 to 83 each still found small items (all fixed, see CHANGELOG "audit 77" to "audit 83"). Open from
    round 76:
    - Nothing open at the end of the last session: the `removalNotice` finding could not be reproduced (a real target holds its own writes), the notice now also carries the target's writes into other chain entries and the newest write per field even when refused (`tests/trust/audit77.test.ts`, 150 seeded schedules); the two timing tests got warm-up and best-of-three.
    - Fixed at the end of the last session: `canBlock` checks role shapes, `drain()` no longer reports

@@ -397,7 +397,7 @@ export function readDevicesAnswer(text: unknown): DevicesAnswer | undefined {
   const o = object(text, 300_000);
   if (!o || !members(o, ['geraete', 'hoechstens'])) return undefined;
   const { geraete, hoechstens } = o;
-  if (!isInt(hoechstens, 1, 1000) || !Array.isArray(geraete) || geraete.length > hoechstens * 2) {
+  if (!isInt(hoechstens, 1, 500) || !Array.isArray(geraete) || geraete.length > hoechstens * 2) {
     return undefined;
   }
   const seen = new Set<string>();

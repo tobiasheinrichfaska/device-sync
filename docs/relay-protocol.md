@@ -584,7 +584,7 @@ its own role, any other device only itself. `von` is `alt` (seen with an old acc
 `nachweis`, `entwickler` or the id of the inviting device. `seit` and `zuletzt` are `toISOString` times of the
 relay's clock; `verfahren` is `neu` (certificate) or `alt` (old access); `p` is the last revision the device
 announced, when it did. The list is what the relay has seen since its start. It holds at most twice
-`hoechstens` entries (the relay remembers up to twice `devicesPerApp` devices of a group).
+`hoechstens` entries (the relay remembers up to twice `devicesPerApp` devices of a group). `hoechstens` is an integer from 1 to 500 (a reader refuses more: the answer text is bounded to 300000 characters, which holds a full list only up to 500).
 
 ### Blocking, `sperren`
 
