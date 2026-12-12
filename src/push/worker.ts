@@ -56,6 +56,7 @@ function isNormalUrl(v: string): boolean {
     const u = new URL(v);
     // No empty host label (a trailing dot, `a..b`), as `vapidAudience` refuses it.
     if (u.hostname.split('.').some((label) => label.length === 0)) return false;
+    if (u.port === '0') return false; // as `vapidAudience`
     return (
       u.protocol === 'https:' &&
       u.username === '' &&

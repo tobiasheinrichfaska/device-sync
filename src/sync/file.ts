@@ -109,7 +109,12 @@ export function rememberStand(
   const kept = order.slice(Math.max(0, order.length + 1 - maxPeers));
   for (const k of kept) out[k] = memory[k] as Record<string, VersionVector>;
   const sets = dict<VersionVector>();
-  for (const [s, v] of Object.entries(memory[device] ?? {})) sets[s] = v;
+  // at most as many data sets per peer as the reader takes (the oldest names, in the order they were
+  // first remembered, are forgotten first): a registry whose set names change over time never makes
+  // the stored memory unreadable
+  const known = Object.entries(memory[device] ?? {}).filter(([s]) => s !== set);
+  const maxSets = resolveSyncLimits().maxSets + 1;
+  for (const [s, v] of known.slice(Math.max(0, known.length + 1 - maxSets))) sets[s] = v;
   sets[set] = merged;
   out[device] = sets;
   recency.set(out, [...kept, device]);

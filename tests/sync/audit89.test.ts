@@ -26,4 +26,13 @@ describe('audit 89', () => {
     expect(readStandMemory(stored)).toBeUndefined();
     expect(readStandMemory(stored, { deviceId: (d) => d.length <= 200 })).toBeDefined();
   });
+
+  it('rememberStand keeps at most as many data sets per peer as the reader takes (audit 91)', () => {
+    let m = EMPTY_STANDS;
+    for (let i = 0; i < 30; i += 1) m = rememberStand(m, 'peer', `set${i}`, { a: i });
+    const back = readStandMemory(JSON.parse(JSON.stringify(m)));
+    expect(back).toBeDefined();
+    expect(Object.keys(back?.peer ?? {})).toContain('set29');
+    expect(Object.keys(back?.peer ?? {})).not.toContain('set0');
+  });
 });
