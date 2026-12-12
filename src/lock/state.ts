@@ -466,7 +466,9 @@ export function recordContact(
       local: state.kind === 'device' ? eff : local,
       high: state.kind === 'device' ? eff : local,
       // a lock that is lifted (revive) starts a new cycle: the next lock hands out the wipe again
-      ...(observed.expired || observed.clock ? { wiped: false } : {}),
+      ...((observed.expired || observed.clock) && !observed.held && !observed.removed
+        ? { wiped: false }
+        : {}),
       expired: false,
       clock: false,
       peer: info.peer ?? null,

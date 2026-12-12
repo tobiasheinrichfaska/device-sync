@@ -194,7 +194,7 @@ export async function applyLockOrder(
             held: false,
             by: null,
             // the next lock hands out the wipe again, unless another lock still holds
-            wiped: state.expired || state.clock ? state.wiped : false,
+            wiped: state.removed || state.expired || state.clock ? state.wiped : false,
             opN: o.n,
           };
     return { ok: true, state: next, order: o };
