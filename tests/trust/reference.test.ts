@@ -22,7 +22,17 @@ import { deriveSync } from '../../src/trust/derive.ts';
 import { known, opts, prng, type Dev } from './helpers.ts';
 
 const SCENARIOS = 3200;
-const POOL = 7;
+const POOL = 16;
+/** Scenario families: a pool of this many devices, `steps` writes (min + span), seeds from `base`. */
+interface Family {
+  readonly pool: number;
+  readonly minSteps: number;
+  readonly spanSteps: number;
+  readonly base: number;
+}
+const MAIN: Family = { pool: 7, minSteps: 6, spanSteps: 22, base: 70_000 };
+const BIG12: Family = { pool: 12, minSteps: 15, spanSteps: 40, base: 9_000_000 };
+const BIG16: Family = { pool: 16, minSteps: 25, spanSteps: 40, base: 12_000_000 };
 const OWN = 'device-' + 'e'.repeat(32);
 const ROLES = ['admin', 'member', 'guest'];
 
@@ -212,16 +222,21 @@ function reference(
   const edgesOf = (u: string): string[] =>
     [...p0.keys()].filter((w) => w !== u && wroteIdentity(u, w));
   const roots = [own, ...met.map((m) => m.device)].filter((id) => id === own || p0.has(id));
-  const walk = (avoid: string | undefined): Map<string, number> => {
+  /**
+   * Distances from the roots in P, passing neither the `target` nor any of the `removedSoFar` devices
+   * (this device never loses its standing by a removal, but it can be the target).
+   */
+  const walk = (removedSoFar: ReadonlySet<string>, target?: string): Map<string, number> => {
+    const blocked = (id: string): boolean => id === target || (id !== own && removedSoFar.has(id));
     const dist = new Map<string, number>();
-    let frontier = roots.filter((id) => id !== avoid);
+    let frontier = roots.filter((id) => !blocked(id));
     for (const id of frontier) dist.set(id, 0);
     for (let d = 0; frontier.length > 0; d += 1) {
       const next: string[] = [];
       for (const u of frontier) {
         if (!vouchesIn(u)) continue;
         for (const w of edgesOf(u)) {
-          if (w !== avoid && !dist.has(w)) {
+          if (!blocked(w) && !dist.has(w)) {
             dist.set(w, d + 1);
             next.push(w);
           }
@@ -231,9 +246,11 @@ function reference(
     }
     return dist;
   };
-  const rank = walk(undefined);
+  const rank = walk(new Set());
   // Rule 3: one rank after the other; all devices of a rank act at once (no tie-break by id): a
-  // device acts unless a device of a STRICTLY lower rank removed it.
+  // device acts unless a device of a STRICTLY lower rank removed it or every chain to it passes a
+  // device so removed; a removal counts when the remover is reachable avoiding the target and the
+  // devices removed so far.
   const removed = new Set<string>();
   const ranks = [...new Set(rank.values())].sort((a, b) => a - b);
   for (const level of ranks) {
@@ -241,17 +258,19 @@ function reference(
     for (const r of [...rank.keys()].filter((id) => rank.get(id) === level)) {
       if (r !== own && before.has(r)) continue;
       if (!vouchesIn(r)) continue;
+      if (!walk(before).has(r)) continue;
       const said = writes.filter(
         (w) => w.writer === r && w.field === 'removed' && w.value === true && w.target !== r,
       );
       for (const t of new Set(said.map((w) => w.target))) {
-        if (!before.has(t) && walk(t).has(r)) removed.add(t);
+        if (!before.has(t) && walk(before, t).has(r)) removed.add(t);
       }
     }
   }
   const removedIds = [...removed].filter((id) => id !== own).sort();
 
-  // --- rule 4: key consistency among the vouchers that were not removed
+  // --- rule 4: key consistency among the devices that vouch in P run again without the removed ones
+  const t0 = closure(new Set(removedIds));
   const conflict = new Set<string>();
   const mismatch = new Set<string>();
   const relayConflict = new Set<string>();
@@ -264,7 +283,7 @@ function reference(
             w.field === field &&
             w.writer !== t &&
             ok(w.value) &&
-            (w.writer === own || (p0.get(w.writer)?.vouches === true && !removed.has(w.writer))),
+            (w.writer === own || t0.get(w.writer)?.vouches === true),
         )
         .map((w) => w.value as string),
     ),
@@ -273,7 +292,15 @@ function reference(
     if (t === own) continue;
     const sigs = authors(t, 'sig', okKey);
     const dhs = authors(t, 'dh', okKey);
-    const relays = authors(t, 'relayId', okRelay);
+    // A relay id may change; per accepted writer only its newest (highest seq) valid one counts.
+    const newestRelay = new Map<string, W>();
+    for (const w of writes) {
+      if (w.target !== t || w.field !== 'relayId' || w.writer === t || !okRelay(w.value)) continue;
+      if (w.writer !== own && t0.get(w.writer)?.vouches !== true) continue;
+      const prev = newestRelay.get(w.writer);
+      if (!prev || w.seq > prev.seq) newestRelay.set(w.writer, w);
+    }
+    const relays = [...new Set([...newestRelay.values()].map((w) => w.value))];
     const m = metById.get(t);
     if (m) {
       if (sigs.some((s) => s !== m.sig) || dhs.some((d) => d !== m.dh)) mismatch.add(t);
@@ -338,13 +365,14 @@ function reference(
 // Scenarios
 // ---------------------------------------------------------------------------------------------
 let pool: Dev[];
+let allPool: Dev[];
 const extraKeys: string[] = [];
 beforeAll(async () => {
-  pool = [];
+  allPool = [];
   for (let i = 0; i < POOL; i += 1) {
     const id = newDeviceId(new Uint8Array(16).fill(0x40 + i));
     const keys = await generateDeviceKeys();
-    pool.push({
+    allPool.push({
       id,
       name: `P${i}`,
       keys,
@@ -370,7 +398,8 @@ const ownEntry = {
   },
 };
 
-function scenario(seed: number): Scenario {
+function scenario(seed: number, family: Family = MAIN): Scenario {
+  pool = allPool.slice(0, family.pool);
   const rnd = prng(seed);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)] as T;
   const writers = new Map<string, Replica>(
@@ -379,7 +408,7 @@ function scenario(seed: number): Scenario {
   const met = pool.filter(() => rnd() < 0.25);
   if (met.length === 0 || rnd() < 0.1) met.push(pick(pool));
   const metUnique = [...new Map(met.map((d) => [d.id, d])).values()];
-  const steps = 6 + Math.floor(rnd() * 22);
+  const steps = family.minSteps + Math.floor(rnd() * family.spanSteps);
   for (let i = 0; i < steps; i += 1) {
     const roll = rnd();
     const w = roll < 0.08 ? OWN : roll < 0.6 ? pick(metUnique).id : pick(pool).id;
@@ -436,8 +465,9 @@ const shuffled = <T>(list: readonly T[], rnd: () => number): T[] => {
 const entryText = (d: TrustedDevice): string =>
   JSON.stringify([d.device, d.name, d.sig, d.dh, d.role, d.roleVouched, d.relayId, d.private]);
 
-describe('differential: derivation against an independent reference', () => {
-  it(`${SCENARIOS} random scenarios: identical trusted, checkable, removed, reasons`, () => {
+/** Runs `count` scenarios of a family (seeds `base + n`, `from` .. `from + count - 1`). */
+function runFamily(family: Family, from: number, count: number, strict: boolean): void {
+  {
     const seen = {
       removals: 0,
       mutual: 0,
@@ -450,8 +480,8 @@ describe('differential: derivation against an independent reference', () => {
       gone: 0,
     };
     let disagreements = 0;
-    for (let n = 0; n < SCENARIOS; n += 1) {
-      const sc = scenario(70_000 + n);
+    for (let n = from; n < from + count; n += 1) {
+      const sc = scenario(family.base + n, family);
       const rnd = prng(n + 1);
       const view = merge(emptyReplica(OWN), shuffled(sc.changes, rnd)).replica;
       const o = opts(sc.voucher);
@@ -473,7 +503,7 @@ describe('differential: derivation against an independent reference', () => {
       // `removed` entries of checkable carry removed: true in the derivation: compare ids and entries without it
       if (normal(mine) !== normal(want)) {
         disagreements += 1;
-        expect(normal(mine), `scenario ${70_000 + n} (${sc.strategy})`).toBe(normal(want));
+        expect(normal(mine), `scenario ${family.base + n} (${sc.strategy})`).toBe(normal(want));
       }
       if (got.removed.length > 0) seen.removals += 1;
       if (got.removed.length > 1) seen.mutual += 1;
@@ -486,18 +516,42 @@ describe('differential: derivation against an independent reference', () => {
       if (got.checkable.length > got.trusted.length) seen.gone += 1;
     }
     process.stderr.write(
-      `\ndifferential: ${SCENARIOS} scenarios, ${disagreements} disagreements; with removals ${seen.removals}, several removed ${seen.mutual}, key conflicts ${seen.conflicts}, key mismatches ${seen.mismatch}, relay conflicts ${seen.relay}, trust beyond the met devices ${seen.deep}, own writes ${seen.own}, self removed ${seen.selfRemoved}, removed but checkable ${seen.gone}\n`,
+      `\ndifferential (pool ${family.pool}): ${count} scenarios, ${disagreements} disagreements; with removals ${seen.removals}, several removed ${seen.mutual}, key conflicts ${seen.conflicts}, key mismatches ${seen.mismatch}, relay conflicts ${seen.relay}, trust beyond the met devices ${seen.deep}, own writes ${seen.own}, self removed ${seen.selfRemoved}, removed but checkable ${seen.gone}\n`,
     );
     expect(disagreements).toBe(0);
     // the scenarios are not vacuous
+    if (!strict) return;
     expect(seen.removals).toBeGreaterThan(600);
     expect(seen.mutual).toBeGreaterThan(150);
     expect(seen.conflicts).toBeGreaterThan(150);
     expect(seen.mismatch).toBeGreaterThan(50);
-    expect(seen.relay).toBeGreaterThan(20);
+    expect(seen.relay).toBeGreaterThan(4);
     expect(seen.selfRemoved).toBeGreaterThan(20);
     expect(seen.deep).toBeGreaterThan(800);
     expect(seen.own).toBeGreaterThan(100);
     expect(seen.gone).toBeGreaterThan(300);
+  }
+}
+
+describe('differential: derivation against an independent reference', () => {
+  it(`${SCENARIOS} random scenarios: identical trusted, checkable, removed, reasons`, () => {
+    runFamily(MAIN, 0, SCENARIOS, true);
   }, 120_000);
+
+  // Larger pools and longer logs reach corners the small ones do not (a removed voucher that wrote
+  // another signing key into an entry, a voucher that stopped vouching while the entry is already in
+  // P).
+  it('600 scenarios of 12 devices and 600 of 16 devices', () => {
+    runFamily(BIG12, 0, 600, false);
+    runFamily(BIG16, 0, 600, false);
+  }, 120_000);
+
+  // Found by the audit with new seeds (2 in 12000): the derivation took a signing key the removed
+  // voucher had written, in an entry whose only other writer (a vouching device) wrote the other
+  // key, for an ambiguity; the rule says keys written by a removed device are not used, so the
+  // entry stays checkable with the key P gives it. Fixed as regression cases.
+  it('regression: removed voucher wrote another key, the vouching device only one', () => {
+    runFamily(BIG12, 1778, 1, false);
+    runFamily(BIG16, 2140, 1, false);
+  }, 60_000);
 });

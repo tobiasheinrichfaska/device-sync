@@ -1,4 +1,6 @@
-import { changeLink } from './check.ts';
+import { allowsOnly } from '../core/hook.ts';
+import { servableTo } from './chain.ts';
+import { changeCheckValue, changeLink } from './check.ts';
 import { byDeviceThenSeq, merge, originOf } from './merge.ts';
 import type {
   Change,
@@ -11,6 +13,7 @@ import type {
   StoredRecord,
   VersionVector,
 } from './types.ts';
+import { pruneAnswer, recordKey, rejectedHere } from './protocol.ts';
 import { resolveLimits } from './limits.ts';
 import { DEFAULT_DEVICE_ID, type ParseOptions } from './parse.ts';
 import { indexOf } from './recordIndex.ts';
@@ -21,6 +24,7 @@ import {
   own,
   validHead,
   validOrigin,
+  ruleAnswer,
   type Problem,
 } from './validate.ts';
 import { isNewer, seen } from './vector.ts';
@@ -76,11 +80,13 @@ export type WriteFailure =
   /** The clock or the numbering cannot count further. */
   | 'clock-overflow'
   /** The log does not hold this device's previous change (a hand-built replica): the hash chain cannot continue. */
-  | 'missing-history';
+  | 'missing-history'
+  /** The app's `FieldRules` refused the change; `detail` is the code it answered. */
+  | 'field-rules';
 
 export type WriteResult =
   | { readonly ok: true; readonly replica: Replica }
-  | { readonly ok: false; readonly reason: WriteFailure };
+  | { readonly ok: false; readonly reason: WriteFailure; readonly detail?: string };
 
 /**
  * Writes fields on this device; fields not named keep their value. Everything a receiver's strict
@@ -96,8 +102,12 @@ export function write(
   origin: Origin = {},
   options: ParseOptions = {},
 ): WriteResult {
-  if (typeof fields === 'object' && fields !== null && Object.keys(fields).length === 0) {
-    return { ok: false, reason: 'no-fields' };
+  try {
+    if (typeof fields === 'object' && fields !== null && Object.keys(fields).length === 0) {
+      return { ok: false, reason: 'no-fields' };
+    }
+  } catch {
+    return { ok: false, reason: 'invalid-value' }; // a proxy whose trap throws
   }
   const refused = precheck(replica, collection, id, origin, options);
   if (refused) return { ok: false, reason: refused };
@@ -117,15 +127,10 @@ function precheck(
 ): 'invalid-device' | 'invalid-name' | 'invalid-origin' | undefined {
   const limits = resolveLimits(options.limits);
   const deviceOk = options.deviceId ?? ((s: string) => DEFAULT_DEVICE_ID.test(s));
-  let valid = false;
-  try {
-    valid =
-      typeof replica.device === 'string' &&
-      !FORBIDDEN_NAMES.has(replica.device) &&
-      deviceOk(replica.device) === true;
-  } catch {
-    valid = false;
-  }
+  const valid =
+    typeof replica.device === 'string' &&
+    !FORBIDDEN_NAMES.has(replica.device) &&
+    allowsOnly(() => deviceOk(replica.device));
   if (!valid) return 'invalid-device';
   if (!validHead(collection, id, limits)) return 'invalid-name';
   if (!validOrigin(origin, limits)) return 'invalid-origin';
@@ -277,7 +282,18 @@ export function undo(
 
 /** The changes a device with this stand lacks, in an order it can apply directly. */
 export function missingFor(replica: Replica, vector: VersionVector): Change[] {
-  return replica.log.filter((c) => c.seq > seen(vector, c.device)).sort(byDeviceThenSeq);
+  // a stand that is no object is no stand (a peer that holds nothing is not assumed)
+  if (typeof vector !== 'object' || vector === null) return [];
+  const servable = servableTo(replica, vector);
+  // Same cuts as the session answer (`answerFor`): an erased change of a record that is not deleted
+  // here (a rejected write) is not sent, nor is anything later of its author, nor another device's
+  // change whose `knew` names something not sent (the receiver could not apply it). pruneAnswer
+  // reads list order, so the log order is kept for it and the result is sorted afterwards.
+  const missing = replica.log.filter((c) => c.seq > seen(vector, c.device));
+  const deleteKeys = new Set(missing.filter((c) => c.kind === 'delete').map(recordKey));
+  const rejected = rejectedHere(replica);
+  const kept = pruneAnswer(missing, false, deleteKeys, vector, (c) => !servable(c) || rejected(c));
+  return kept.sort(byDeviceThenSeq);
 }
 
 /**
@@ -368,8 +384,18 @@ function commit(
     ...(prev !== undefined ? { prev } : {}),
   };
   const change: Change = fields ? { ...base, fields } : base;
-  // What a receiver reads must fit its message limit.
-  if (JSON.stringify(change).length > limits.maxMessageChars) {
+  if (options.fieldRules) {
+    const answer = ruleAnswer(options.fieldRules, change, replica);
+    if (answer !== undefined) return { ok: false, reason: 'field-rules', detail: answer };
+  }
+  // What a receiver reads must fit its message limit: measured as it will be signed (the check value and
+  // a signature of 86 characters are added when the change is signed).
+  const signedSize = JSON.stringify({
+    ...change,
+    check: changeCheckValue(change),
+    sig: 'x'.repeat(86),
+  });
+  if (signedSize.length > limits.maxMessageChars) {
     return { ok: false, reason: 'too-large' };
   }
   return { ok: true, replica: merge(replica, [change]).replica };

@@ -1,6 +1,7 @@
-import { hasDuplicateKeys } from '../core/json.ts';
+import { allowsOnly } from '../core/hook.ts';
+import { hasDuplicateKeys, isCompactJson, membersInOrder } from '../core/json.ts';
 import { resolveLimits, type Limits } from './limits.ts';
-import type { Change, ChangeKind, DeviceId, VersionVector } from './types.ts';
+import type { Change, ChangeKind, DeviceId, FieldRules, VersionVector } from './types.ts';
 import { FORBIDDEN_NAMES, checkFields, count, dict, isPlain, label, name } from './validate.ts';
 
 /**
@@ -12,7 +13,7 @@ export type SyncMessage =
   | {
       readonly t: 'stand';
       readonly vector: VersionVector;
-      /** Per device the link (check value) of the change at the vector's position, see `tipsOf`. */
+      /** Per device the link (hash of the signed head) of the change at the vector's position, see `tipsOf`. */
       readonly tips: Readonly<Record<DeviceId, string>>;
     }
   | {
@@ -35,6 +36,14 @@ export interface ParseOptions {
   readonly limits?: Partial<Limits>;
   /** What a device id looks like in this app; the default accepts `DEFAULT_DEVICE_ID`. */
   readonly deviceId?: (id: string) => boolean;
+  /**
+   * The app's validation per collection (`FieldRules`). The same options object serves local
+   * writing (`write`, `remove`, `undo`, `softDelete`: refused as `field-rules` before anything is
+   * created, so a device never makes a change its peers would refuse) and `receiveJudged` (the
+   * default of `JudgeOptions.fieldRules`). The strict parsers themselves have no replica and do
+   * not call it: they check structure only.
+   */
+  readonly fieldRules?: FieldRules;
 }
 
 /** Permissive default for device ids; an app passes its own (e.g. exactly 16 hex digits). */
@@ -60,6 +69,12 @@ const CHANGE_MEMBERS: ReadonlySet<string> = new Set([
   'prev',
 ]);
 
+/** The app's device id predicate made fail closed (only `true` passes; a Promise or throw refuses). */
+const idTest =
+  (given: ((id: string) => boolean) | undefined) =>
+  (s: string): boolean =>
+    allowsOnly(() => (given ?? ((t: string) => DEFAULT_DEVICE_ID.test(t)))(s));
+
 /** Only the members named; `undefined`-valued ones count as absent. */
 const onlyMembers = (o: Record<string, unknown>, allowed: ReadonlySet<string>): boolean =>
   Object.keys(o).every((k) => allowed.has(k) || o[k] === undefined);
@@ -81,7 +96,8 @@ function vectorOf(
   const out = dict<number>();
   for (const device of keys) {
     const seq = raw[device];
-    if (FORBIDDEN_NAMES.has(device) || deviceId(device) !== true || !count(seq)) return undefined;
+    if (FORBIDDEN_NAMES.has(device) || !allowsOnly(() => deviceId(device)) || !count(seq))
+      return undefined;
     out[device] = seq;
   }
   return out;
@@ -102,7 +118,7 @@ function tipsOfRaw(
     const tip = raw[device];
     if (
       FORBIDDEN_NAMES.has(device) ||
-      deviceId(device) !== true ||
+      !allowsOnly(() => deviceId(device)) ||
       (vector[device] ?? 0) < 1 ||
       typeof tip !== 'string' ||
       !CHECK.test(tip)
@@ -120,7 +136,7 @@ function changeOf(raw: unknown, limits: Limits, deviceId: (id: string) => boolea
   if (
     typeof device !== 'string' ||
     FORBIDDEN_NAMES.has(device) ||
-    deviceId(device) !== true ||
+    !allowsOnly(() => deviceId(device)) ||
     !count(seq) ||
     seq < 1 ||
     !count(clock) ||
@@ -173,6 +189,16 @@ function changeOf(raw: unknown, limits: Limits, deviceId: (id: string) => boolea
   const fields = fieldsOf(raw.fields, limits);
   return fields ? { ...base, fields } : undefined;
 }
+
+/** The member order of each message as the writers emit it (`more` only on `changes`). */
+const TEXT_ORDER: Readonly<Record<string, readonly string[]>> = Object.assign(
+  Object.create(null) as Record<string, readonly string[]>,
+  {
+    stand: ['t', 'vector', 'tips'],
+    done: ['t', 'vector', 'fingerprint'],
+    changes: ['t', 'changes', 'last', 'more'],
+  },
+);
 
 function messageOf(
   raw: unknown,
@@ -251,23 +277,13 @@ function guarded<T>(run: () => T | undefined): T | undefined {
  * limits; anything else is undefined. The result is a fresh object (nothing shared with the input).
  */
 export function parseChange(raw: unknown, options: ParseOptions = {}): Change | undefined {
-  return guarded(() =>
-    changeOf(
-      raw,
-      resolveLimits(options.limits),
-      options.deviceId ?? ((s) => DEFAULT_DEVICE_ID.test(s)),
-    ),
-  );
+  return guarded(() => changeOf(raw, resolveLimits(options.limits), idTest(options.deviceId)));
 }
 
 /** A version vector (stand), strictly read: at most `maxStandDevices` devices, counts are safe integers. */
 export function parseVector(raw: unknown, options: ParseOptions = {}): VersionVector | undefined {
   return guarded(() =>
-    vectorOf(
-      raw,
-      resolveLimits(options.limits).maxStandDevices,
-      options.deviceId ?? ((s) => DEFAULT_DEVICE_ID.test(s)),
-    ),
+    vectorOf(raw, resolveLimits(options.limits).maxStandDevices, idTest(options.deviceId)),
   );
 }
 
@@ -276,13 +292,7 @@ export function parseSyncMessage(
   raw: unknown,
   options: ParseOptions = {},
 ): SyncMessage | undefined {
-  return guarded(() =>
-    messageOf(
-      raw,
-      resolveLimits(options.limits),
-      options.deviceId ?? ((s) => DEFAULT_DEVICE_ID.test(s)),
-    ),
-  );
+  return guarded(() => messageOf(raw, resolveLimits(options.limits), idTest(options.deviceId)));
 }
 
 /**
@@ -298,9 +308,14 @@ export function parseSyncMessageText(
   return guarded(() => {
     if (typeof text !== 'string') return undefined;
     if (text.length > resolveLimits(options.limits).maxMessageChars * 2) return undefined;
-    const raw: unknown = JSON.parse(text);
     // JSON.parse keeps the last of two equal keys; other readers do not: refuse such a text
+    // (checked first: the scan is linear and refuses a depth bomb before the parser sees it)
     if (hasDuplicateKeys(text)) return undefined;
+    const raw: unknown = JSON.parse(text);
+    // one spelling of the whole text and of the outer member order (not of the members inside a change)
+    if (!isCompactJson(text, raw) || !isPlain(raw)) return undefined;
+    const order = TEXT_ORDER[String(raw.t)];
+    if (!order || !membersInOrder(raw, order)) return undefined;
     return parseSyncMessage(raw, options);
   });
 }

@@ -2,8 +2,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { base64url, fromBase64url } from '../../src/core/index.ts';
 import {
   INVITATION_MS,
-  checkReply,
+  checkReply as checkReplyRaw,
   createInvitation,
+  invitationId,
+  type InvitationLedger,
   invitationLink,
   invitationProof,
   parseInvitation,
@@ -18,6 +20,7 @@ import {
   type Reply,
 } from '../../src/trust/index.ts';
 import { APP, dev, type Dev } from './helpers.ts';
+import { REFUSING, unhandled } from '../hook-matrix.ts';
 
 const NOW = 1_800_000_000_000;
 const PAGE = 'https://example.org/app/index.html';
@@ -35,6 +38,17 @@ const decodeLink = (link: string) =>
   JSON.parse(new TextDecoder().decode(fromBase64url(link.split('#join=')[1] as string)));
 const linkOf = (o: unknown, page = PAGE) =>
   `${page}#join=${base64url(new TextEncoder().encode(JSON.stringify(o)))}`;
+
+// The inviter's entry defaults to a current admin; tests that look at the inviter pass their own.
+const checkReply = (
+  o: Parameters<typeof checkReplyRaw>[0],
+  op: OpenInvitation | undefined,
+  own: string,
+  r: Reply,
+  now: number,
+  inviter: DeviceEntry = entryOf(a, 'admin'),
+  used?: InvitationLedger,
+) => checkReplyRaw(o, op, own, r, now, inviter, used);
 
 let a: Dev;
 let n: Dev;
@@ -209,7 +223,7 @@ describe('reading the invitation', () => {
     // a non-canonical spelling of the same code bytes is refused (last character carries unused bits)
     const code = o.code as string;
     const sibling = code.slice(0, -1) + 'B'; // low bits of the last character are unused
-    expect(base64url(fromBase64url(sibling))).not.toBe(sibling);
+    expect(() => fromBase64url(sibling)).toThrow();
     expect(parseInvitation(P, linkOf({ ...o, code: sibling }))).toBeUndefined();
   });
 
@@ -285,7 +299,10 @@ describe('the answer and its proof', () => {
   it('the reply text round trips; strict reading', () => {
     const text = replyText(APP, reply);
     expect(parseReply(P, text)).toEqual(reply);
-    expect(parseReply(P, `  ${text}\n`)).toEqual(reply);
+    // one spelling: white space around the text and a byte order mark are refused
+    for (const bad of [`  ${text}\n`, `${text}\n`, `\uFEFF${text}`, `${text}\uFEFF`, ` ${text}`]) {
+      expect(parseReply(P, bad)).toBeUndefined();
+    }
     expect(parseReply({ appId: 'otherapp' }, text)).toBeUndefined();
     for (const bad of ['', 'x!', text + 'x', text.slice(0, -2), 'A'.repeat(2001)]) {
       expect(parseReply(P, bad)).toBeUndefined();
@@ -433,6 +450,77 @@ describe('the answer and its proof', () => {
   });
 });
 
+describe('checkReply: the inviter and the ledger are not optional', () => {
+  it('footgun: a missing inviter is refused, not silently skipped', async () => {
+    const lost = entryOf(a, 'member');
+    expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, lost)).toEqual({
+      ok: false,
+      reason: 'not-allowed',
+    });
+    // JavaScript callers (or `as any`) that leave the inviter out used to pass; now a code
+    const bare = checkReplyRaw as unknown as (...a: unknown[]) => ReturnType<typeof checkReplyRaw>;
+    expect(await bare(PV, open, a.id, reply, NOW + 1)).toEqual({ ok: false, reason: 'no-inviter' });
+    expect(await bare({ appId: APP }, open, a.id, reply, NOW + 1, entryOf(a, 'admin'))).toEqual({
+      ok: false,
+      reason: 'no-inviter',
+    });
+  });
+
+  it('single use: without a ledger a second device with the same code passes, with one it does not', async () => {
+    const second = await dev('Second S');
+    const reply2: Reply = {
+      to: a.id,
+      introduction: second.intro,
+      proof: await invitationProof(APP, invitation, second.intro),
+    };
+    const inviter = entryOf(a, 'admin');
+    // stateless: both pass (this is why the app needs a ledger)
+    expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter)).toEqual({ ok: true });
+    expect(await checkReplyRaw(PV, open, a.id, reply2, NOW + 1, inviter)).toEqual({ ok: true });
+    const usedIds = new Set<string>();
+    const ledger: InvitationLedger = { has: (id) => usedIds.has(id) };
+    expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter, ledger)).toEqual({
+      ok: true,
+    });
+    usedIds.add(await invitationId(open));
+    for (const r of [reply, reply2]) {
+      expect(await checkReplyRaw(PV, open, a.id, r, NOW + 1, inviter, ledger)).toEqual({
+        ok: false,
+        reason: 'already-used',
+      });
+    }
+    // a different invitation has a different id; the id does not contain the code
+    const other = createInvitation(PV, inviter, 'member', new Uint8Array(16).fill(9), NOW);
+    if (!other.ok) throw new Error(other.reason);
+    expect(await invitationId(other.open)).not.toBe(await invitationId(open));
+    expect(await invitationId(open)).not.toContain(open.code);
+  });
+
+  it('a ledger whose has() throws, rejects or answers no boolean refuses (fail closed, nothing unhandled)', async () => {
+    const inviter = entryOf(a, 'admin');
+    const answers: readonly (() => unknown)[] = [
+      ...REFUSING.filter(([n]) => n !== 'sync false').map(([, f]) => f),
+      () => Promise.resolve(false),
+      () => 0,
+      () => undefined,
+    ];
+    const seen = await unhandled(async () => {
+      for (const has of answers) {
+        const ledger = { has } as unknown as InvitationLedger;
+        expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter, ledger)).toEqual({
+          ok: false,
+          reason: 'already-used',
+        });
+      }
+      const fine: InvitationLedger = { has: () => false };
+      expect(await checkReplyRaw(PV, open, a.id, reply, NOW + 1, inviter, fine)).toEqual({
+        ok: true,
+      });
+    });
+    expect(seen).toEqual([]);
+  });
+});
+
 describe('tamper sweep over the texts', () => {
   const MEMBERS = ['m', 'device', 'name', 'sig', 'dh', 'role', 'code', 'until'];
 
@@ -531,5 +619,27 @@ describe('tamper sweep over the texts', () => {
       if (r && (await checkReply(PV, open, a.id, r, NOW + 1)).ok) taken++;
     }
     expect(taken).toBe(0);
+  });
+});
+
+describe('checkReply own argument and readChanges input guards', () => {
+  it('an untyped caller passing a DeviceStatus as `own` is refused, not silently unchecked', async () => {
+    const { checkReply } = await import('../../src/trust/index.ts');
+    const r = await checkReply(
+      { appId: 'times', voucher: {} } as never,
+      {} as never,
+      'a',
+      {} as never,
+      0,
+      {} as never,
+      undefined,
+      { trusted: true } as never,
+    );
+    expect(r).toEqual({ ok: false, reason: 'inviter-not-trusted' });
+  });
+  it('readChanges of a non-array reads nothing and does not throw', async () => {
+    const { readChanges, emptyReplica } = await import('../../src/log/index.ts');
+    const r = await readChanges(emptyReplica('n'), 'x' as never, {} as never);
+    expect(r).toMatchObject({ accepted: [], pending: [], rejected: 0, truncated: false });
   });
 });

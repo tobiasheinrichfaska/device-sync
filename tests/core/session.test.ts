@@ -350,7 +350,10 @@ describe('what a hello and a peer key must be', () => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
     const twin =
       eph.slice(0, -1) + (alphabet[alphabet.indexOf(eph.at(-1) as string) ^ 1] as string);
-    expect(fromBase64url(twin)).toEqual(fromBase64url(eph)); // the same bytes
+    expect(() => fromBase64url(twin)).toThrow(); // the decoder itself refuses the second spelling
+    expect(atob(twin.replace(/-/g, '+').replace(/_/g, '/') + '=')).toBe(
+      atob(eph.replace(/-/g, '+').replace(/_/g, '/') + '='),
+    ); // the same bytes for a lenient decoder
     expect(await tryHello(twin)).toBe('unreadable');
     expect(await tryHello(eph)).toBe('open');
   });
@@ -827,6 +830,28 @@ describe('nonces never repeat under one key', () => {
     const [x, y] = await Promise.all([openSession(params), openSession(params)]);
     expect([x.ok, y.ok].filter(Boolean)).toHaveLength(1);
     expect(await openSession(params)).toEqual({ ok: false, reason: 'ephemeral-reused' });
+  });
+
+  it('a structured clone of the same ephemeral pair is refused too (the guard is keyed by the public point)', async () => {
+    const ea = await createHello(A);
+    const eb = await createHello(B);
+    const params = {
+      appId: APP,
+      own: { device: A, agreement: PA.agreement },
+      peer: { device: B, dh: PB.dh },
+      ephemeral: ea.ephemeral,
+      ownHello: ea.hello,
+      peerHello: eb.hello,
+    };
+    expect((await openSession(params)).ok).toBe(true);
+    const clone = {
+      privateKey: structuredClone(ea.ephemeral.privateKey),
+      publicKey: ea.ephemeral.publicKey,
+    };
+    expect(await openSession({ ...params, ephemeral: clone })).toEqual({
+      ok: false,
+      reason: 'ephemeral-reused',
+    });
   });
 });
 

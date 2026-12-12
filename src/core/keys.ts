@@ -62,10 +62,8 @@ export async function importPublicKey(
   }
 }
 
-const unsafeChar = (ch: string): boolean => {
-  const code = ch.codePointAt(0) ?? 0;
-  return code < 32 || code === 127 || ch === '|';
-};
+/** Same set as `isDeviceText` (secure.ts): control, format, lone surrogate, `|`. */
+const UNSAFE_ID = /[\p{Cc}\p{Cf}\p{Cs}|]/u;
 
 /**
  * Groups of four digits from a hash over app, device id and both public keys; compared aloud.
@@ -88,8 +86,10 @@ export async function checkCode(
   if (!Number.isInteger(groups) || groups < 5 || groups > 10) {
     throw new TypeError('checkCode: groups must be an integer from 5 to 10');
   }
-  if (typeof deviceId !== 'string' || deviceId.length === 0 || [...deviceId].some(unsafeChar)) {
-    throw new TypeError('checkCode: the device id is empty or has a control character or "|"');
+  if (typeof deviceId !== 'string' || deviceId.length === 0 || UNSAFE_ID.test(deviceId)) {
+    throw new TypeError(
+      'checkCode: the device id is empty or has a control or format character, a lone surrogate or "|"',
+    );
   }
   if (!isPoint(keys?.sig) || !isPoint(keys?.dh)) {
     throw new TypeError('checkCode: both public keys must be uncompressed P-256 points');

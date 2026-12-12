@@ -15,6 +15,7 @@ import {
   readMailbox,
   readReceipts,
   resolvePostLimits,
+  STORE_ATTEMPTS,
   storeMailbox,
   type Envelope,
   type Mailbox,
@@ -197,7 +198,11 @@ describe('writing the mailbox never refuses a file (the quota of a store)', () =
 
   it('it fits: written as it is, nothing dropped', async () => {
     const written: Mailbox[] = [];
-    expect(await storeMailbox((m) => void written.push(m), box(30))).toBe(0);
+    expect(await storeMailbox((m) => void written.push(m), box(30))).toMatchObject({
+      ok: true,
+      kept: 30,
+      dropped: 0,
+    });
     expect(written).toHaveLength(1);
     expect(written[0]?.items).toHaveLength(30);
   });
@@ -212,22 +217,60 @@ describe('writing the mailbox never refuses a file (the quota of a store)', () =
     expect(written).toHaveLength(1);
     const kept = written[0] as Mailbox;
     expect(kept.items.length).toBeLessThanOrEqual(10);
-    expect(dropped).toBe(60 - kept.items.length);
+    expect(dropped).toMatchObject({ ok: true, kept: kept.items.length });
+    expect(dropped.dropped).toBe(60 - kept.items.length);
+    expect(dropped.ok && dropped.mailbox).toBe(kept);
     const stay = new Set(kept.items.map((e) => e.id));
     const oldestKept = kept.items.map((e) => e.day).sort()[0] as string;
     expect(all.items.filter((e) => !stay.has(e.id)).every((e) => e.day <= oldestKept)).toBe(true);
   });
 
-  it('nothing fits at all: it does not throw, and says all of them were dropped', async () => {
+  it('nothing fits at all: it does not throw and says nothing was written (not "all kept")', async () => {
     const tries: number[] = [];
-    const dropped = await storeMailbox(async (m) => {
+    const result = await storeMailbox(async (m) => {
       tries.push(m.items.length);
       throw quota();
     }, box(40));
-    expect(dropped).toBe(40);
+    expect(result).toEqual({ ok: false, kept: 0, dropped: 40 });
     expect(tries[0]).toBe(40);
-    expect(tries.at(-1)).toBeLessThan(10);
-    expect(await storeMailbox(() => Promise.reject(quota()), box(0))).toBe(0);
+    // 40 20 10 5 2 1, then the empty mailbox is tried once and the loop ends
+    expect(tries).toEqual([40, 20, 10, 5, 2, 1, 0]);
+    expect(tries.length).toBeLessThanOrEqual(STORE_ATTEMPTS);
+  });
+
+  it('a full mailbox of 2000 is tried 8 times, 2000 down to 15, not down to nothing', async () => {
+    const result = await storeMailbox(
+      () => {
+        throw quota();
+      },
+      mailboxOf(...Array.from({ length: 2000 }, () => fake())),
+    );
+    expect(result).toEqual({ ok: false, kept: 0, dropped: 2000 });
+    const sizes: number[] = [];
+    await storeMailbox(
+      (m) => {
+        sizes.push(m.items.length);
+        throw quota();
+      },
+      mailboxOf(...Array.from({ length: 2000 }, () => fake())),
+    );
+    expect(sizes).toEqual([2000, 1000, 500, 250, 125, 62, 31, 15]);
+  });
+
+  it('an empty mailbox that cannot be written is a failure too, with nothing dropped', async () => {
+    expect(await storeMailbox(() => Promise.reject(quota()), box(0))).toEqual({
+      ok: false,
+      kept: 0,
+      dropped: 0,
+    });
+    expect(await storeMailbox(() => undefined, box(0))).toMatchObject({ ok: true, kept: 0 });
+  });
+
+  it('it fits only when halved to nothing but one: the last attempt that works is reported', async () => {
+    const result = await storeMailbox((m) => {
+      if (m.items.length > 15) throw quota();
+    }, box(2000));
+    expect(result).toMatchObject({ ok: true, kept: 15, dropped: 1985 });
   });
 });
 
@@ -301,7 +344,11 @@ describe('every limit at its boundary', () => {
     );
     expect(r.ok && r.mailbox.acknowledged).toHaveLength(3);
     // the newest three days are remembered
-    expect(r.ok && r.mailbox.acknowledged?.map((a) => a.day).sort()).toEqual([TODAY, TODAY, TODAY]);
+    expect(r.ok && r.mailbox.acknowledged?.map((a) => a.day).sort()).toEqual([
+      '2026-11-12',
+      '2026-11-12',
+      '2026-11-12',
+    ]);
     const over = applyReceipts(
       APP,
       EMPTY_MAILBOX,
@@ -471,7 +518,7 @@ describe('receipts: an app-supplied predicate decides who may acknowledge', () =
     const unknown = fake();
     const r = applyReceipts(APP, k, [{ by: 'office', ids: [unknown.id] }], office, TODAY);
     expect(r.ok && r.mailbox.items).toBe(k.items);
-    expect(r.ok && r.mailbox.acknowledged).toEqual([{ id: unknown.id, day: TODAY }]);
+    expect(r.ok && r.mailbox.acknowledged).toEqual([{ id: unknown.id, day: '2026-11-12' }]);
     expect(add(r.ok ? r.mailbox : k, [unknown], { from: A }).added).toEqual([]);
     // the same receipt again changes nothing
     const again = applyReceipts(
@@ -577,7 +624,7 @@ describe('hostile ids are keys like any other', () => {
 });
 
 describe('linear in the size of the mailbox', () => {
-  const timed = (work: () => unknown, runs = 2): number => {
+  const timed = (work: () => unknown, runs = 5): number => {
     let best = Infinity;
     for (let run = 0; run < runs; run += 1) {
       const t = performance.now();
@@ -592,13 +639,14 @@ describe('linear in the size of the mailbox', () => {
     const all = Array.from({ length: 8000 }, (_, i) => fake(`2026-11-0${1 + (i % 9)}`));
     const made = sizes.map((n) => all.slice(0, n));
     const limits = { maxEnvelopes: 8000, maxChars: 1_000_000_000, maxPerSupplier: 8000 };
-    // warm up
+    // warm up (both sizes), then every row is the best of several runs
     add(EMPTY_MAILBOX, made[0] as Envelope[], { from: A, limits });
+    add(EMPTY_MAILBOX, made[1] as Envelope[], { from: A, limits });
     const rows: Record<string, [number, number]> = {};
     const measure = (
       name: string,
       prepare: (n: number, list: Envelope[]) => () => unknown,
-      runs = 2,
+      runs = 5,
     ): void => {
       const [small, large] = sizes.map((n, i) => timed(prepare(n, made[i] as Envelope[]), runs));
       rows[name] = [small as number, large as number];
@@ -610,7 +658,7 @@ describe('linear in the size of the mailbox', () => {
         const flat = list.map(plain);
         return () => add(EMPTY_MAILBOX, flat, { from: A, limits });
       },
-      1,
+      3,
     );
     measure('trim', (_n, list) => {
       const box = mailboxOf(...list);
@@ -732,3 +780,20 @@ function safeParse(text: string): unknown {
     return undefined;
   }
 }
+
+describe('storeMailbox refuses wrong-typed arguments instead of throwing', () => {
+  it('returns ok: false for a missing mailbox or writer', async () => {
+    const good = { items: [] } as never;
+    expect(await storeMailbox(() => undefined, null as never)).toEqual({
+      ok: false,
+      kept: 0,
+      dropped: 0,
+    });
+    expect(await storeMailbox(() => undefined, undefined as never)).toEqual({
+      ok: false,
+      kept: 0,
+      dropped: 0,
+    });
+    expect(await storeMailbox(null as never, good)).toEqual({ ok: false, kept: 0, dropped: 0 });
+  });
+});

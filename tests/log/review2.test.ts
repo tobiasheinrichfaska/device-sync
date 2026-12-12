@@ -527,6 +527,42 @@ describe('M5: a final deletion needs the app to allow it', () => {
     }
   });
 
+  it('mayWrite fails closed: only true allows; a Promise, a string, a number and a throw refuse', async () => {
+    const x = await signed(written(emptyReplica('x'), 'r1', { t: 'v' }));
+    const change = pick(x, 'x', 1);
+    const state = emptyReplica('n');
+    const answers: Array<[() => unknown, string | undefined]> = [
+      [() => Promise.resolve(true), 'invalid-rule-answer'],
+      [() => Promise.reject(new Error('late')), 'invalid-rule-answer'],
+      [() => 'some-code', 'some-code'],
+      [() => '', 'invalid-rule-answer'],
+      [() => 1, 'invalid-rule-answer'],
+      [() => undefined, 'invalid-rule-answer'],
+      [() => null, 'invalid-rule-answer'],
+      [() => false, undefined],
+    ];
+    for (const [answer, detail] of answers) {
+      const read = await readChanges(state, [change], {
+        ...judgeFor('n'),
+        mayWrite: () => answer() as boolean,
+      });
+      expect(read.rejections.map((r) => [r.reason, r.detail])).toEqual([['not-allowed', detail]]);
+      expect(read.accepted).toEqual([]);
+    }
+    // a throwing hook refuses instead of rejecting readChanges
+    const threw = await readChanges(state, [change], {
+      ...judgeFor('n'),
+      mayWrite: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(threw.rejections.map((r) => [r.reason, r.detail])).toEqual([
+      ['not-allowed', 'invalid-rule-answer'],
+    ]);
+    const yes = await readChanges(state, [change], { ...judgeFor('n'), mayWrite: () => true });
+    expect(yes.rejected).toBe(0);
+  });
+
   it('a final deletion that the app refuses leaves the record alone (receiveJudged)', async () => {
     const x = await signed(removed(written(emptyReplica('x'), 'r1', { t: 'v' }), COL, 'r1'));
     const { allowFinalDelete: _a, ...without } = judgeFor('n');

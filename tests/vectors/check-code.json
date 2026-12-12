@@ -58,6 +58,86 @@
       "deviceId": "a",
       "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
       "dh": "short"
+    },
+    {
+      "name": "device id with a C1 control character",
+      "appId": "demo",
+      "deviceId": "ab",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI"
+    },
+    {
+      "name": "device id with a format character (zero width space)",
+      "appId": "demo",
+      "deviceId": "a​b",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI"
+    },
+    {
+      "name": "device id with a lone surrogate",
+      "appId": "demo",
+      "deviceId": "a\ud800b",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI"
+    },
+    {
+      "name": "device id with a C1 control character",
+      "appId": "demo",
+      "deviceId": "ab",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI"
     }
-  ]
+  ],
+  "groupCases": [
+    {
+      "appId": "demo",
+      "deviceId": "device-1",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI",
+      "groups": 5,
+      "code": "2717 4484 6472 2719 2582"
+    },
+    {
+      "appId": "demo",
+      "deviceId": "device-1",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI",
+      "groups": 6,
+      "code": "2717 4484 6472 2719 2582 9809"
+    },
+    {
+      "appId": "demo",
+      "deviceId": "device-1",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI",
+      "groups": 8,
+      "code": "2717 4484 6472 2719 2582 9809 9830 8258"
+    },
+    {
+      "appId": "demo",
+      "deviceId": "device-1",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI",
+      "groups": 10,
+      "code": "2717 4484 6472 2719 2582 9809 9830 8258 7777 3147"
+    },
+    {
+      "appId": "demo",
+      "deviceId": "d-～-😀",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI",
+      "groups": 8,
+      "code": "1299 6118 4100 4875 1925 4298 3193 8636"
+    },
+    {
+      "appId": "demo",
+      "deviceId": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "sig": "BPYgHB3NuSKfPRX09ySkPBxuJrXCdBOmMGDKKht2_Vi6gBlv47ll63VSC40IQTGIuySpxarBu2waBE_h89pJyBs",
+      "dh": "BNCp4CfkxFSuh0dyQvx2SdEmqxwQHOhFjhMRmF8MGWsl7MxNZOlV4HnoxR0lDiOO95ol8Jo2xUFikeS2ev2ZlEI",
+      "groups": 8,
+      "code": "3436 0901 4168 7159 7081 8280 7954 2241"
+    }
+  ],
+  "groupAbout": "groupCases: the same check code with `groups` 5, 6, 8 and 10 for one device (the first five groups are the same for every length: each code starts with the 5-group code), a multibyte device id (UTF-8 byte length prefix) and a 250-unit device id (the check code has no length cap; the session, file and envelope layers refuse ids over 200 UTF-16 units). refusedGroups: `groups` outside 5 to 10 (or not an integer) is a TypeError. Device id rule of the check code: not empty, no control (\\p{Cc}), format (\\p{Cf}) or lone surrogate character, no \"|\".",
+  "refusedGroups": [4, 11, 0, 5.5, -1]
 }

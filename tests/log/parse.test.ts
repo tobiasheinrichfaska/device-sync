@@ -471,6 +471,17 @@ describe('limits override (partial, per call)', () => {
     expect(merged.maxText).toBe(LIMITS.maxText);
     expect(merged.pieceBytes).toBe(LIMITS.pieceBytes);
   });
+
+  it('only own, safe, non-negative integers count (the rule of the other resolvers)', () => {
+    const bad = [1.5, -1, Number.NaN, Infinity, 2 ** 60, '3', null, undefined, {}];
+    for (const v of bad) {
+      expect(resolveLimits({ maxFields: v as number }).maxFields, String(v)).toBe(LIMITS.maxFields);
+    }
+    expect(resolveLimits({ maxFields: 0 }).maxFields).toBe(0);
+    const inherited = Object.create({ maxFields: 3 }) as Partial<typeof LIMITS>;
+    expect(resolveLimits(inherited).maxFields).toBe(LIMITS.maxFields);
+    expect(resolveLimits('x' as never)).toEqual(LIMITS);
+  });
 });
 
 describe('never throws, never mutates, never aliases', () => {

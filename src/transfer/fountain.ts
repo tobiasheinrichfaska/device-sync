@@ -6,6 +6,7 @@
 // FountainFrame: version 1 | transfer id u32 | seq u32 | blocks u16 | length u32 | payload check u32 | block | frame check u32
 // (all big endian). The check values are CRC-32 over a domain marker of the app, so they catch damage and
 // frames of another app; they do not authenticate anything (see docs/transfer.md).
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url, fromBase64url } from '../core/encoding.ts';
 import { crc32, domainBytes } from './check.ts';
 import { TRANSFER_LIMITS as L, fail, pass, type TransferResult } from './limits.ts';
@@ -23,7 +24,9 @@ export type FrameReason =
   | 'bad-check'
   | 'bad-blocks'
   | 'bad-text'
-  | 'too-many-frames';
+  | 'too-many-frames'
+  | 'too-many-useless-frames'
+  | 'too-many-check-failures';
 
 export interface FountainFrame {
   readonly transferId: number;
@@ -55,6 +58,17 @@ function generator(seed: number): () => number {
 
 /** The blocks frame `seq` mixes, as a bit set (bit i = block i); never empty. */
 export function mixOf(transferId: number, seq: number, blocks: number): Uint32Array {
+  // arguments that are no counts (NaN, Infinity, negative, fractional, huge) give the empty set, never a throw
+  if (
+    !Number.isInteger(transferId) ||
+    !Number.isInteger(seq) ||
+    !Number.isInteger(blocks) ||
+    seq < 0 ||
+    seq > 0xffffffff ||
+    blocks < 1 ||
+    blocks > 0x1000000
+  )
+    return new Uint32Array(0);
   const words = Math.ceil(blocks / 32);
   const mix = new Uint32Array(words);
   if (seq < blocks) {
@@ -99,14 +113,14 @@ export function createFountainSender(
   const domainPayload = domainBytes(o.appId, 'qrdata');
   const domainFrame = domainBytes(o.appId, 'qr');
   if (!domainPayload || !domainFrame) return fail('bad-app-id');
-  if (!(o.payload instanceof Uint8Array)) return fail('bad-payload');
+  if (!isUint8Array(o.payload)) return fail('bad-payload');
   if (o.payload.length > L.payloadMax) return fail('too-large');
   if (!isU32(o.transferId)) return fail('bad-transfer-id');
   if (!Number.isInteger(o.blockBytes) || o.blockBytes < 1 || o.blockBytes > L.blockBytesMax)
     return fail('bad-block-size');
   const blocks = blocksFor(o.payload.length, o.blockBytes);
   if (blocks > L.blocksMax) return fail('too-large');
-  const payload = o.payload.slice();
+  const payload = new Uint8Array(o.payload); // a copy even for a Node Buffer (its slice() is a view)
   const { transferId, blockBytes } = o;
   const payloadCheck = crc32([domainPayload, payload]);
   let cursor = 0;
@@ -149,7 +163,7 @@ export function parseFrame(
 ): TransferResult<FountainFrame, FrameReason> {
   const domain = domainBytes(appId, 'qr');
   if (!domain) return fail('bad-app-id');
-  if (!(bytes instanceof Uint8Array)) return fail('too-short');
+  if (!isUint8Array(bytes)) return fail('too-short');
   if (bytes.length > L.frameBytesMax) return fail('too-long');
   if (bytes.length < L.frameHeaderBytes + 1 + L.frameCheckBytes) return fail('too-short');
   if (bytes[0] !== L.frameVersion) return fail('bad-version');
@@ -174,7 +188,7 @@ export function parseFrame(
     blocks,
     length,
     payloadCheck: view.getUint32(15),
-    data: bytes.slice(L.frameHeaderBytes, end),
+    data: new Uint8Array(bytes.subarray(L.frameHeaderBytes, end)),
   });
 }
 
@@ -241,9 +255,12 @@ export class FountainReceiver {
   private repeats = 0;
   private checkFailures = 0;
   private looked = 0;
+  private wasted = 0;
   private pivots: (Row | undefined)[] = [];
   private seen = new Set<number>();
   private result: Uint8Array | undefined;
+  /** The completed payload was handed out by `payload()`: only then may `switchOnOther` replace it. */
+  private taken = false;
 
   constructor(
     appId: string,
@@ -271,7 +288,20 @@ export class FountainReceiver {
 
   /** The payload once complete and its check value held. */
   payload(): TransferResult<Uint8Array, 'incomplete'> {
-    return this.result ? pass(this.result.slice()) : fail('incomplete');
+    if (!this.result) return fail('incomplete');
+    this.taken = true;
+    return pass(new Uint8Array(this.result));
+  }
+
+  /**
+   * Drops a finished payload that was never read with `payload()` (and the transfer it belonged to), so a
+   * foreign frame is taken again. Answers whether there was one. An incomplete transfer is left alone: use
+   * `reset()` for that. Without this, a completed unread payload blocks every foreign frame.
+   */
+  discard(): boolean {
+    if (!this.result) return false;
+    this.reset();
+    return true;
   }
 
   /** Forgets everything (the app starts a new scan). */
@@ -279,14 +309,21 @@ export class FountainReceiver {
     this.transferId = undefined;
     this.blocks = this.length = this.payloadCheck = this.blockBytes = 0;
     this.clear();
+    this.clearBudgets();
     this.checkFailures = 0;
   }
 
+  /** Starts a transfer's budgets over: only a new transfer or `reset()` does it, never a failed check. */
+  private clearBudgets(): void {
+    this.looked = this.wasted = 0;
+  }
+
   private clear(): void {
-    this.rank = this.redundant = this.repeats = this.looked = 0;
+    this.rank = this.redundant = this.repeats = 0;
     this.pivots = new Array<Row | undefined>(this.blocks);
     this.seen = new Set();
     this.result = undefined;
+    this.taken = false;
   }
 
   /** Takes one frame (bytes, or the base64url text of it). */
@@ -308,14 +345,20 @@ export class FountainReceiver {
       f.data.length === this.blockBytes;
     if (!same) {
       if (this.transferId !== undefined && !this.switchOnOther) return pass('other-transfer');
+      // A foreign frame never discards a completed payload that nobody has read yet.
+      if (this.result && !this.taken) return pass('other-transfer');
       this.transferId = f.transferId;
       this.blocks = f.blocks;
       this.length = f.length;
       this.payloadCheck = f.payloadCheck;
       this.blockBytes = f.data.length;
       this.clear();
+      this.clearBudgets();
       this.checkFailures = 0;
     }
+    // Budgets are per transfer and survive failed checks; refused before any work is done.
+    if (!this.result && this.checkFailures >= L.checkFailuresMax)
+      return fail('too-many-check-failures');
     if (this.seen.has(f.seq)) {
       this.repeats++;
       return pass('repeat');
@@ -325,12 +368,18 @@ export class FountainReceiver {
       this.redundant++;
       return pass('redundant');
     }
-    if (++this.looked > this.framesMax) return fail('too-many-frames');
+    if (this.looked >= this.framesMax) return fail('too-many-frames');
+    // The useless budget is spent: refuse BEFORE the elimination (a frame that would have been useful is
+    // refused too: the budget is per transfer, so a stream this wasteful is not worth more work).
+    if (this.wasted >= L.uselessMax) return fail('too-many-useless-frames');
+    this.looked++;
     const mix = mixOf(f.transferId, f.seq, f.blocks);
     const words = new Uint32Array(Math.ceil(this.blockBytes / 4));
     new Uint8Array(words.buffer).set(f.data);
     if (!this.insert(mix, words)) {
       this.redundant++;
+      // Every such frame cost a full elimination: a forged stream (the check is CRC-32) is bounded here.
+      this.wasted++;
       return pass('redundant');
     }
     this.rank++;

@@ -55,8 +55,8 @@ const authors = (...ms: Member[]): Record<string, string> =>
   Object.fromEntries(ms.map((m) => [m.device, m.sig]));
 
 const partsOf = (e: Envelope): EnvelopeParts => {
-  const { day, eph, iv, ct, k } = JSON.parse(e.text) as EnvelopeParts;
-  return { day, eph, iv, ct, k };
+  const { day, eph, iv, kc, ct, k } = JSON.parse(e.text) as EnvelopeParts;
+  return { day, eph, iv, kc, ct, k };
 };
 
 describe('sealing and opening (cases of both earlier implementations)', () => {
@@ -196,7 +196,7 @@ describe('sealing and opening (cases of both earlier implementations)', () => {
     });
     expect(await seal1({ author: { device: A.device, signing: {} } })).toEqual({
       ok: false,
-      reason: 'crypto-failure',
+      reason: 'bad-author',
     });
     expect(await seal1({ random: () => new Uint8Array(3) })).toEqual({
       ok: false,
@@ -449,8 +449,9 @@ describe('only the listed readers open it, at a bounded cost', () => {
         high = mid;
       }
     }
-    expect(low).toBeGreaterThan(5000);
-    expect(low).toBeLessThan(8250);
+    // the real maximum with ONE reader, default limits and short ids: not 8250 (that is 3/4 of the wire
+    // limit before the header, the key and the fan are paid for), and it falls with more readers
+    expect(low).toBe(5619);
   });
 });
 
@@ -596,7 +597,7 @@ describe('tamper sweeps', () => {
     const p = partsOf(e);
     let tried = 0;
     let refused = 0;
-    for (const name of ['day', 'eph', 'iv', 'ct'] as const) {
+    for (const name of ['day', 'eph', 'iv', 'kc', 'ct'] as const) {
       const value = p[name];
       for (let i = 0; i < value.length; i += 1) {
         const ch = value[i] as string;
@@ -624,24 +625,58 @@ describe('tamper sweeps', () => {
     expect(refused).toBe(tried);
   });
 
-  it('changes to a slot never change what is accepted (they only lose the reader)', async () => {
+  it('a changed slot is never accepted: the reader of that slot loses it, every other reader gets damaged', async () => {
     const e = await seal(A, [B1.dh], { body: 'same' });
     const p = partsOf(e);
     let lost = 0;
+    let damaged = 0;
     for (let slot = 0; slot < p.k.length; slot += 1) {
       const k = [...p.k];
       const old = k[slot] as string;
       k[slot] = (old[0] === 'A' ? 'B' : 'A') + old.slice(1);
       const got = await open(B1, buildEnvelope(APP, { ...p, k }).text, authors(A));
-      if (got.ok) expect(show(got.body)).toBe('same');
-      else {
-        expect(got.reason).toBe('not-for-me');
-        lost += 1;
+      expect(got.ok).toBe(false);
+      if (!got.ok && got.reason === 'not-for-me') lost += 1;
+      else if (!got.ok && got.reason === 'damaged') damaged += 1;
+    }
+    expect(lost).toBe(1); // the slot of this reader itself
+    expect(damaged).toBe(p.k.length - 1); // all slots are bound into the content's additional data
+  });
+
+  it('a carrier without keys cannot mint valid copies: overwriting a slot with random bytes, adding, dropping or reordering slots never opens for the untouched readers', async () => {
+    const e = await seal(A, [B1.dh, B2.dh], { body: 'pay 100' });
+    const p = partsOf(e);
+    const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+    const variants: string[][] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const k = [...p.k];
+      k[i % k.length] = base64url(rnd(48));
+      variants.push(k);
+    }
+    variants.push([...p.k].reverse(), [...p.k.slice(1), p.k[0] as string]);
+    variants.push(p.k.slice(0, -1), [...p.k, base64url(rnd(48))]);
+    let valid = 0;
+    for (const k of variants) {
+      let text: string;
+      try {
+        text = buildEnvelope(APP, { ...p, k }).text;
+      } catch {
+        continue; // not even an envelope any more
+      }
+      if (text === e.text) continue; // a rotation that is the identity
+      for (const reader of [B1, B2]) {
+        const got = await open(reader, text, authors(A));
+        if (got.ok) valid += 1;
       }
     }
-    expect(lost).toBe(1);
+    expect(valid).toBe(0);
   });
 });
+
+/** The text with its sixth character replaced by a different one (a fixed 'B' is sometimes the same). */
+function changeChar(text: string): string {
+  return `${text.slice(0, 5)}${text[5] === 'B' ? 'C' : 'B'}${text.slice(6)}`;
+}
 
 describe('ids', () => {
   it('are stable, depend on every member and on the app, and do not collide in a sample', async () => {
@@ -651,9 +686,10 @@ describe('ids', () => {
     expect(envelopeId('other', p)).not.toBe(e.id);
     const variants: EnvelopeParts[] = [
       { ...p, day: '2026-11-11' },
-      { ...p, eph: `${p.eph.slice(0, 5)}B${p.eph.slice(6)}` },
-      { ...p, iv: `${p.iv.slice(0, 5)}B${p.iv.slice(6)}` },
-      { ...p, ct: `${p.ct.slice(0, 5)}B${p.ct.slice(6)}` },
+      { ...p, eph: changeChar(p.eph) },
+      { ...p, iv: changeChar(p.iv) },
+      { ...p, kc: changeChar(p.kc) },
+      { ...p, ct: changeChar(p.ct) },
       { ...p, k: p.k.slice(1) },
       { ...p, k: [...p.k].reverse() },
     ];
@@ -678,6 +714,7 @@ describe('ids', () => {
       day: DAY,
       eph: `B${'A'.repeat(86)}`,
       iv: 'A'.repeat(16),
+      kc: 'A'.repeat(43),
       ct: 'A'.repeat(40),
       k: Array.from({ length: 8 }, () => 'A'.repeat(64)),
     };

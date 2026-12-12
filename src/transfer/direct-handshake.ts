@@ -47,6 +47,8 @@ export function handshakeConfigProblem(c: HandshakeConfig): 'bad-config' | undef
     const v = c?.[k];
     if (!Number.isInteger(v) || v < 1 || v > 3_600_000) return 'bad-config';
   }
+  // the candidate wait must be at least 1 ms and below `setupMs`, so `setupMs` needs 2 ms at least
+  if (c.setupMs < 2) return 'bad-config';
   return undefined;
 }
 
@@ -72,7 +74,8 @@ export type DirectEvent =
 
 export type DirectAction = 'create-offer' | 'apply-offer' | 'apply-answer' | 'close';
 
-export type DirectRefusal = 'unexpected' | 'wrong-role' | 'wrong-session' | 'bad-session';
+export type DirectRefusal =
+  'unexpected' | 'wrong-role' | 'wrong-session' | 'bad-session' | 'bad-time';
 
 export interface DirectStepResult {
   readonly state: DirectState;
@@ -106,6 +109,11 @@ const failed = (s: DirectState, failure: DirectFailure): DirectStepResult => ({
 export function directStep(s: DirectState, e: DirectEvent, c: HandshakeConfig): DirectStepResult {
   if (TERMINAL.has(s.phase)) return { state: s, actions: [] };
   const refuse = (refusal: DirectRefusal): DirectStepResult => ({ state: s, actions: [], refusal });
+  // A clock reading that is not a finite number would make a deadline NaN or infinite that never times
+  // out: such an event is refused (`bad-time`) and changes nothing; the next good reading goes on.
+  if ('now' in e && !(typeof e.now === 'number' && Number.isFinite(e.now) && e.now >= 0)) {
+    return refuse('bad-time');
+  }
   const go = (
     phase: DirectPhase,
     now: number,
@@ -174,6 +182,8 @@ export function directStep(s: DirectState, e: DirectEvent, c: HandshakeConfig): 
       if (s.phase !== 'gathering') return refuse('unexpected');
       return s.role === 'caller'
         ? { state: go('awaiting-answer', e.now, c.answerMs), actions: [] }
-        : { state: go('connecting', e.now, c.connectMs), actions: [] };
+        : // The callee cannot see when the caller gets its answer text (a person carries it), so it waits as long
+          // as the caller may take to answer, plus the time to connect.
+          { state: go('connecting', e.now, c.answerMs + c.connectMs), actions: [] };
   }
 }

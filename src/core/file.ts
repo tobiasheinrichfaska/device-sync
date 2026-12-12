@@ -4,6 +4,7 @@
 // bytes; what is in them (and how they are serialised) is up to the app. Wire details:
 // docs/wire-format.md, "Encrypted file".
 import { base64url } from './encoding.ts';
+import { isUint8Array } from './bytes.ts';
 import { FORMAT_VERSION, marker } from './markers.ts';
 import {
   TAG_BYTES,
@@ -65,7 +66,7 @@ interface ParsedFile extends RawFile {
 
 /** A file read strictly: exactly the spelling `sealFile` writes, bounded, canonical; else undefined. */
 function readFile(appId: string, file: unknown, lim: FileLimits): ParsedFile | undefined {
-  if (!(file instanceof Uint8Array) || file.length > maxFileBytes(lim)) return undefined;
+  if (!isUint8Array(file) || file.length > maxFileBytes(lim)) return undefined;
   const text = decodeUtf8(file);
   if (text === undefined) return undefined;
   if (!text.startsWith(`{"m":${JSON.stringify(marker(appId, 'file', FORMAT_VERSION))},"from":`)) {
@@ -150,8 +151,8 @@ export async function sealFile(params: FileSealParams): Promise<FileSealed> {
     return refuse('bad-recipient');
   }
   if (own.device === to.device) return refuse('same-device');
-  if (!(random instanceof Uint8Array) || random.length !== IV_BYTES) return refuse('bad-random');
-  if (!(payload instanceof Uint8Array)) return refuse('bad-input');
+  if (!isUint8Array(random) || random.length !== IV_BYTES) return refuse('bad-random');
+  if (!isUint8Array(payload)) return refuse('bad-input');
   if (payload.length > lim.maxPlaintextBytes) return refuse('too-large');
   const ownDh = await ownPoint(own.agreement).catch(() => undefined);
   if (ownDh === undefined) return refuse('bad-own');

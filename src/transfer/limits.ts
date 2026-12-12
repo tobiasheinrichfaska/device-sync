@@ -20,6 +20,10 @@ export const TRANSFER_LIMITS = {
   frameCharsMax: 2_762,
   /** Frames one receiver looks at per transfer before it refuses more. */
   framesMax: 100_000,
+  /** Frames per transfer that bring nothing new (dependent on the rows held) before the receiver refuses more: bounds the elimination work a forged stream can cost. */
+  uselessMax: 4_096,
+  /** Failed payload checks per transfer before the receiver refuses more (a forged stream can repeat them); `reset()` or a new transfer starts over. */
+  checkFailuresMax: 8,
   /** Sequence numbers one receiver remembers (to tell a repeat from a useless frame). */
   seenMax: 16_384,
   /** Tone message: most payload octets. */
@@ -44,6 +48,8 @@ export const TRANSFER_LIMITS = {
   messageBytesMax: 4_194_304,
   /** Messages (not yet read) a connection buffers. */
   inboxMax: 256,
+  /** Bytes of those messages together (the count alone would allow 256 messages of 4 MiB). */
+  inboxBytesMax: 16_777_216,
   /** Entries of `getStats()` the path reader looks at. */
   statsMax: 500,
   /** Send side: wait for the buffer to drain above this many buffered octets. */

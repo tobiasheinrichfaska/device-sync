@@ -14,6 +14,7 @@ import {
   type Mailbox,
   type MailboxRefusal,
 } from './mailbox.ts';
+import { prioritisedEnvelopes } from './prioritise.ts';
 
 export type PostMessage =
   | { readonly t: 'days'; readonly days: Readonly<Record<string, string>> }
@@ -66,11 +67,13 @@ export function readPostMessage(
       return undefined;
     }
     if (!(ids as unknown[]).every(isId)) return undefined;
+    // only the last piece may be empty: an endless run of empty pieces would keep a session open
+    if (ids.length === 0 && !last) return undefined;
     message = { t: 'ids', ids: [...(ids as string[])], last };
   } else if (raw.t === 'envelopes' && hasMembers(raw, ['m', 't', 'envelopes', 'last'])) {
     const { envelopes, last } = raw;
     if (!Array.isArray(envelopes) || envelopes.length > lim.maxPerMessage) return undefined;
-    if (typeof last !== 'boolean') return undefined;
+    if (typeof last !== 'boolean' || (envelopes.length === 0 && !last)) return undefined;
     const read: Envelope[] = [];
     for (const value of envelopes as unknown[]) {
       const envelope = envelopeFromValue(appId, value, lim);
@@ -165,7 +168,12 @@ export function postStart(params: {
     ok: true,
     session,
     mailbox,
-    send: [writePostMessage(appId, { t: 'days', days: dayChecks(appId, mailbox) })],
+    send: [
+      writePostMessage(appId, {
+        t: 'days',
+        days: dayChecks(appId, mailbox, { today, maxDays: lim.maxDays }),
+      }),
+    ],
   };
 }
 
@@ -198,6 +206,12 @@ export function postStep(params: {
   readonly today: string;
   readonly from: string;
   readonly limits?: Partial<PostLimits>;
+  /**
+   * Most envelopes this step sends (the newest of those the other lacks; the rest waits for the
+   * next exchange, which finds it still lacking). Default: all of them. A value that is not a non-negative safe
+   * integer (NaN, negative, fractional, Infinity) sends nothing (fail closed). Not a wire member.
+   */
+  readonly maxSend?: number;
 }): PostStepResult {
   const { appId, session, mailbox, today, from } = params;
   const lim = resolvePostLimits(params.limits);
@@ -237,7 +251,16 @@ export function postStep(params: {
     if (!message.last) return { ok: true, session: next, mailbox, send: [], added: [] };
     const theirs = new Set<string>();
     for (let link = theirIds; link; link = link.prev) for (const id of link.ids) theirs.add(id);
-    const lacking = mailbox.items.filter((e) => session.differing?.has(e.day) && !theirs.has(e.id));
+    let lacking = mailbox.items.filter((e) => session.differing?.has(e.day) && !theirs.has(e.id));
+    // an unusable cap (NaN, negative, fractional, Infinity, not a number) fails closed: nothing is sent
+    const given = params.maxSend;
+    const cap =
+      given === undefined ? undefined : Number.isSafeInteger(given) && given >= 0 ? given : 0;
+    if (cap !== undefined && lacking.length > cap) {
+      // the mailbox is in arrival order, not day order: order by day (ISO days sort as text; the sort is
+      // stable, so arrival order decides within a day) and keep the newest `cap` days' envelopes
+      lacking = cap === 0 ? [] : prioritisedEnvelopes(lacking, cap, today);
+    }
     const pieces = cut(lacking, (e) => e.text.length, lim);
     return {
       ok: true,

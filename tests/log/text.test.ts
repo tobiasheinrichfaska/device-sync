@@ -6,11 +6,8 @@ const stand = JSON.stringify({ t: 'stand', vector: { a: 3 }, tips: {} });
 describe('parseSyncMessageText', () => {
   it('reads a message from text', () => {
     expect(parseSyncMessageText(stand)).toEqual({ t: 'stand', vector: { a: 3 }, tips: {} });
-    expect(parseSyncMessageText(` \n${stand}\n `)).toEqual({
-      t: 'stand',
-      vector: { a: 3 },
-      tips: {},
-    });
+    // one spelling: white space around the message is refused
+    expect(parseSyncMessageText(` \n${stand}\n `)).toBeUndefined();
   });
 
   it('refuses what is not text, not JSON, or not a message; never throws', () => {
@@ -21,10 +18,18 @@ describe('parseSyncMessageText', () => {
 
   it('refuses text longer than twice maxMessageChars before reading it (limit from Limits)', () => {
     const limits = { maxMessageChars: 100 };
-    const pad = (n: number): string => `{"t":"stand","vector":{"a":3},"tips":{}}${' '.repeat(n)}`;
-    const base = pad(0).length;
-    expect(parseSyncMessageText(pad(200 - base), { limits })).toBeDefined(); // exactly 200 chars
-    expect(parseSyncMessageText(pad(201 - base), { limits })).toBeUndefined(); // one over
+    // compact text of exact length: filler device ids of at most 60 characters each
+    const pad = (n: number): string => {
+      const f = (k: number): string => 'x'.repeat(Math.min(60, k));
+      const keys = [n, n - 60, n - 120].filter((k) => k > 0).map((k, i) => `,"${i}${f(k)}":1`);
+      return `{"t":"stand","vector":{"a":3${keys.join('')}},"tips":{}}`;
+    };
+    const ofLength = (len: number): string => {
+      for (let n = 0; n < 400; n += 1) if (pad(n).length === len) return pad(n);
+      throw new Error('no text of that length');
+    };
+    expect(parseSyncMessageText(ofLength(200), { limits })).toBeDefined(); // exactly 200 chars
+    expect(parseSyncMessageText(ofLength(201), { limits })).toBeUndefined(); // one over
   });
 
   it('a huge text is refused without being parsed (a text that JSON.parse would take long on)', () => {

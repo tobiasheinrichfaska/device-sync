@@ -1,7 +1,7 @@
 # Critical User Paths — device-sync
 
 **Purpose:** Core workflows that must not break. Audit validates these end-to-end.
-Status: core (incl. session, encrypted file and envelope), post (mailbox), relay (client, readers, framing, conformance), log (model, signing, exchange protocol) and trust implemented; the rest is the target.
+Status: every layer is implemented: core (incl. session, encrypted file, envelope, key export), log, trust, post, relay (incl. admission), transfer, push, browser, group, lock, sync and channel, plus the log-layer approval, snapshot, review and rights features. All paths below are guarded by tests in `npm test`, except the two opt-in suites listed at the end. Nothing here is security-reviewed by a human yet.
 
 ## Library behaviour (target)
 
@@ -14,6 +14,26 @@ Status: core (incl. session, encrypted file and envelope), post (mailbox), relay
 - [x] **A session carries messages in order and nothing else** (`tests/core/session.test.ts`: tamper sweeps, replay, duplication, reordering, dropping, reflection, counter limit; `tests/vectors-session.test.ts`) — an altered, replayed, reordered, dropped or reflected message is refused and changes no state
 - [x] **A file opens only for its recipient, only from its sender** (`tests/core/file.test.ts`, `tests/vectors-session.test.ts`)
 - [x] **A relay client survives errors** — it acts on the error code, never on its text (`tests/relay/client.test.ts`: every kind of failure against the reference server and scripted answers; fatal kinds are never retried, retry kinds with bounded backoff, an expired access stops further requests and re-enrols once, the access never appears in a result or a log, a hostile body is bounded; `tests/relay/readers.test.ts`: 3500 fuzz inputs per reader; `tests/relay/conformance.test.ts`: the runner passes the reference server and fails twelve broken variants)
+
+## Further layers (critical paths)
+
+- [x] **Transfer: a payload crosses QR frames, tones or a direct connection damaged or incomplete and arrives whole or not at all** (`tests/transfer/fountain.test.ts`: seeded loss, reorder, duplicates, every bit change; `tone.test.ts`: noise, clipping, bursts; `direct-parts.test.ts`, `direct.test.ts`: handshake, timeouts, wrong texts, overflow; `round5.test.ts`). It authenticates nothing (`docs/transfer.md`)
+- [x] **Push: a ring carries no content and a message is encrypted exactly as the RFCs say** (`tests/push/message.test.ts`: RFC 8291 vectors and an independent `node:crypto` derivation; `vapid.test.ts`: RFC 8292; `ring.test.ts`: the request the relay client takes; `worker.test.ts`: the service worker shows table text only; `round5.test.ts`)
+- [x] **Browser: keys stay non-extractable, a vanished store is a lost device and one tab listens** (`tests/browser/keystore.test.ts`, `fake-idb.test.ts`, `leader.test.ts` and `leader-sim.ts` (never two leaders), `listener.test.ts`, `media.test.ts`, `groupstore.test.ts`, `round5.test.ts`)
+- [x] **Group: a group key reaches the trusted devices only and is replaced when the group changes** (`tests/group/group.test.ts`, `convergence.test.ts`, `bounded.test.ts`, `fuzz.test.ts`)
+- [x] **Lock: days without contact and operator orders decide the same on every replay** (`tests/lock/state.test.ts`, `order.test.ts`)
+- [x] **Sync: devices online together exchange over the relay, sealed per device, and converge** (`tests/sync/fullstack.test.ts`, `file.test.ts`, `drop-split.test.ts`)
+- [x] **Channel: content for several readers travels through third devices and the replica at rest is read strictly** (`tests/channel/channel.test.ts`)
+- [x] **Approval: a held-back change is applied only after approval, in every order** (`tests/log/approval.test.ts`, `approval-exchange.test.ts`, `approval-property.test.ts`)
+- [x] **Snapshot: a late device starts from a condensed state and ends equal to the others** (`tests/log/snapshot.test.ts`)
+- [x] **Review: the review state is derived from the log, never stored** (`tests/log/review.test.ts` to `review4.test.ts`)
+- [x] **Rights: rules that look at the batch decide the same on every device** (`tests/log/` `rights` cases; `docs/rights.md`)
+- [x] **Relay admission: certificates, groups, roles, listing and blocking follow the document** (`tests/relay/admission.test.ts`, `blockplan.test.ts`, `client-r2.test.ts`, `conformance-r2.test.ts`, `invitation-flow.test.ts`)
+
+## Opt-in suites (not part of `npm test`)
+
+- `npm run test:browser`: 24 tests in real headless Chromium through Playwright (`tests/real-browser/README.md`): WebCrypto, IndexedDB, Web Locks, service worker, transfer and push in a real engine. No real camera, microphone, push service or other browsers.
+- `npm run test:relay-real`: the conformance cases, the client and a differential run against a real relay server checkout named by `RELAY_REAL_PATH` (`tests/relay-real/`). Skipped when that checkout is absent.
 
 | Path                          | Impact                              | Audit Check                                    |
 | ----------------------------- | ----------------------------------- | ---------------------------------------------- |

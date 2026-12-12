@@ -1,4 +1,4 @@
-# Canonical .gitattributes for every project under c:\skripte
+# Canonical .gitattributes: pins line endings so they do not depend on each machine's git install.
 # Copy to a project root as `.gitattributes`. Merge (do not overwrite) into
 # repos that already have one, e.g. Git-LFS rules.
 #

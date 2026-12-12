@@ -178,7 +178,9 @@ describe('N3: a compromised voucher cannot neutralise its own removal or poison 
   it('a lower rank acts first: A (met) removes B and B cannot remove A back', async () => {
     const base = await ledger();
     const byA = await drop(a, base, b, ALL);
-    const byB = await drop(b, merge(emptyOf(b), base.log).replica, a, ALL);
+    // B has no entry for A (A was met in person), and removeDevice refuses an unknown id: B enters A first
+    const bHoldsA = await enter(b, merge(emptyOf(b), base.log).replica, a, undefined, ALL);
+    const byB = await drop(b, bHoldsA, a, ALL);
     const t = await computeTrust(holding(VIEWER, base, byA, byB), [known(a)], ALL);
     expect(names(t.trusted)).toEqual(['A', 'M', 'X']);
     expect(t.removed).toEqual([b.id]);

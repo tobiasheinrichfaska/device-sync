@@ -243,10 +243,16 @@ describe('encrypt: refusals and boundaries', () => {
     await refuses({ plaintext: new Uint8Array(48), padding: 0, recordSize: rs }, 'too-long');
   });
 
-  it('the largest message: 4096 record + 86 header, and an empty one is 103 octets', async () => {
-    const big = await encryptPushMessage(await base({ plaintext: new Uint8Array(4079) }));
-    expect(big.ok && big.value.length).toBe(4182);
-    await refuses({ plaintext: new Uint8Array(4080) }, 'too-long');
+  it('the largest message is the 4096-octet body of RFC 8291 section 4: plaintext + padding at most 3993', async () => {
+    const big = await encryptPushMessage(await base({ plaintext: new Uint8Array(3993) }));
+    expect(big.ok && big.value.length).toBe(4096);
+    await refuses({ plaintext: new Uint8Array(3994) }, 'too-long');
+    await refuses({ plaintext: new Uint8Array(4079) }, 'too-long');
+    const padded = await encryptPushMessage(
+      await base({ plaintext: new Uint8Array(100), padding: 3893 }),
+    );
+    expect(padded.ok && padded.value.length).toBe(4096);
+    await refuses({ plaintext: new Uint8Array(100), padding: 3894 }, 'too-long');
     const empty = await encryptPushMessage(await base({ plaintext: new Uint8Array(0) }));
     expect(empty.ok && empty.value.length).toBe(PUSH_LIMITS.headerBytes + 17);
   });

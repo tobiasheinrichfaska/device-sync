@@ -11,6 +11,7 @@ import {
 import { ALPHA, BASE, mintProof, serverFor } from './helpers.ts';
 
 const DAY_MS = 86_400_000;
+const JSON_TYPE = { 'content-type': 'application/json; charset=utf-8' };
 
 function memoryStore(): CredentialStore & { value: string | undefined } {
   const s = {
@@ -182,17 +183,92 @@ describe('enrolment', () => {
     expect(h.store.value).toBeUndefined();
   });
 
-  it('a store that fails gives the kind storage, and no access is lost silently', async () => {
+  it('a store that cannot be written after an enrolment gives store-failed, and the access is kept in memory', async () => {
+    let fails = true;
+    let text: string | undefined;
     const h = harness({
       store: {
-        get: () => undefined,
-        set: () => {
-          throw new Error('quota');
+        get: () => text,
+        set: (t: string) => {
+          if (fails) throw new Error('quota');
+          text = t;
         },
-        remove: () => undefined,
+        remove: () => {
+          text = undefined;
+        },
       },
     });
-    expect(fail(await h.client.enrol({ proof: await proofFor(h) })).kind).toBe('storage');
+    const r = fail(await h.client.enrol({ proof: await proofFor(h) }));
+    expect(r.kind).toBe('store-failed');
+    expect(r.class).toBe('fatal');
+    // The proof is used up, but the device is not lost: it works from memory and can be saved later.
+    expect(h.client.hasUnsavedCredentials()).toBe(true);
+    expect(await h.client.state()).toBe('ready');
+    expect((await h.client.ping()).ok).toBe(true);
+    expect(fail(await h.client.saveCredentials()).kind).toBe('store-failed');
+    fails = false;
+    expect((await h.client.saveCredentials()).ok).toBe(true);
+    expect(h.client.hasUnsavedCredentials()).toBe(false);
+    expect(text).toBeDefined();
+    expect((await h.client.ping()).ok).toBe(true);
+  });
+
+  it('saveCredentials does not bring back credentials another tab forgot (the store is empty now)', async () => {
+    let text: string | undefined;
+    let fails = false;
+    const h = harness({
+      store: {
+        get: () => text,
+        set: (t: string) => {
+          if (fails) throw new Error('quota');
+          text = t;
+        },
+        remove: () => {
+          text = undefined;
+        },
+      },
+    });
+    expect((await h.client.enrol({ proof: await proofFor(h) })).ok).toBe(true);
+    fails = true;
+    expect(fail(await h.client.enrol({ proof: await proofFor(h) })).kind).toBe('store-failed');
+    text = undefined; // another tab forgot
+    fails = false;
+    expect(fail(await h.client.saveCredentials()).kind).toBe('superseded');
+    expect(text).toBeUndefined();
+  });
+
+  it('credentials another tab stores right after the failed write are not the baseline that is overwritten', async () => {
+    let text: string | undefined;
+    let fails = false;
+    let other: string | undefined;
+    const h = harness({
+      store: {
+        get: () => text,
+        set: (t: string) => {
+          if (fails) {
+            fails = false;
+            text = other; // another tab wins the window after the failure
+            throw new Error('quota');
+          }
+          text = t;
+        },
+        remove: () => {
+          text = undefined;
+        },
+      },
+    });
+    expect((await h.client.enrol({ proof: await proofFor(h) })).ok).toBe(true);
+    other = text; // stands in for a newer state of another tab: use a second enrolment's text
+    const h2 = harness();
+    expect((await h2.client.enrol({ proof: await proofFor(h2) })).ok).toBe(true);
+    other = h2.store.value;
+    fails = true;
+    expect(fail(await h.client.enrol({ proof: await proofFor(h) })).kind).toBe('store-failed');
+    expect(fail(await h.client.saveCredentials()).kind).toBe('superseded');
+    expect(text).toBe(other);
+  });
+
+  it('a store that cannot be read gives the kind storage', async () => {
     const broken = harness({
       store: {
         get: () => {
@@ -203,6 +279,99 @@ describe('enrolment', () => {
       },
     });
     expect(fail(await broken.client.ping()).kind).toBe('storage');
+  });
+});
+
+describe('hard cases of the client', () => {
+  it('a collect repeated after a lost answer says so (`retried`), and collectAll passes it on', async () => {
+    const { server, a, b: first, idB } = await pair();
+    await a.client.drop([{ device: idB, content: bytes(1) }]);
+    let lose = true;
+    const b = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      const r = await inner(url, init);
+      if (lose && url.includes('abholen')) {
+        lose = false;
+        throw new Error('answer lost');
+      }
+      return r;
+    });
+    const got = await b.client.collect();
+    // the first answer was lost after the relay deleted the message: the repeat is empty, and says it was a repeat
+    expect(got).toEqual({
+      ok: true,
+      value: { messages: [], present: [], more: false, retried: true },
+    });
+    // a call that needed no repeat has no such member
+    expect(await b.client.collect()).toEqual({
+      ok: true,
+      value: { messages: [], present: [], more: false },
+    });
+    lose = true;
+    const all = await b.client.collectAll();
+    expect(all).toMatchObject({ ok: true, value: { messages: [], more: false, retried: true } });
+  });
+
+  it('`retried` is not set after a clean refusal or a re-enrolment, only after an unclear outcome', async () => {
+    const { server, a, b: first, idB } = await pair();
+    await a.client.drop([{ device: idB, content: bytes(1) }]);
+    // a busy relay answered cleanly (nothing was done): the repeat is no loss risk
+    let busy = true;
+    const b = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      if (busy && url.includes('abholen')) {
+        busy = false;
+        return errorFetch(503, 'beschaeftigt')(url, init);
+      }
+      return inner(url, init);
+    });
+    const got = await b.client.collect();
+    if (!got.ok) throw new Error('collect');
+    expect(got.value.messages).toHaveLength(1);
+    expect(got.value.retried).toBeUndefined();
+    // a timeout/network failure is unclear
+    await a.client.drop([{ device: idB, content: bytes(2) }]);
+    let lose = true;
+    const c = harness({ store: first.store }, server, (inner) => async (url, init) => {
+      const r = await inner(url, init);
+      if (lose && url.includes('abholen')) {
+        lose = false;
+        throw new Error('answer lost');
+      }
+      return r;
+    });
+    const lost = await c.client.collect();
+    expect(lost).toMatchObject({ ok: true, value: { retried: true } });
+  });
+
+  it('an e2 invitation without a signer is refused with its own code before anything is sent', async () => {
+    const h = harness();
+    const e2 = `e2.${ALPHA.app}.1.${'geraet-' + 'a'.repeat(32)}.buero.1802476800.${'A'.repeat(22)}.${'A'.repeat(43)}`;
+    const r = fail(await h.client.enrol({ invitation: e2 }));
+    expect(r.kind).toBe('no-signer');
+    expect(r.class).toBe('fatal');
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it('a store that cannot be read, or holds an unreadable text, never lets the device enrol again', async () => {
+    const throwing = harness({
+      store: {
+        get: () => {
+          throw new Error('locked');
+        },
+        set: () => undefined,
+        remove: () => undefined,
+      },
+    });
+    expect(fail(await throwing.client.enrol({ proof: await proofFor(throwing) })).kind).toBe(
+      'storage',
+    );
+    expect(throwing.calls).toHaveLength(0);
+    const odd = harness();
+    odd.store.value = '{"v":99,"kind":"blocked-in-a-newer-format"}';
+    expect(fail(await odd.client.enrol({ proof: await proofFor(odd) })).kind).toBe('storage');
+    expect(odd.calls).toHaveLength(0);
+    // forgetting clears it, and the device may enrol
+    expect((await odd.client.forget()).ok).toBe(true);
+    expect((await odd.client.enrol({ proof: await proofFor(odd) })).ok).toBe(true);
   });
 });
 
@@ -337,6 +506,104 @@ describe('renewal', () => {
   });
 });
 
+describe('a renewal in flight does not overwrite what happened meanwhile', () => {
+  function gated() {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let renewStarted: () => void = () => undefined;
+    const started = new Promise<void>((r) => {
+      renewStarted = r;
+    });
+    const wrap = (inner: FetchLike): FetchLike => {
+      return async (url, init) => {
+        if (url.endsWith('/einschreiben')) return inner(url, init);
+        if (url.endsWith('/erneuern')) {
+          renewStarted();
+          const res = await inner(url, init);
+          await gate;
+          return res;
+        }
+        return errorFetch(403, 'gesperrt')(url, init);
+      };
+    };
+    return { wrap, release: () => release(), started };
+  }
+
+  it('a block noted during the renewal stays: the renewal answer does not un-block the device', async () => {
+    const g = gated();
+    const h = harness({}, serverFor(), g.wrap);
+    await enrolled(h);
+    const renewing = h.client.renew();
+    await g.started;
+    expect(fail(await h.client.collect()).kind).toBe('device-blocked');
+    expect(await h.client.state()).toBe('blocked');
+    g.release();
+    await renewing;
+    expect(await h.client.state()).toBe('blocked');
+    expect(JSON.parse(h.store.value as string).blocked).toBeDefined();
+  });
+
+  it('a forget() during the renewal is not undone by its answer', async () => {
+    const g = gated();
+    const h = harness({}, serverFor(), g.wrap);
+    await enrolled(h);
+    const renewing = h.client.renew();
+    await g.started;
+    await h.client.forget();
+    expect(h.store.value).toBeUndefined();
+    g.release();
+    await renewing;
+    expect(h.store.value).toBeUndefined();
+    expect(await h.client.state()).toBe('none');
+  });
+});
+
+describe('a renewal that was superseded', () => {
+  it('answers `superseded` (not class reenrol), keeps the newer credentials and never calls the re-enrolment hook', async () => {
+    const g = gated2();
+    const hook = vi.fn(async () => ({ proof: await mintProof('alpha', 0) }));
+    const h = harness({ reenrol: hook }, serverFor(), g.wrap);
+    await enrolled(h);
+    h.server.control.advanceTime(70 * DAY_MS);
+    const renewing = h.client.renewIfDue();
+    await g.started;
+    await enrolled(h); // another enrolment replaces the stored credential meanwhile
+    const newer = h.store.value;
+    g.release();
+    const r = fail(await renewing);
+    expect(r.kind).toBe('superseded');
+    expect(r.class).not.toBe('reenrol');
+    expect(hook).not.toHaveBeenCalled();
+    expect(h.store.value).toBe(newer);
+    expect(await h.client.state()).toBe('ready');
+  });
+});
+
+function gated2() {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  let renewStarted: () => void = () => undefined;
+  const started = new Promise<void>((r) => {
+    renewStarted = r;
+  });
+  const wrap = (inner: FetchLike): FetchLike => {
+    return async (url, init) => {
+      if (url.endsWith('/erneuern')) {
+        renewStarted();
+        const res = await inner(url, init);
+        await gate;
+        return res;
+      }
+      return inner(url, init);
+    };
+  };
+  return { wrap, release: () => release(), started };
+}
+
 describe('expired access and re-enrolment', () => {
   it('an expired access is a failure of class reenrol, the state becomes stale, and nothing more is sent', async () => {
     const h = harness();
@@ -385,7 +652,7 @@ describe('expired access and re-enrolment', () => {
       v: 1,
       device: `geraet-${'0'.repeat(32)}`,
       access: `z1.alpha.geraet-${'0'.repeat(32)}.1999999999.${'A'.repeat(43)}`,
-      until: '2030-01-01',
+      until: '2033-05-18',
     });
     const r = fail(await h.client.ping());
     expect(r.kind).toBe('access-invalid');
@@ -706,7 +973,7 @@ describe('retries and backoff', () => {
     expect(fail(await down.client.invite()).attempts).toBe(1);
   });
 
-  it('a gateway answer without a protocol body is `unavailable` (retry); unknown words and wrong statuses are `malformed` (fatal)', async () => {
+  it('a gateway answer without a protocol body is `unavailable` (retry); unknown words on 4xx and wrong statuses on 4xx are `malformed` (fatal)', async () => {
     const base = harness();
     await enrolled(base);
     const run = async (make: () => Response) => {
@@ -721,23 +988,48 @@ describe('retries and backoff', () => {
       'malformed',
     );
     const unknownWord = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'brandneu' }), { status: 400 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'brandneu' }), {
+          headers: JSON_TYPE,
+          status: 400,
+        }),
     );
     expect(unknownWord.kind).toBe('malformed');
     expect(unknownWord.attempts).toBe(1);
     // an unknown word on a 503 (the relay-wide "full" refusal of the existing servers): only the status counts
     const unknown503 = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'brandneu-voll' }), { status: 503 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'brandneu-voll' }), {
+          headers: JSON_TYPE,
+          status: 503,
+        }),
     );
     expect(unknown503.kind).toBe('unavailable');
     expect(unknown503.class).toBe('retry');
     expect(unknown503.attempts).toBe(3);
     const wrongStatus = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'unlesbar' }), { status: 500 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'unlesbar' }), {
+          headers: JSON_TYPE,
+          status: 500,
+        }),
     );
-    expect(wrongStatus.kind).toBe('malformed');
+    // a known word on a 5xx status that does not fit it is read like an unknown word (audit 70)
+    expect(wrongStatus.kind).toBe('unavailable');
+    const wrong4xx = await run(
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'unlesbar' }), {
+          headers: JSON_TYPE,
+          status: 404,
+        }),
+    );
+    expect(wrong4xx.kind).toBe('malformed');
     const dropWord = await run(
-      () => new Response(JSON.stringify({ fehler: 'x', art: 'voll' }), { status: 400 }),
+      () =>
+        new Response(JSON.stringify({ fehler: 'x', art: 'voll' }), {
+          headers: JSON_TYPE,
+          status: 400,
+        }),
     );
     expect(dropWord.kind).toBe('malformed'); // a per-recipient word is no request refusal
   });
@@ -965,7 +1257,11 @@ describe('polling', () => {
     );
     await flaky.client.poll(() => undefined, { signal: controller.signal });
     expect(waits.slice(0, 3)).toEqual([2_000, 4_000, 8_000]);
-    const fatal = harness({ store: base.store, maxAttempts: 1 }, base.server, () =>
+    // `gesperrt` makes the client store the blocked mark in its store: the device that learns it
+    // is blocked gets a store of its own here, so the expired-access check below still has its access.
+    const blockedStore = memoryStore();
+    blockedStore.value = base.store.value;
+    const fatal = harness({ store: blockedStore, maxAttempts: 1 }, base.server, () =>
       errorFetch(403, 'gesperrt'),
     );
     const stop = await fatal.client.poll(() => undefined, { signal: new AbortController().signal });
@@ -990,5 +1286,58 @@ describe('health', () => {
     );
     expect(fail(await odd.client.health()).kind).toBe('malformed');
     expect(await h.client.forget()).toEqual({ ok: true, value: null });
+  });
+});
+
+describe('numeric options never switch a bound off', () => {
+  async function busyClient(over: Partial<RelayClientOptions>) {
+    let n = 0;
+    const h = harness(over, serverFor(), () => () => {
+      n += 1;
+      return errorFetch(503, 'beschaeftigt')('', {});
+    });
+    const s = harness();
+    await enrolled(s);
+    h.store.value = s.store.value as string;
+    return { h, count: () => n };
+  }
+
+  it('NaN and Infinity give the defaults: three attempts, finite waits', async () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const { h, count } = await busyClient({
+        maxAttempts: bad,
+        backoffBaseMs: bad,
+        backoffCapMs: bad,
+        poll: { busyMs: bad, idleMs: bad },
+      });
+      const r = fail(await h.client.ping());
+      expect(r.attempts, String(bad)).toBe(3);
+      expect(count(), String(bad)).toBe(3);
+      for (const s of h.sleeps) expect(Number.isFinite(s) && s <= 30_000, String(bad)).toBe(true);
+    }
+  });
+
+  it('maxAttempts is an integer from 1 to 10', async () => {
+    expect(fail(await (await busyClient({ maxAttempts: 1e9 })).h.client.ping()).attempts).toBe(10);
+    expect(fail(await (await busyClient({ maxAttempts: -5 })).h.client.ping()).attempts).toBe(1);
+    expect(fail(await (await busyClient({ maxAttempts: 2.9 })).h.client.ping()).attempts).toBe(2);
+  });
+
+  it('a random() that is no number still gives finite waits', async () => {
+    const { h } = await busyClient({ random: () => Number.NaN });
+    fail(await h.client.ping());
+    for (const s of h.sleeps) expect(Number.isFinite(s)).toBe(true);
+  });
+
+  it('a timeout above the timer range does not fire at once', async () => {
+    const server = serverFor();
+    const h = harness(
+      { timeoutMs: 1e12 },
+      server,
+      (inner) => (url, init) => new Promise((r) => setTimeout(() => r(inner(url, init)), 30)),
+    );
+    expect((await h.client.health()).ok).toBe(true);
+    const nan = harness({ timeoutMs: Number.NaN }, server);
+    expect((await nan.client.health()).ok).toBe(true);
   });
 });

@@ -61,6 +61,12 @@ export const isSubject = (v: unknown): v is string =>
 const claimsText = (aud: string, exp: number, sub: string | undefined): string =>
   JSON.stringify(sub === undefined ? { aud, exp } : { aud, exp, sub });
 
+/** Order n of the P-256 group: (r, s) and (r, n - s) both verify, so only the low-s form (s <= n/2) is ours. */
+const ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const HALF_ORDER = ORDER / 2n;
+const sOf = (sig: Uint8Array): bigint =>
+  BigInt(`0x${Array.from(sig.slice(32), (b) => b.toString(16).padStart(2, '0')).join('')}`);
+
 /** Builds and signs the authorisation of one push request. */
 export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, VapidRefusal>> {
   try {
@@ -80,6 +86,7 @@ export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, Vapi
     const publicKey = await importPublicKey(p.publicKey, 'sig');
     if (!publicKey) return fail('vapid-key');
     const expiresS = p.nowS + lifetime;
+    if (!Number.isSafeInteger(expiresS)) return fail('time');
     const input = `${base64url(utf8.encode(JWT_HEADER))}.${base64url(
       utf8.encode(claimsText(audience, expiresS, p.subject)),
     )}`;
@@ -87,14 +94,24 @@ export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, Vapi
       await crypto.subtle.sign(ES256, p.privateKey, utf8.encode(input)),
     );
     if (signature.length !== 64) return fail('crypto');
+    const s = sOf(signature);
+    if (s > HALF_ORDER) {
+      const low = (ORDER - s).toString(16).padStart(64, '0');
+      for (let i = 0; i < 32; i += 1) signature[32 + i] = parseInt(low.slice(2 * i, 2 * i + 2), 16);
+    }
     // A private key that does not belong to the public one would give a token the push service refuses.
     if (!(await crypto.subtle.verify(ES256, publicKey, signature, utf8.encode(input))))
       return fail('key-mismatch');
-    return pass({
-      header: `vapid t=${input}.${base64url(signature)}, k=${p.publicKey}`,
-      audience,
-      expiresS,
-    });
+    const header = `vapid t=${input}.${base64url(signature)}, k=${p.publicKey}`;
+    // `checkVapid` (and the relay) refuse a header over `ringVapidMax`: never sign one. The subject is
+    // named when the header without it would fit, else the host (the audience) is too long.
+    if (header.length > PUSH_LIMITS.ringVapidMax) {
+      if (p.subject === undefined) return fail('audience');
+      const { subject: _omit, ...bare } = p;
+      const without = await buildVapid(bare);
+      return fail(without.ok ? 'subject' : 'audience');
+    }
+    return pass({ header, audience, expiresS });
   } catch {
     return fail('crypto');
   }
@@ -151,6 +168,7 @@ export async function checkVapid(
     if (aud !== vapidAudience(p.endpoint)) return fail('audience');
     if (p.nowS > exp) return fail('expired');
     if (exp - p.nowS > PUSH_LIMITS.vapidLifetimeMaxS) return fail('lifetime');
+    if (sOf(signature) > HALF_ORDER) return fail('signature');
     const key = await importPublicKey(parts.key, 'sig');
     if (!key) return fail('key');
     const input = utf8.encode(`${parts.header}.${parts.claims}`);

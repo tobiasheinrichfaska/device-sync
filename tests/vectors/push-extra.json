@@ -1,0 +1,215 @@
+{
+  "description": "Web Push vectors of this package beyond the RFC examples. THROW-AWAY KEYS. vapid: tokens built by buildVapid (the signature is randomised, so the header is fixed here and verified, not reproduced): JWT header exactly {\"typ\":\"JWT\",\"alg\":\"ES256\"}, claims compact in the order aud, exp, sub (sub only when given), the header text `vapid t=<jwt>, k=<point>` with one space after the comma; `aud` is the lower-cased origin of the endpoint, a port kept except 443; exp = nowS + lifetimeS (default 43200). vapid.refused: headers checkVapid refuses at nowS = the first case's, with the reason code. messages: encryptPushMessage with the fixed sender key, salt and auth secret below; the header field rs is the requested record size and the record is plaintext + 0x02 + padding zeros + 16 tag (it is NOT filled up to rs). messages.refused: the exact refusal codes.",
+  "vapid": {
+    "publicKey": "BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+    "privateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "j9pSXMXjtxJezj4tPkmZMhrBo5-kc82eRshyRwwUBEI",
+      "y": "zVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+      "d": "sLw4aWujQAAVYeYK88PdqldrtPYV11OOy67-xu0nrB4"
+    },
+    "cases": [
+      {
+        "name": "no subject, default lifetime",
+        "endpoint": "https://push.example.net/p/abc",
+        "nowS": 1700000000,
+        "lifetimeS": null,
+        "subject": null,
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwNDMyMDB9.iwNCU4mKuRfcY2VH-ZqaPDzdDllpdnEBDQHa8U6HPNMl9mjbtVgBcZsPZsZx8WzARFQaTzAcNA16GnB4csE4fg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "jwtHeaderText": "{\"typ\":\"JWT\",\"alg\":\"ES256\"}",
+        "claimsText": "{\"aud\":\"https://push.example.net\",\"exp\":1700043200}",
+        "audience": "https://push.example.net",
+        "expiresS": 1700043200
+      },
+      {
+        "name": "subject mailto, 1 hour",
+        "endpoint": "https://push.example.net/p/abc",
+        "nowS": 1700000000,
+        "lifetimeS": 3600,
+        "subject": "mailto:ops@example.net",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokAqX3QB9RHbcHHWKOz_CS1yS-G8saTcn3IYMm_QvGVPIw, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "jwtHeaderText": "{\"typ\":\"JWT\",\"alg\":\"ES256\"}",
+        "claimsText": "{\"aud\":\"https://push.example.net\",\"exp\":1700003600,\"sub\":\"mailto:ops@example.net\"}",
+        "audience": "https://push.example.net",
+        "expiresS": 1700003600
+      },
+      {
+        "name": "uppercase host, port 8443 kept, https subject, 24 h",
+        "endpoint": "https://Push.Example.NET:8443/x?y=1",
+        "nowS": 1700000000,
+        "lifetimeS": 86400,
+        "subject": "https://example.net/contact",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQ6ODQ0MyIsImV4cCI6MTcwMDA4NjQwMCwic3ViIjoiaHR0cHM6Ly9leGFtcGxlLm5ldC9jb250YWN0In0.k7d3zjva-otBwg5MP-mGAL3ayb-mWpBM_vwNqToyfnZZW94LC_WAHS4BDVa9--Y9CGZrm1E-yFpmrOhNjYh5wA, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "jwtHeaderText": "{\"typ\":\"JWT\",\"alg\":\"ES256\"}",
+        "claimsText": "{\"aud\":\"https://push.example.net:8443\",\"exp\":1700086400,\"sub\":\"https://example.net/contact\"}",
+        "audience": "https://push.example.net:8443",
+        "expiresS": 1700086400
+      },
+      {
+        "name": "port 443 dropped from the audience",
+        "endpoint": "https://push.example.net:443/z",
+        "nowS": 1700000123,
+        "lifetimeS": 1,
+        "subject": null,
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDAxMjR9.XvyYWVc3LeNdAB2CHm82howKlZAJAnDbjBo6XN7ZRTxu-0yk7HwjtV0aMC1Bn9lhCXOmEZbYgcyoQMMWgUAQdA, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "jwtHeaderText": "{\"typ\":\"JWT\",\"alg\":\"ES256\"}",
+        "claimsText": "{\"aud\":\"https://push.example.net\",\"exp\":1700000124}",
+        "audience": "https://push.example.net",
+        "expiresS": 1700000124
+      }
+    ],
+    "refused": [
+      {
+        "name": "k before t",
+        "header": "vapid k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw, t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg",
+        "reason": "header"
+      },
+      {
+        "name": "no space after the comma",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg,k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "header"
+      },
+      {
+        "name": "two spaces after the comma",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg,  k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "header"
+      },
+      {
+        "name": "upper-case scheme word",
+        "header": "Vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "header"
+      },
+      {
+        "name": "claims in the order exp, aud",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJleHAiOjE3MDAwMDM2MDAsImF1ZCI6Imh0dHBzOi8vcHVzaC5leGFtcGxlLm5ldCIsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "claims"
+      },
+      {
+        "name": "claims with a space after the colon",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiAiaHR0cHM6Ly9wdXNoLmV4YW1wbGUubmV0IiwiZXhwIjoxNzAwMDAzNjAwfQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "claims"
+      },
+      {
+        "name": "claims with sub before exp",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJzdWIiOiJtYWlsdG86b3BzQGV4YW1wbGUubmV0IiwiZXhwIjoxNzAwMDAzNjAwfQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "claims"
+      },
+      {
+        "name": "claims with an extra member",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsImlhdCI6MX0.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "claims"
+      },
+      {
+        "name": "JWT header with the members swapped",
+        "header": "vapid t=eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "token"
+      },
+      {
+        "name": "JWT header with another alg",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzM4NCJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "token"
+      },
+      {
+        "name": "signature of 63 bytes",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3W, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "token"
+      },
+      {
+        "name": "signature bit flipped",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PO9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BI_aUlzF47cSXs4-LT5JmTIawaOfpHPNnkbIckcMFARCzVGCP3q99CALHUP93pAA0qArRjjuRyiWaJTtoXP5gnw",
+        "reason": "signature"
+      },
+      {
+        "name": "k is another valid key",
+        "header": "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE3MDAwMDM2MDAsInN1YiI6Im1haWx0bzpvcHNAZXhhbXBsZS5uZXQifQ.-8WQQ6PP9GBDY4O1SOawKd749Fqv7vgT92dyUHWfokDVoIv9Cu4kkI4p1xMA9tKNcQU9_AI6_xLbh1ryP_3WLg, k=BNn_qfsTpcBUo17883rBSekARZkE51wVlHYVcKc_6bwlrgCpkju9okHQj9iNtB92G-md9IrhwSvE3_UAaSoDc0c",
+        "reason": "signature"
+      }
+    ]
+  },
+  "messages": {
+    "receiverPublic": "BA2JSihJgbCPiieCy0Kj0m5yT0vEiJha39r60BWGehBDmorFquB3jGAXtgDEJYr9QWHtRZBeQIjWDBWGga3G28k",
+    "receiverPrivateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "DYlKKEmBsI-KJ4LLQqPSbnJPS8SImFrf2vrQFYZ6EEM",
+      "y": "morFquB3jGAXtgDEJYr9QWHtRZBeQIjWDBWGga3G28k",
+      "d": "V1aOd6YJu_2NunOXMVKTBhYez_X3tcdA-c4rUkf3zoE"
+    },
+    "senderPrivateHex": "57bd65f781b432c0b592c54e58bb9a6cf9df0aaec82a67d8e7175b2b72d2d6be",
+    "senderPublic": "BEwJPkup5Aeze-Q6-jZvMGv_3uKDQs7qE08DidzvoOoPedeMIYWfI3Ux4N6hM4mbedKXDPfebo6ZbO5H9lpOFxM",
+    "authSecret": "vfScPDiCEC_AF_-2YRCMYw",
+    "salt": "Y0ea1poJCyWCd-yPum-ZQQ",
+    "cases": [
+      {
+        "name": "rs 18, empty message, no padding (minimum record)",
+        "plaintextHex": "",
+        "padding": 0,
+        "recordSize": 18,
+        "bodyHex": "63479ad69a090b258277ec8fba6f99410000001241044c093e4ba9e407b37be43afa366f306bffdee28342ceea134f0389dcefa0ea0f79d78c21859f237531e0dea133899b79d2970cf7de6e8e996cee47f65a4e1713f2ee0ca779d9d2c49fa3cb0da84f27ec46",
+        "bodyLength": 103
+      },
+      {
+        "name": "rs 100, 5 octets and 20 padding (record shorter than rs)",
+        "plaintextHex": "68656c6c6f",
+        "padding": 20,
+        "recordSize": 100,
+        "bodyHex": "63479ad69a090b258277ec8fba6f99410000006441044c093e4ba9e407b37be43afa366f306bffdee28342ceea134f0389dcefa0ea0f79d78c21859f237531e0dea133899b79d2970cf7de6e8e996cee47f65a4e17139847bc1c7ea8e9bb86ad306a0a0a73901163014361a98ec07fbe5cbbfa656357f16b1e11d18b6f212e34",
+        "bodyLength": 128
+      },
+      {
+        "name": "rs 100, record fills rs exactly (plaintext 83, no padding)",
+        "plaintextHex": "7878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
+        "padding": 0,
+        "recordSize": 100,
+        "bodyHex": "63479ad69a090b258277ec8fba6f99410000006441044c093e4ba9e407b37be43afa366f306bffdee28342ceea134f0389dcefa0ea0f79d78c21859f237531e0dea133899b79d2970cf7de6e8e996cee47f65a4e1713885aa80869d291c3fed5481272720be8691b793b19d1f6b807c6adf0f57accedf3cad38413f2989ed1e8d9d70b8186a1d213f6e32f3a13dd5352267bda9b22264d7730c9f40f4f702047a0068d72b01a0975a2555a666cace919534b7b1a0afb7a1fa8c9",
+        "bodyLength": 186
+      },
+      {
+        "name": "rs 4096 (default), 3 octets and padding 3900",
+        "plaintextHex": "616263",
+        "padding": 3900,
+        "recordSize": 4096,
+        "bodyHex": "63479ad69a090b258277ec8fba6f99410000100041044c093e4ba9e407b37be43afa366f306bffdee28342ceea134f0389dcefa0ea0f79d78c21859f237531e0dea133899b79d2970cf7de6e8e996cee47f65a4e17139140b37211aae9bb86ad306a0a0a73901163014361a98ec07fbed5888d02b4958bb2abfc6b8ae0e6a990a1af73f9fed9aa6b8e9b57426ba52b2a5e03a2e35a5e350f48b18c773708583fd87ef50ac862710dda574a62e0b8380dde07c808859fc4be71c60ff6898f8f07579c5403888f3964977f5b4498a2a90444e2d4daa7d006e86af3b70e4e39bb3e17ee99b9f50f4b11bf3781e70d9d2f26af5a13dc369ebad32c811fccf52b0db6b8e2f2debba3dce830f818edcb91edb9c4426f157de82eec447823925b06fb0d8654c86c364f4c4cd032b2f79f4c53306ad43e0ca0930503f3b55919200ad4b4ef902e66bb5d4e7985aedd716d0b037d2c62fb727b5cd238b1bffabf99ff8af544ce26097356fa439c50315da2523b2ae845735ac75f7497b6eab3dda2c97de3e26e97f57c8bd393f1ded1232bedddfb4c6c424773b3dc8b1ccf16aff71c40c43f498f15d3863d79c23764f66aeb50729b512230df02d52acc09ae2b4023f49243b0ab3624466bf3d34ade55064e9926370ed89d640a05b2c1265642a3833d24b0de08097035e6c6d06c42113f045717076866a0fc62a361ef10c6bad6c7c77c1dd8a3ee2d0073819983babee6592f8130df9844ecff26fe044cbd152acaae36efbe8c274384af663c28568b117230e5c3976d57bfea2efe3c1486e6c9c83814801f0b68982c4a742d069d394b29505ecf3b2f0e6c554239f93256a5665e67f55d7d5e49fc0a79df5f4a0015c3e38d1eb9cd7f61ff25e798174a33a548ee604c6c98c412e4b3015de2b58d8fd618c8bb4672141758af7768549ae8075aa8e1b5c552227a847157428936f0e5b12da6445a257cf64550171f80c5b08e40a89331b44cd919ac802538e8bd8155ae81f1e142056ca7caaf326f5efa0a698b85e8a8625d9e119362c7a70a1c15327858c1296e029e63df9b5e29d8edebde099e0c1c22a169dc4e955bd4ce2d96e33c6fe18b09008bc41be984a59f66213a4c9fe2b0fe1fc0f52697f9a3c99f97dc630e9a47bd246824bd9fc6a1cf5b011663f8f190384a4058b42d3598f1d6c301d9704491ab231af77a9711daf6090665ab19e3286857717dbd0072c94df9e830f929a05dcd581f22171340a4446b556f27c2526127755026de8ae1ee44df85ab55b66a0ec1415f9a11a069b1ae0e1e63e760982f78654cfc7e1f4ca11085d8a4aa24c321dcbe00bced1a4de225926d289bdc1e0316b9bb3b0f44d41981dce01f71a34b37ede4b016961a320c0dcd4ac2703e1ad8e24c3227e9c1b9db5ce448926e4872c03fe6d61254cdb8f6bc395d77ea9297f9eece5e4573cdccab45acac96213d9e8ff9e6f1c551fa51543585da04edffd12cd5624be064e8aca9056ac43659cf546368e92e2121108f677ed4b69379b88634a4cea9d41fec418f1c952f4994cd78cce08efa0d9ac91906ab3ebd6e991e23cf081a57dff4114b938711e04e615779e6613cf22c4ef7692d58e7050cca77cdaa4d5740e8d44420ec7c5cc0afae543173b0e0dda37caea205c74cb67e96d1b1874d35c303b3cf937a4ef7bfd32a5dd37722912d0d22b62091164ac6118d1831a444ab2ea74f70783bee907130ea976eb29a8038f7a74c8158e087b43ade7566a082b6854dd179edb7153e3040eb6a8359dea9ac9e8ea911f0f9ed0ec4e007dfbbd6e052955bf75ed1a78487b1f24ed66e3a0bfa09621ca11b73e8e545d937e9aa3acbebf9ec8757b1951207214f2e59d50afe755ae0979cfa4cd3d60380b1c3d9a846372e8851baa88cf430f568fd09e915323f988ad770f13ab52ded6d88cc29f002530bf9161b16bb454c6908e61fa5e8093494a47220759cd55e70e92588c227038169b07f377f8d91ae302bdc2d93b797bab12c3094b1206dc0e0c99d7ed086942ed3b54de3ffbb77b175c44765fdfadfc84f63141b55b5b14b24f708e38a6aeac40316a24a15996132cc73854f3b72a238ab192238d68fd4ecd6e389cf9303fdb1c7760adc45592833c117b4a18f8566cbc21385d6b9198000f4c96bf24ca4d38160bc5d4fb516f1974a873a696c4381499fbafb93c81cfb0254f1317a4c219dc631267dffeff24db090b1a0252976f365f5f091a11660fefbc2e56be7eedb1a3e6099ec90a65f418dee315a6d380af3f9247d89e159842a6888406fc002df1208415c7000c636a8037fe00bb1ee32550c449f1f1cc1ac1bcc34f599b96f456cd71facd53e556b7c113592638f9085de75f7180d91ee7b2c7a6d56af9c7079700bef76abffc70951c067521d2cb4c3d7e414d60439753511ff67d87c96d0e7a3b3559a740020a7d82bf43711f0e4cf075ff72a18c56a6729774aa54aa94b75b80f0498af075bd960580ac8fca7d1b1ad83ac77b8333577c84ce55387725348598112e863d1c9de1b20e3e6fbe033723bdf0677beda805a3f1f3604f50430e83393b2e3ea75cebfb61ddebbccc947bb51fda62a83f29f2d09024ee42abf3b1797f94d6231b5bd86c915642d863b468f83138490f48b7903a854b918e07351da28ce0f15b2b125b47bdadde6deaa77750123de1939aeaf2671bfb3f49842e1e3d37aca51f6a33ccd6ce737c8de4ad52d49107ebb4138c138715b89f85d95c8aa6f6414b22d82eb60430af641651c5ec0e145d11f2e803de4809e9cc01c871ebb93e133231b7ff5f59972855469e93cbd9241870e77f78a8382a66eb50f7dd7ccc1bc492fee2b35a04ba0f545b7be79e1016497c8760579fb339b523d15c902a3afbb5dbeeb7f7b7f750f54aa3441c92dd58188cd16b0688ccc64f3e15a03ddbffbb88c67b222bf25ac9bd262f7bb0ed39fd952d75c47e0e198a0a77c09fedb9e1601f9b9f5ff74ed46a62b71cf3b93be25ceb4b60a0a1046cdd87e077eba6c976ef3cd59e12f9ad2fe490e717db36712ea16825e0a9430ea9288727012cec4fb2e82036c211450c00cabb49eaebf2bf8e19cfbb49e7ee23e39e29263eecde1e9960f99f67f69ce34cfaad58a3a6aeade93e1190f7c7c122da9a6814d38924ae1e65bfd0971989d48548f0a738cfd49165467f9904aa55b9c2d69fa46228180a02e79d88db510cc061f325745feefdb01ea6fb6920613185be6734a43d72e7b0ca4af50a3072d4becc93ae5769ffa8fdf39538d4b3027c6a24316a16b95193b3a4d48e3fcbc020c1dbcf743a95eb07fc484c998fe7772a166cd17819a1bc03f7b442d95398786bc73d5753916e527fc39292e1fe9812ea1f9959031954ee4b20918c045039dfe1af0c65d6c38a1322a9aaa1709792db2c89b0aca6ed43a79c57b38ff3cbcaa1d5bf810e5c588087ec447f56a1f5a78a4a8a709a3ac629aec236ee6cf970aece72c12cce84d61767f437f3e2552cd1d7aad68f001a41962baed7cd0e928f6c8bcb614f4c03420d2dd76b493b7ebda2673b39cf3a498aa5948c4a338b39a01c17d452ba4d2307d0d77a4f5b08ef33feda9e05cf2db88ca863a7b7968b23d95faf6c8d9e0c353c726913af268af267069d5c1ac3d483e875bfc03f8f69f1f6bdce697e2c436d280b9f1e68babdd3ebc37691faf373382287c5c9dbc8ad240fb38369c50b847675c2096b9fc0208d77016d77771baff4736208d9faa51cfd1f52eb1b00570260d2ab602b87e7318e800921f5985b723ebc1c8fa3a7de06542d14b2854b3f3677307717a99d052c139fb5d0a6b05f1607fe65411d3c625365d28bb0f3eef11cfb402b41c25cb7b7a4c85bce4b8352ff471ab262aa1533f94279a0a02724a578cb8e2e6b6c5c514d3e07bfd28da670f7840aed27123861131178a3bd4e787f0e7470577524d4b7576ef756eade281f98cdc8479266cb128f76b46f1215ad6b351b79a8860a77f90a81c6635f37b93361a313c7923727f1ce558e92c3a6ee56fa64b80b4abc984b818b066673caaccde03693d3d09712c571f6bf0592d9b8613706257d02ee658a31fecfeee189319727ce64b8a490bc598f1fa4fb410c3b4f54e7cc6bb958f6dcdd1bafd36b39e00d30026125568df2b79d603a80584c84379a2670ea209dce86a820213c28bf56cddf4dce376acc16def89b75997045889c5efdfa61be41f77f7336a10c6a11ebc7b4e15b307e5ad19e7b88e18e953bfbf529206478cf0169bc04c408200b525c393bcfe0acd054cd21128082fda066e029de0c8621af328cade9f4b3f25b3d0d2653ebaa36505776356b0c34dbe3e68b8f6347068d057f2746913da36bbddd52dd9d552c5455214f65c6d3f509705bb0693ccf4f8db145ac522966e49bb55d6a63f87c674b96d3008eb89f597e73f4c8574db0e02633b23ebab87bcbc601b1f6ffa37e0e02104b14bc3028f32c191842d4aaa1dd99e9389c85f34c36da8395cd257716be85f9168df1a0bedcbfb02b30e0c24d606d2447a4d14b8683dd60be22681140d1e69d67518aaec235460abbbbac8039af8e8103c97c20a4200b7f056c2ba7980d3accb6bbd92fdbaa487bddd0330761b9a52828daec3901a87bc790c7b48c74317006c249bb6bfef3f33be54f3510fa99ab211c8688edcfd9157f043128864ff7fe547312c410df2451140650d4119056330859f2df39087f3481805fca2fe3f1340bb35235578f6ca49fc212c1eeaf2592ec7985c0169fc82522d4241bf43888bafa0b0bd1add16828dd4666131ef1cab359cc596dabc1df4179db5b429aa86036aa150db16817917c8d781009dec439310ae95b293e1f411478d0f1b10a83f64d23e7fa07554ce54180875e2686992539a7513a7da8d7105e34bef77e7cf07d80e37518fc07eb9e9ffa9711fa82cc58e9e409e1a15987963d404b33512cad84e32199f6c30e958a22d914b12fcd63f644130efefe6833f795d561f365a32f9b3b381b2551fe0820c6bde785b98e66a4afbcc3cecd050335d24000cf9cb7d58a66fff5a3e11d366bbada52bbc13619f359efe419c4e127f5be295e6d04222451a7a65d3343cf609b1d14d49ee6395ac4c104c0f382c7605bc17bf6b2999a072f35da07dc0e5dae18b23901ad0c7c1ead20a15ebc3040ecf9dd49a7996353b740df80c2a8dca2174cc0002d2cfc0aa1cf6c95a6b60bbb5e6c80b97201c9eea40b448450c604c7ad5d9992ce2ff0555af7ba6819fd4b1b32ad1b91c474f78e7a8f422eaab8320bfd780f05fc9a3e80336ebc7d9993f23bde3c6bcfb9bee63c56a7b1f55a5b5cc387a095c1a43b393308bb14020b609d99d2859ce96d0577cf401eb3958cfb714c6aa33ac878e7df130b07c9a2fc5dd8db11bdc2a2cffd5a56732068ed95070ed08b2b2ad395f594e4cb6c87f7964a26817c0203a98529c9495340083da9945bc4eedf2511d207e37580607ab0fe174fe13ed57ac88c4de8c0355e355c579b1128df165c325cb951357eba10970962c49f17306ad0f4b964a1ed6b85bb80941764362a6bfb472ac0399439e49cba9567e1c60475e5b838632eaa15fb504bf5c9546e4cafc44eea932914c182b897b840c97ddf71c9ace47e83a1e209deb912ba7b5591c67",
+        "bodyLength": 4006
+      }
+    ],
+    "refused": [
+      {
+        "name": "rs 17 is below the minimum",
+        "plaintextHex": "",
+        "padding": 0,
+        "recordSize": 17,
+        "reason": "record-size"
+      },
+      {
+        "name": "rs 4097 is above the maximum",
+        "plaintextHex": "",
+        "padding": 0,
+        "recordSize": 4097,
+        "reason": "record-size"
+      },
+      {
+        "name": "record longer than rs (plaintext 90, rs 100)",
+        "plaintextHex": "787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
+        "padding": 0,
+        "recordSize": 100,
+        "reason": "too-long"
+      },
+      {
+        "name": "plaintext + padding over 3993 even though rs allows 4096",
+        "plaintextHex": "78",
+        "padding": 3993,
+        "recordSize": 4096,
+        "reason": "too-long"
+      },
+      {
+        "name": "padding over 4096",
+        "plaintextHex": "",
+        "padding": 4097,
+        "recordSize": 4096,
+        "reason": "padding"
+      }
+    ]
+  }
+}

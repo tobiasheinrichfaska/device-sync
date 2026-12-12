@@ -433,10 +433,10 @@ describe('vouching with any role (roles name persons that must exist)', () => {
     expect(list.find((x) => x.name === 'C')?.role).toBe(ROLF);
   });
 
-  it('a removed id stays removed: entering it again is refused (a re-admission is a new device id); removing nothing writes nothing', async () => {
+  it('a removed id stays removed: entering it again is refused (a re-admission is a new device id); removing an unknown device is refused (`not-entered`), removing twice writes nothing', async () => {
     const [a, b, c] = [await dev('A'), await dev('B'), await dev('C')];
     const empty = emptyOf(a);
-    expect(ok(removeDevice(empty, OA, c.id, {}))).toBe(empty);
+    expect(removeDevice(empty, OA, c.id, {})).toEqual({ ok: false, reason: 'not-entered' });
     const r1 = ok(addDevice(empty, OA, c.intro, undefined, {}));
     const gone = ok(removeDevice(r1, OA, c.id, {}));
     expect(ok(removeDevice(gone, OA, c.id, {}))).toBe(gone);

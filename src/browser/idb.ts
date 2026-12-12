@@ -1,5 +1,5 @@
 // The part of IndexedDB this layer uses, as structural types: a real `IDBFactory` fits (checked at compile
-// time in tests/browser/idb-types.test.ts) and so does the small fake of the tests. Handlers take `any` so
+// time in tests/dom-types.test.ts) and so does the small fake of the tests. Handlers take `any` so
 // that the DOM's `(ev: Event) => any` handlers are assignable; this layer calls none of them with data.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Handler = ((ev: any) => any) | null;
@@ -23,6 +23,8 @@ export interface IdbDeleteRequestLike extends IdbRequestLike {
 export interface IdbObjectStoreLike {
   get(key: string): IdbRequestLike;
   put(value: unknown, key: string): IdbRequestLike;
+  /** Fails with `ConstraintError` when the key exists. */
+  add(value: unknown, key: string): IdbRequestLike;
   delete(key: string): IdbRequestLike;
   clear(): IdbRequestLike;
 }

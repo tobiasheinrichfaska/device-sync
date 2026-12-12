@@ -3,7 +3,8 @@
 // server (it must fail).
 import { describe, expect, it } from 'vitest';
 import { runConformance } from '../../src/relay/conformance.ts';
-import { BASE, CASES, serverFor } from './helpers.ts';
+import { BASE, CASES, CASES_R2, serverFor } from './helpers.ts';
+import { RELAY_LIMITS, type RelayLimits } from '../../src/relay/limits.ts';
 import type { Defect } from './reference-server.ts';
 
 const failures = (r: Awaited<ReturnType<typeof runConformance>>): string[] =>
@@ -54,6 +55,14 @@ describe('conformance runner against the reference server', () => {
     }
   });
 
+  it('the kinds that no case can provoke are in no case (the document says so)', () => {
+    const text = JSON.stringify([...CASES.cases, ...CASES_R2.cases]);
+    for (const k of ['zu-langsam', 'beschaeftigt', 'intern', 'geraet-unbekannt']) {
+      expect(text, k).not.toContain(`"art":"${k}"`);
+    }
+    expect(text).not.toContain('"art":"entwickler-nicht-eingerichtet"');
+  });
+
   it('the cases cover every endpoint and every error kind a client can provoke over HTTP', () => {
     const text = JSON.stringify(CASES.cases);
     for (const path of [
@@ -99,6 +108,7 @@ describe('conformance runner against the reference server', () => {
       'push-dienst',
       'geraete-voll',
       'aufnahme-geschlossen',
+      'relay-voll',
       'voll',
       'app-voll',
       'absender-voll',
@@ -124,6 +134,14 @@ describe('conformance runner against broken servers', () => {
     'reuse-wrong-kind',
     'drop-no-order',
     'preflight-for-all',
+    'preflight-weak',
+    'type-any-application',
+    'no-charset',
+    'set-cookie',
+    'global-request-limit',
+    'no-total-limit',
+    'collect-limit-plus-one',
+    'ring-host-loose',
   ];
   for (const defect of defects) {
     it(`fails on the defect "${defect}"`, async () => {
@@ -136,6 +154,42 @@ describe('conformance runner against broken servers', () => {
     });
   }
 
+  // A number that is one off, in either direction, of what the document says.
+  const wrongLimits: readonly Partial<RelayLimits>[] = [
+    { maxBodyBytes: RELAY_LIMITS.maxBodyBytes + 1 },
+    { maxBodyBytes: RELAY_LIMITS.maxBodyBytes - 1 },
+    { maxBodyRing: RELAY_LIMITS.maxBodyRing + 1 },
+    { maxBodyRing: RELAY_LIMITS.maxBodyRing - 1 },
+    { maxBodyDrop: RELAY_LIMITS.maxBodyDrop + 1 },
+    { maxBodyDrop: RELAY_LIMITS.maxBodyDrop - 1 },
+    { waitMs: 31_000 },
+    { waitMs: 29_000 },
+    { presenceMs: 31_000 },
+    { presenceMs: 29_000 },
+    { requestsPerMinute: RELAY_LIMITS.requestsPerMinute + 1 },
+    { requestsPerMinute: RELAY_LIMITS.requestsPerMinute - 1 },
+    { proofMaxSeconds: RELAY_LIMITS.proofMaxSeconds + 1 },
+    { proofMaxSeconds: RELAY_LIMITS.proofMaxSeconds - 1 },
+    { proofSkewSeconds: RELAY_LIMITS.proofSkewSeconds + 1 },
+    { proofSkewSeconds: RELAY_LIMITS.proofSkewSeconds - 1 },
+    { ringEndpointMax: RELAY_LIMITS.ringEndpointMax + 1 },
+    { ringEndpointMax: RELAY_LIMITS.ringEndpointMax - 1 },
+    { ringVapidMax: RELAY_LIMITS.ringVapidMax + 1 },
+    { ringVapidMax: RELAY_LIMITS.ringVapidMax - 1 },
+    { ringContentMax: RELAY_LIMITS.ringContentMax + 1 },
+    { ringContentMax: RELAY_LIMITS.ringContentMax - 1 },
+  ];
+  for (const limits of wrongLimits) {
+    it(`fails on a server with ${JSON.stringify(limits)}`, async () => {
+      const server = serverFor({ limits });
+      const report = await runConformance(BASE, server.fetch, {
+        cases: CASES,
+        control: server.control,
+      });
+      expect(report.failed, JSON.stringify(limits)).toBeGreaterThan(0);
+    });
+  }
+
   it('a server that is not there fails every case it runs, with a reason, and never throws', async () => {
     const report = await runConformance(BASE, () => Promise.reject(new Error('down')), {
       cases: CASES,
@@ -143,5 +197,107 @@ describe('conformance runner against broken servers', () => {
     });
     expect(report.failed).toBe(1);
     expect(report.results[0]?.reasons[0]).toContain('no answer');
+  });
+});
+
+describe('the version-1 cases against a server of revision 2', () => {
+  it('a relay with the admission revision still answers every version-1 case as version 1 says', async () => {
+    const server = serverFor({ revision: 2 });
+    const report = await runConformance(BASE, server.fetch, {
+      cases: CASES,
+      control: server.control,
+    });
+    expect(failures(report)).toEqual([]);
+    expect(report.passed).toBe(CASES.cases.length);
+  });
+
+  it('a relay of revision 2 that does not check devicesTotal fails the version-1 case too', async () => {
+    const server = serverFor({ revision: 2, defect: 'no-total-limit' });
+    const report = await runConformance(BASE, server.fetch, {
+      cases: CASES,
+      control: server.control,
+    });
+    expect(report.results.filter((x) => x.status === 'fail').map((x) => x.name)).toEqual([
+      'a relay that already knows its maximum number of devices takes no new one',
+    ]);
+  });
+});
+
+describe('conformance runner is strict about what a broken relay may answer', () => {
+  const HEADERS = {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    vary: 'Origin',
+  };
+  const one = (body: unknown) => ({
+    format: 'relay-conformance/1' as const,
+    fixture: CASES.fixture,
+    cases: [
+      {
+        name: 'strict body',
+        steps: [
+          {
+            name: 'health',
+            request: { method: 'GET', path: '/gesund' },
+            expect: { status: 200, body },
+          },
+        ],
+      },
+    ],
+  });
+  const answer = (text: string): typeof fetch =>
+    (async () => new Response(text, { status: 200, headers: HEADERS })) as unknown as typeof fetch;
+
+  it('an empty body does not pass a case that expects a body', async () => {
+    const r = await runConformance(BASE, answer(''), { cases: one({ ok: true }) });
+    expect(r.results[0]?.status).toBe('fail');
+    expect(r.results[0]?.reasons.join(' ')).toContain('body is empty');
+  });
+
+  it('an extra member named like an Object.prototype member is flagged', async () => {
+    const r = await runConformance(BASE, answer('{"ok":true,"constructor":1}'), {
+      cases: one({ ok: true }),
+    });
+    expect(r.results[0]?.reasons.join(' ')).toContain('constructor: member not in the protocol');
+    const ok = await runConformance(BASE, answer('{"ok":true}'), { cases: one({ ok: true }) });
+    expect(ok.results[0]?.reasons.filter((x) => x.includes('body'))).toEqual([]);
+  });
+});
+
+describe('conformance runner: lengths and boundaries', () => {
+  it('a string longer than maxLength in an expected body fails', async () => {
+    const cases = {
+      format: 'relay-conformance/1' as const,
+      fixture: CASES.fixture,
+      cases: [
+        {
+          name: 'maxlen',
+          steps: [
+            {
+              name: 'health',
+              request: { method: 'GET', path: '/gesund' },
+              expect: { status: 200, body: { fehler: { $type: 'string', maxLength: 5 } } },
+            },
+          ],
+        },
+      ],
+    };
+    const fetchLong = (async () =>
+      new Response('{"fehler":"abcdefgh"}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+    const r = await runConformance(BASE, fetchLong, { cases });
+    expect(r.results[0]?.reasons.join(' ')).toContain('over 5');
+  });
+
+  it('the exact-limit "is read" step does not accept a closed connection', () => {
+    const steps = CASES.cases.flatMap((c) => c.steps);
+    const exact = steps.filter((s) =>
+      JSON.stringify(s.request?.body ?? '').includes('"count":6291448'),
+    );
+    expect(exact.length).toBe(1);
+    expect(exact[0]?.expect?.mayCloseConnection).toBeUndefined();
   });
 });
