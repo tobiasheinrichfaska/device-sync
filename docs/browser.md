@@ -235,7 +235,7 @@ there a leader": a paused leader would not answer while its lease still ran.
 function the caller gives (a video element and a canvas, an audio graph) and always stops every track: on
 `stop`, when `attach` throws, and when `stop` came before the permission prompt was answered (the stream
 that arrives late is stopped at once and the start answers `stopped`). A camera frame reader or frame handler
-that throws never escapes the timer callback (the optional `onProblem` callback is told) and does not end the polling: the next frame is scheduled first. A track that throws on `stop` does
+that throws never escapes the timer callback (the optional `onProblem` callback is told) and does not end the polling: the next frame is scheduled even then (in a `finally`, after the reader and the handler ran). A track that throws on `stop` does
 not keep the others running. `mediaErrorCode` reads only the `name` of the error and maps it:
 `NotAllowedError`, `PermissionDeniedError`, `SecurityError` to `denied`; `NotFoundError`, `DevicesNotFoundError`, `OverconstrainedError` to `not-found`;
 `NotReadableError`, `TrackStartError`, `AbortError` to `in-use`; anything else to `failed`. A missing

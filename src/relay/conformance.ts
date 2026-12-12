@@ -381,7 +381,12 @@ async function expandText(text: string, env: Env): Promise<string> {
 
 async function expand(value: unknown, env: Env): Promise<unknown> {
   if (typeof value === 'string') return expandText(value, env);
-  if (Array.isArray(value)) return Promise.all(value.map((v) => expand(v, env)));
+  if (Array.isArray(value)) {
+    // one after the other, as for objects: a named token is made once and its second use is the same
+    const out: unknown[] = [];
+    for (const v of value) out.push(await expand(v, env));
+    return out;
+  }
   if (typeof value === 'object' && value !== null) {
     // No prototype: a case member named `__proto__` stays an own member (and is serialised).
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
