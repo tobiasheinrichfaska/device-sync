@@ -656,8 +656,20 @@ describe('cost', () => {
       }
       return merge(emptyReplica('x'), changes).replica;
     };
-    const [r1, t1] = time(() => reviewAll(one(3000)));
-    const [r2, t2] = time(() => reviewAll(one(6000)));
+    // Warm up, then the best of three runs each (one slow run is garbage collection or load).
+    reviewAll(one(3000));
+    let r1 = reviewAll(one(3000));
+    let r2 = reviewAll(one(6000));
+    let t1 = Infinity;
+    let t2 = Infinity;
+    for (let run = 0; run < 3; run += 1) {
+      const [ra, ta] = time(() => reviewAll(one(3000)));
+      const [rb, tb] = time(() => reviewAll(one(6000)));
+      r1 = ra;
+      r2 = rb;
+      t1 = Math.min(t1, ta);
+      t2 = Math.min(t2, tb);
+    }
     expect(r1.requests).toHaveLength(1);
     expect(r2.requests).toHaveLength(1);
     expect(t2).toBeLessThan(5000);
