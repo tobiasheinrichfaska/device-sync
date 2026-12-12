@@ -351,10 +351,11 @@ list found backwards from the removed device's entry: the writes into it (the re
 of its introduction), then the writes into the entries of the devices that wrote those, and so on, down to
 the devices the receiver can know in person. Per entry, writer and field only the writes the trust
 derivation can count are taken: the newest write whose value the derivation accepts (for `sig`/`dh` the
-newest 8 distinct keys, `MAX_CANDIDATE_KEYS`; for `removed` the newest `true`); older or unaccepted writes
-of the same writer never decide anything and stay out (audit 75: before, a plain member that renamed the
+newest 8 distinct keys, `MAX_CANDIDATE_KEYS`; for `removed` the newest `true`), plus the newest write per writer and
+identity field even when its value is refused (the derivation counts any verified identity write of a voucher as an
+edge of the vouching graph, audit 77); older writes of the same writer never decide anything and stay out (audit 75: before, a plain member that renamed the
 target 2100 times made the notice `too-large`, so the device was never told). The removed device's own
-writes and the entries of devices that are not in that chain are left out. They are **sparse** (the earlier numbers of their devices are not
+writes into its own entry and the entries of devices that are not in that chain are left out. They are **sparse** (the earlier numbers of their devices are not
 sent), ascending by device and number without a repeat. The reader (`readRemovalNotice`) is strict: the
 text is exactly what `JSON.stringify` writes, every change goes through the log's strict change parser,
 only signed `set` writes to the device list are accepted, at most 2000 changes and 1 000 000 bytes

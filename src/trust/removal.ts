@@ -92,7 +92,7 @@ const acceptOf = (field: string, valid: Validators): ((value: unknown) => boolea
 /**
  * The notice for `target`, from this replica: the signed writes to the device list that prove the
  * removal, found backwards from the target's entry (the writes into it, then the writes into the
- * entries of the devices that wrote those, and so on; the target's own writes are left out, they count
+ * entries of the devices that wrote those, and so on; the target's own writes into its own entry are left out, they count
  * for nothing). Per entry, writer and field only the writes the derivation can count are taken: the
  * newest accepted value (for `sig`/`dh` the newest `MAX_CANDIDATE_KEYS` distinct keys, for `removed`
  * the newest `true`), so repeated writes into an entry cannot push the notice over its limits. Other devices' entries stay out of it. Only for a device whose removal counts in this
@@ -124,14 +124,31 @@ export function removalNotice(
       // `too-large`; older or unaccepted writes of the same writer never decide anything.
       const accept = acceptOf(field, valid);
       const room = field === 'sig' || field === 'dh' ? MAX_CANDIDATE_KEYS : 1;
+      // Audit 77: the derivation also counts ANY verified identity write of a voucher into an entry as
+      // an edge of the vouching graph, whatever its value, so the newest write per writer and identity
+      // field is taken even when its value is refused (at most one extra write per writer and field).
+      const edge = field !== 'removed';
       const taken = new Map<string, unknown[]>();
+      const edged = new Set<string>();
       for (const { change, value } of writes) {
-        if (change.device === target || !isNoticeChange(change, collection)) continue;
-        if (!accept(value)) continue;
-        const values = taken.get(change.device) ?? [];
-        if (values.length >= room || values.includes(value)) continue;
-        values.push(value);
-        taken.set(change.device, values);
+        // the target's own writes into its own entry count for nothing; its writes into other entries
+        // are edges of the graph (the receiver, being the target, holds them itself and skips them)
+        if (!isNoticeChange(change, collection)) continue;
+        if (change.device === target && id === target) continue;
+        let take = false;
+        if (accept(value)) {
+          const values = taken.get(change.device) ?? [];
+          if (values.length < room && !values.includes(value)) {
+            values.push(value);
+            taken.set(change.device, values);
+            take = true;
+          }
+        }
+        if (edge && !edged.has(change.device)) {
+          edged.add(change.device);
+          take = true;
+        }
+        if (!take) continue;
         picked.set(`${change.device}#${change.seq}`, change);
         if (picked.size > REMOVAL_LIMITS.maxChanges) return { ok: false, reason: 'too-large' };
         if (!visited.has(change.device)) {
