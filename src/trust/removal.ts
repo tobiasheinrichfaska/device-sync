@@ -11,6 +11,7 @@
 // by the log's parser, only signed `set` writes to the device list, ascending by device and number, no
 // repeat, at most `REMOVAL_LIMITS.maxChanges`, at most `maxBytes` bytes; the text is exactly what
 // `JSON.stringify` writes. Errors are codes, never sentences.
+import { isUint8Array } from '../core/bytes.ts';
 import { isAppId } from '../core/appid.ts';
 import { allowsOnly, guarded } from '../core/hook.ts';
 import { isPoint } from '../core/keys.ts';
@@ -201,7 +202,7 @@ function removalNoticeOf(
   bytes: unknown,
   options: RemovalReadOptions,
 ): readonly Change[] | undefined {
-  if (!(bytes instanceof Uint8Array) || bytes.length > REMOVAL_LIMITS.maxBytes) return undefined;
+  if (!isUint8Array(bytes) || bytes.length > REMOVAL_LIMITS.maxBytes) return undefined;
   if (!looksLikeRemovalNotice(appId, bytes)) return undefined;
   const text = decodeUtf8(bytes);
   if (text === undefined) return undefined;

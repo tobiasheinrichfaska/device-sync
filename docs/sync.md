@@ -258,7 +258,7 @@ stopped waiting for (`round-timeout`, detail `snapshot`).
 The receiver takes a snapshot only in the round of its own `want` (`stale-round` otherwise, decided before the
 snapshot is strictly read), only from the
 peer that made it (`producer` is the peer, else `snapshot-refused` with detail `wrong-producer`), at most
-`maxSnapshotsPerStep` per step (one over the cap does not use up the wait), and only through `catchUp`: the hook `trustProducer`, the producer's
+`maxSnapshotsPerStep` per step (one over the cap is kept, one per peer and set, and judged first in a later step; the wait stays open and ends with the usual `round-timeout`), and only through `catchUp`: the hook `trustProducer`, the producer's
 signature, every retained change judged individually (signature, chain, `mayWrite`, `allowFinalDelete`,
 `fieldRules`, `rights` are the set's judge options), and the set's approval hook as `CatchUpOptions.approval`
 (`not-approved`, and `held-change` while the replica holds a change back under the snapshot's stand). **One

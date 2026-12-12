@@ -1,3 +1,4 @@
+import { isUint8Array } from '../core/bytes.ts';
 import { isAppId } from '../core/appid.ts';
 import { allowsOnly, guarded, swallowThenable } from '../core/hook.ts';
 import { FORMAT_VERSION, base64url, fromBase64url, marker } from '../core/index.ts';
@@ -99,7 +100,7 @@ export function createInvitation(
       : o.voucher.canVouch(inviter, [inviter]),
   );
   if (!allowed) return { ok: false, reason: 'not-allowed' };
-  if (!(random instanceof Uint8Array) || random.length !== 16) {
+  if (!isUint8Array(random) || random.length !== 16) {
     return { ok: false, reason: 'bad-random' };
   }
   // A finite fractional clock reading is floored (as everywhere in this layer); anything else is `bad-time`.

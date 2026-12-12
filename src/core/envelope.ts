@@ -5,6 +5,7 @@
 // Inside, the AUTHOR signs app, sender, channel, day and content, so a carrier cannot relabel it.
 // Wire details and what is and is not hidden: docs/wire-format.md, "Envelope".
 import { base64url, sha256Text } from './encoding.ts';
+import { isUint8Array } from './bytes.ts';
 import { isDay } from './day.ts';
 import { importPublicKey } from './keys.ts';
 import { marker } from './markers.ts';
@@ -340,7 +341,7 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
   }
   if (!isDeviceText(channel)) return refuse('bad-channel');
   if (!isDay(day)) return refuse('bad-day');
-  if (!(body instanceof Uint8Array)) return refuse('bad-input');
+  if (!isUint8Array(body)) return refuse('bad-input');
   if (typeof random !== 'function') return refuse('bad-random');
   if (!Array.isArray(recipients) || recipients.length === 0) return refuse('no-recipients');
   // The length of the list AS PASSED counts against `maxFans`, repeats included (pinned by the vectors).
@@ -365,9 +366,7 @@ export async function sealEnvelope(params: EnvelopeSealParams): Promise<Envelope
   const draw = (length: number): Uint8Array<ArrayBuffer> | undefined => {
     try {
       const bytes = random(length);
-      return bytes instanceof Uint8Array && bytes.length === length
-        ? new Uint8Array(bytes)
-        : undefined;
+      return isUint8Array(bytes) && bytes.length === length ? new Uint8Array(bytes) : undefined;
     } catch {
       return undefined;
     }

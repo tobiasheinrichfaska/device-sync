@@ -2,6 +2,7 @@
 // keeps non-extractable (in the browser key store). One text in one spelling; the app, the data set and
 // the version are bound as authenticated data. Pure: the IV comes from the injected `random`, every
 // check that costs nothing runs before WebCrypto is touched, and nothing here throws on foreign input.
+import { isUint8Array } from '../core/bytes.ts';
 import { marker } from '../core/markers.ts';
 import {
   TAG_BYTES,
@@ -138,7 +139,7 @@ export async function sealGroupState(
   } catch {
     return { ok: false, reason: 'bad-random' };
   }
-  if (!(iv instanceof Uint8Array) || iv.length !== REST_IV_BYTES) {
+  if (!isUint8Array(iv) || iv.length !== REST_IV_BYTES) {
     return { ok: false, reason: 'bad-random' };
   }
   try {

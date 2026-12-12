@@ -1,6 +1,7 @@
 // Encrypting opaque bytes under the key of an epoch. One message key per message (HKDF from the
 // group key with a fresh salt), so no nonce is ever reused. The epoch, the key id, the app, the data
 // set and the app's context are bound into the key derivation and the authenticated data.
+import { isUint8Array } from '../core/bytes.ts';
 import { TAG_BYTES, isPlain } from '../core/secure.ts';
 import { fromBase64url } from '../core/encoding.ts';
 import { marker } from '../core/markers.ts';
@@ -48,12 +49,7 @@ export async function encryptGroup(params: EncryptParams): Promise<Encrypted> {
   const { appId, state, plaintext, random } = params;
   const lim = resolveGroupLimits(params.limits);
   const context = params.context ?? '';
-  if (
-    !appOk(appId) ||
-    !isPlain(state) ||
-    !(plaintext instanceof Uint8Array) ||
-    !contextOk(context)
-  ) {
+  if (!appOk(appId) || !isPlain(state) || !isUint8Array(plaintext) || !contextOk(context)) {
     return { ok: false, reason: 'bad-input' };
   }
   if (plaintext.length > lim.maxPlaintextBytes) return { ok: false, reason: 'too-large' };
@@ -72,7 +68,7 @@ export async function encryptGroup(params: EncryptParams): Promise<Encrypted> {
   } catch {
     return { ok: false, reason: 'bad-random' };
   }
-  if (!(salt instanceof Uint8Array) || salt.length !== SALT_BYTES) {
+  if (!isUint8Array(salt) || salt.length !== SALT_BYTES) {
     return { ok: false, reason: 'bad-random' };
   }
   try {

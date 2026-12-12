@@ -1,4 +1,4 @@
-# Handover for a new agent (2026-12-09)
+# Handover for a new agent (2026-12-12)
 
 This document lets a fresh session pick the work up. Read the project instructions file in the repository checkout first (layers, limitations, rules; it is not part of the npm package),
 then this file. Private details (names of the apps this package was extracted from, the audit of what
@@ -8,7 +8,7 @@ names no private project, on purpose (`tests/coupling.test.ts` fails if one appe
 ## 1. State
 
 - Work happens on a feature branch and goes in through a pull request (only the owner merges). CI
-  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 301 files, 2946 passed (1 skipped),
+  ("Tests": typecheck, format, tests, build) must be green. Local run: `npm run typecheck`, `npx vitest run` = 304 files, 2956 passed (1 skipped),
   `npx prettier --check src tests docs` clean.
 - Version 0.0.0, `"private": true`, nothing published or tagged. The README's "Not security-reviewed by
   a human" notice stays until the owner says so after a human security review.

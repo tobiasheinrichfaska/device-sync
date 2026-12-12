@@ -21,6 +21,7 @@ import {
   sha256,
 } from './secure.ts';
 import { base64url } from './encoding.ts';
+import { isUint8Array } from './bytes.ts';
 import { claimEphemeral, releaseEphemeral } from './ephemerals.ts';
 
 const utf8 = new TextEncoder();
@@ -292,7 +293,7 @@ export async function openSession(params: SessionParams): Promise<SessionOpening
       return confirmed;
     },
     async seal(plaintext) {
-      if (!(plaintext instanceof Uint8Array)) return { ok: false, reason: 'bad-input' };
+      if (!isUint8Array(plaintext)) return { ok: false, reason: 'bad-input' };
       if (plaintext.length > limits.maxPlaintextBytes) return { ok: false, reason: 'too-large' };
       if (sent >= limits.maxMessages) return { ok: false, reason: 'counter-limit' };
       // The counter is taken before the first await, so concurrent calls get different numbers.

@@ -2,6 +2,7 @@
 // device whose payload is signed by the issuing device's signing key (core `signText`), so a grant
 // is authenticated by the signature and not only by the static agreement keys of the file. Who may
 // send a grant is the trust layer's decision (`GroupTrust`). Randomness is a parameter; no clock.
+import { isUint8Array } from '../core/bytes.ts';
 import { base64url, fromBase64url } from '../core/encoding.ts';
 import { openFile, readFileHeader, sealFile } from '../core/file.ts';
 import { importPublicKey } from '../core/keys.ts';
@@ -255,7 +256,7 @@ export async function rotateGroup(
   } catch {
     return { ok: false, reason: 'bad-random' };
   }
-  if (!(key instanceof Uint8Array) || key.length !== KEY_BYTES) {
+  if (!isUint8Array(key) || key.length !== KEY_BYTES) {
     return { ok: false, reason: 'bad-random' };
   }
   const kid = await deriveKeyId(appId, state.dataSet, epoch, key);

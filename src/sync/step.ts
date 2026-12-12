@@ -783,6 +783,7 @@ async function run(
       }
       if (sp.snapWait && elapsed(now, sp.snapWait.startedMs, snapWaitMs)) {
         sp.snapWait = undefined;
+        sp.heldSnap = undefined;
         note('round-timeout', device, 'snapshot');
       }
     }
@@ -836,6 +837,7 @@ async function run(
   }
 
   // 6. What came in.
+  await judgeHeld();
   collectedCount = collected.length;
   if (collectedCount > 0) state.busyUntil = now + lim.busyHoldMs;
   for (const message of collected) {
@@ -1126,10 +1128,38 @@ async function run(
     if (snap.producer !== peer.device || snap.set !== ctx.name) {
       return note('snapshot-refused', peer.device, 'wrong-producer');
     }
-    // over the per-step cap the wait stays: the peer's snapshot is not lost for a window, it is judged later
+    // over the per-step cap the packet is kept (one per peer and set, the wait stays) and judged in a later step
     if (snapshotsJudged >= lim.maxSnapshotsPerStep) {
+      ps.heldSnap = { id: roundId, snap };
       return note('snapshot-rate-limited', peer.device);
     }
+    return judgeSnapshot(ctx, peer, ps, snap);
+  }
+
+  /** Over-cap snapshots of earlier steps, judged before new messages (the wait is still open for them). */
+  async function judgeHeld(): Promise<void> {
+    for (const [device, p] of [...state.peers]) {
+      for (const [name, ps] of [...p.sets]) {
+        const held = ps.heldSnap;
+        if (!held) continue;
+        if (snapshotsJudged >= lim.maxSnapshotsPerStep) return;
+        ps.heldSnap = undefined;
+        const peer = roster.peers.get(device);
+        const ctx = ctxs.get(name);
+        if (!peer || !ctx || !may(ctx, peer) || !cfg.snapshot) continue;
+        if (!ps.snapWait || ps.snapWait.id !== held.id) continue;
+        await refresh();
+        await judgeSnapshot(ctx, peer, ps, held.snap as Snapshot);
+      }
+    }
+  }
+
+  async function judgeSnapshot(
+    ctx: SetCtx,
+    peer: Peer,
+    ps: SetPeerState,
+    snap: Snapshot,
+  ): Promise<void> {
     ps.snapWait = undefined;
     snapshotsJudged += 1;
     const hook = ctx.options.approval?.hook;
@@ -1137,7 +1167,7 @@ async function run(
       limits: parseOptions.limits,
       deviceId: valid.deviceId,
       judge: ctx.judged,
-      trustProducer: cfg.snapshot.trustProducer,
+      trustProducer: cfg.snapshot?.trustProducer ?? (() => false),
       ...(hook ? { approval: hook } : {}),
     });
     if (!result.ok) {

@@ -1,3 +1,4 @@
+import { isUint8Array } from '../core/bytes.ts';
 import { FORMAT_VERSION, importPublicKey, marker, signText, verifyText } from '../core/index.ts';
 import { isAppId } from '../core/appid.ts';
 import { resolveValidators } from './ids.ts';
@@ -88,7 +89,7 @@ export async function signMeetingCode(
 /** A scanned code, strictly read; undefined for anything that is not exactly the shape. Never throws. */
 export function parseMeetingCode(o: ProtocolOptions, bytes: Uint8Array): MeetingCode | undefined {
   try {
-    if (!(bytes instanceof Uint8Array) || bytes.length > MAX_BYTES) return undefined;
+    if (!isUint8Array(bytes) || bytes.length > MAX_BYTES) return undefined;
     const text = decodeUtf8(bytes);
     if (text === undefined) return undefined;
     const raw = parseJson(text);

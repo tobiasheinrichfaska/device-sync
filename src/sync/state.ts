@@ -56,6 +56,8 @@ export interface SetPeerState {
   wantSnapshot: boolean;
   /** A snapshot asked for and not yet taken (or timed out). */
   snapWait?: { readonly id: string; readonly startedMs: number } | undefined;
+  /** A snapshot of the awaited round that came in over `maxSnapshotsPerStep`: judged first in a later step. */
+  heldSnap?: { readonly id: string; readonly snap: unknown } | undefined;
   /** When this device last asked this peer for a snapshot of this set. */
   snapAskedMs?: number;
   /** When this device last made a snapshot of this set for this peer. */

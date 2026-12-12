@@ -1,3 +1,4 @@
+import { isUint8Array } from '../core/bytes.ts';
 import { allowsOnly } from '../core/hook.ts';
 import type { RelayInvitationContext, Validators } from './types.ts';
 
@@ -13,7 +14,7 @@ export const MAX_RELAY_INVITATION = 400;
 
 /** A new device id from 16 random bytes (the caller supplies the randomness). */
 export function newDeviceId(random: Uint8Array): string {
-  if (!(random instanceof Uint8Array) || random.length !== 16) {
+  if (!isUint8Array(random) || random.length !== 16) {
     throw new TypeError('a device id needs 16 random bytes');
   }
   let hex = '';
