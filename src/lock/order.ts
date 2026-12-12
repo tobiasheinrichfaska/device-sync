@@ -189,7 +189,14 @@ export async function applyLockOrder(
     const next: LockState =
       o.op === 'lock'
         ? { ...state, held: true, by: o.from, opN: o.n }
-        : { ...state, held: false, by: null, opN: o.n };
+        : {
+            ...state,
+            held: false,
+            by: null,
+            // the next lock hands out the wipe again, unless another lock still holds
+            wiped: state.expired || state.clock ? state.wiped : false,
+            opN: o.n,
+          };
     return { ok: true, state: next, order: o };
   } catch {
     return { ok: false, reason: 'bad-input' };

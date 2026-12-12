@@ -64,7 +64,7 @@ peer's clock when it made its file, is not newer than the last one; for a `remot
 the time of the contact by more than `skewMs`; for a device or clock lock this is the device clock, for a `remote` lock it is the SERVER time `at` of the answer, not the device clock, so a peer file is compared with the server's time; `created-in-future` below still compares with the device clock), `created-in-future` (that clock is more than 10 minutes, or `skewMs` when larger, ahead of the device clock: otherwise one peer could pin the memory far ahead and every honest file would be `old`). A contact without `created` keeps the remembered one. Whether the peer is trusted and whether the data show this device removed
 is the caller's check (trust layer: `deviceStatus`); it only passes a contact it accepts and calls
 `lockRemoved` otherwise. With `revive` a counted contact lifts an expiry or clock lock (not a clock lock whose clock still reads below the high-water mark, see above); without it
-only a new `lockStart` does (the server variant: a locked device is wiped at its next contact).
+only a new `lockStart` does (the server variant: a locked device is wiped at its next contact). A lifted lock (a counted `revive` contact, an `unlock` order) also clears the `wiped` mark, so the next lock hands out the wipe again.
 
 ## Starting again after a final lock
 
