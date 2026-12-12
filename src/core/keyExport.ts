@@ -142,6 +142,9 @@ export async function importDeviceKeys(
   const sig = readJwk(raw.sig);
   const dh = readJwk(raw.dh);
   if (!sig || !dh) return fail('unreadable');
+  // one scalar for both signing and agreement is cross-protocol key reuse (every other entry point
+  // refuses `sig === dh` too)
+  if (sig.d === dh.d || (sig.x === dh.x && sig.y === dh.y)) return fail('inconsistent');
   // exactly the text the writer makes: no other spelling of the same keys
   if (text !== JSON.stringify({ v: 1, sig, dh })) return fail('unreadable');
   try {

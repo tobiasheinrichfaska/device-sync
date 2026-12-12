@@ -53,6 +53,15 @@ describe('export and import of device keys', () => {
     expect(Object.keys(o.dh as object)).toEqual(['kty', 'crv', 'x', 'y', 'd']);
   });
 
+  it('refuses one key used for both signing and agreement (audit 86)', async () => {
+    const exported = await exportDeviceKeys(await generateExportableDeviceKeys());
+    if (!exported.ok) throw new Error(exported.reason);
+    const o = JSON.parse(exported.text) as { sig: object };
+    const same = await importDeviceKeys(JSON.stringify({ v: 1, sig: o.sig, dh: o.sig }));
+    expect(same.ok).toBe(false);
+    if (!same.ok) expect(same.reason).toBe('inconsistent');
+  });
+
   it('refuses the wrong keys, a mixed pair and every other spelling', async () => {
     const a = await exportDeviceKeys(await generateExportableDeviceKeys());
     const b = await exportDeviceKeys(await generateExportableDeviceKeys());

@@ -2,6 +2,7 @@
 
 ## 0.0.0 (unreleased)
 
+- audit 86 (core): `importDeviceKeys` refuses (`inconsistent`) a key text whose signing and agreement halves are the same key (cross-protocol key reuse; every other entry point already refused `sig === dh`); `tests/core/keyexport.test.ts`
 - audit 85 (log): the repeat guard of `receiveJudged` remembered only the first 256 non-last pieces, so past that a duplicated piece was judged and counted twice again; the hashes are now kept in a set up to 100000 (the default session budget in changes; extended in place like the judging state); `docs/wire-format.md` also names `readChanges`/`receiveJudged` among the entry points that throw `invalid appId` (accepted scope rule); `tests/log/audit84.test.ts`
 - audit 84 (log): an identical repeat of a non-last `changes` piece (a transport that delivers twice) is no longer judged again in `receiveJudged`; it was counted twice against `maxSessionChanges`, `maxSessionChars` and the `quota` hook, so an honest session could be cut short; `tests/log/audit84.test.ts`
 - audit 83 (relay, docs): `readDevicesAnswer` accepts `hoechstens` only up to 500 (a full list of twice that fits the 300000-character bound), the `docs/sync.md` limits table is one table again.
