@@ -104,7 +104,7 @@ export type Refusal = 'unreadable' | 'forged' | 'unexpected' | 'diverged';
  * `Session.subjectDevice`).
  */
 export type RefusalReason =
-  Reason | 'unparsable' | 'repeated-stand' | 'repeated-done' | 'tip-mismatch';
+  Reason | 'unparsable' | 'repeated-stand' | 'repeated-done' | 'repeated-changes' | 'tip-mismatch';
 
 /** What a session needs beyond the parser's options. */
 export interface SessionOptions extends ParseOptions {
@@ -133,6 +133,8 @@ export interface Session {
   readonly waiting: number;
   /** The other's last piece arrived. */
   readonly allReceived: boolean;
+  /** Hash of the last piece (an identical repeat is ignored, another last piece is refused). */
+  readonly lastHash?: string;
   /** This device has sent its `done` message. */
   readonly ownDone: boolean;
   readonly peer?: { readonly vector: VersionVector; readonly fingerprint: string };
@@ -510,6 +512,7 @@ export function onSyncMessage(
     };
   }
   if (message.t === 'changes') {
+    if (message.last && session.allReceived) return lastAgain(session, replica, message);
     const merged: MergeResult & { readonly approval?: ApprovalReport } = options.approval
       ? mergeApproved(replica, message.changes, options.approval)
       : merge(replica, message.changes);
@@ -527,7 +530,8 @@ export function onSyncMessage(
         : {}),
       taken: session.taken + merged.applied,
       waiting: merged.held.length,
-      allReceived: message.last,
+      allReceived: session.allReceived || message.last,
+      ...(message.last ? { lastHash: hashOfChanges(message) } : {}),
       ...(message.last && message.more ? { peerMore: true } : {}),
     };
     if (!message.last || session.ownDone)
@@ -558,6 +562,24 @@ export function onSyncMessage(
     replica,
     send: [],
   };
+}
+
+/** The hash that tells an identical repeat of the last piece from a second one. */
+const hashOfChanges = (message: { changes: readonly Change[]; more?: boolean }): string =>
+  hashOf({ changes: message.changes, more: message.more === true });
+
+/**
+ * A second `last` piece. The last piece ends the changes of the other side: another one would restart
+ * every per-session budget (`maxSessionChanges`, `quota`, group limits). An identical repeat (a
+ * transport that delivers twice) is ignored, a different one ends the session.
+ */
+function lastAgain(
+  session: Session,
+  replica: Replica,
+  message: { changes: readonly Change[]; more?: boolean },
+): Step {
+  if (session.lastHash === hashOfChanges(message)) return { session, replica, send: [] };
+  return refused(session, replica, 'unexpected', 'repeated-changes');
 }
 
 /** A short hash of a message's content, to tell an identical repeat from a different message. */
@@ -636,6 +658,7 @@ export async function receiveJudged(
   const message = parseSyncMessage(raw, options);
   if (!message) return refused(session, replica, 'unreadable', 'unparsable');
   if (message.t !== 'changes') return onSyncMessage(session, replica, message, options);
+  if (message.last && session.allReceived) return lastAgain(session, replica, message);
   if (options.fieldRules && !judge.fieldRules) judge = { ...judge, fieldRules: options.fieldRules };
   const limits = resolveLimits(options.limits);
   const admission = await admit(
@@ -676,6 +699,7 @@ export async function receiveJudged(
       first?.detail,
     );
   }
+  const lastHash = hashOfChanges(message);
   const step = onSyncMessage(
     open,
     replica,
@@ -687,6 +711,7 @@ export async function receiveJudged(
     session: {
       ...step.session,
       waiting: step.session.waiting + read.pending.length,
+      ...(step.session.refusal ? {} : { lastHash }),
       ...(read.truncated ? { truncated: true } : {}),
     },
   };

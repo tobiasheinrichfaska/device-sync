@@ -471,7 +471,12 @@ offending piece (in `receiveJudged`: of the whole session) is taken. `Session.re
   names the device whose history differs, `refusalDevice` stays unset; see `proveEquivocation`.
 - `unexpected`: a DIFFERENT second `stand` (`repeated-stand`) or a different second `done`
   (`repeated-done`) in one session. Every `stand` costs an answer, so one is enough. An IDENTICAL
-  repeat (a transport that delivers a message twice) is ignored: no answer, no refusal.
+  repeat (a transport that delivers a message twice) is ignored: no answer, no refusal. A
+  SECOND `changes` message with `last: true` that differs from the first one is refused as
+  `unexpected` with the reason `repeated-changes`: otherwise each further last piece would restart
+  the per-session budgets (`maxSessionChanges`, `maxSessionChars`, `maxGroupChanges`, the `quota`
+  hook). An identical repeat of the last piece is ignored. (Pieces before the last may come in any
+  order, so a non-last piece after the last one is not refused; it is never taken.)
 
 **Memory.** `receiveJudged` holds verified changes (to take), verified erased changes (waiting for
 their deletion) and changes whose author's key is unknown, at most `maxSessionChanges` changes and
