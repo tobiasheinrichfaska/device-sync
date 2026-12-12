@@ -54,4 +54,34 @@ describe('a duplicated non-last piece is not counted twice', () => {
     expect(step.session.refusal).toBeUndefined();
     expect(step.session.taken).toBe(4);
   });
+
+  it('also past 256 pieces', async () => {
+    let x: Replica = emptyReplica('x');
+    for (let i = 0; i < 300; i += 1) x = written(x, `r${i}`, { t: 'v' });
+    x = insertSignatures(x, await signOwnChanges(APP, pair.privateKey, x, SET));
+    const many = [...x.log];
+    const n = emptyReplica('n');
+    let step: Step = { session: startSession(n).session, replica: n, send: [] };
+    const quota = (_d: string, c: number): boolean => c <= 300;
+    const j: JudgeOptions = { ...judge, quota };
+    for (const c of many.slice(0, 299)) {
+      step = await receiveJudged(step.session, step.replica, json(piece([c], false)), j, {});
+    }
+    step = await receiveJudged(
+      step.session,
+      step.replica,
+      json(piece([many[298] as Change], false)),
+      j,
+      {},
+    );
+    step = await receiveJudged(
+      step.session,
+      step.replica,
+      json(piece([many[299] as Change], true)),
+      j,
+      {},
+    );
+    expect(step.session.refusal).toBeUndefined();
+    expect(step.session.taken).toBe(300);
+  }, 60000);
 });

@@ -136,10 +136,13 @@ export interface Session {
   /** Hash of the last piece (an identical repeat is ignored, another last piece is refused). */
   readonly lastHash?: string;
   /**
-   * Hashes of the non-last pieces received so far (at most `MAX_PIECE_HASHES`): after the last piece
-   * only an identical repeat of one of them is ignored, any other `changes` piece is refused.
+   * Hashes of the non-last pieces received so far (at most `MAX_PIECE_HASHES`, the default session
+   * budget in changes, so a long session is covered; the set is extended in place like the judging
+   * state): an identical repeat of one of them is ignored (before the last piece without being
+   * judged or counted again, after it without touching the result), any other `changes` piece after
+   * the last is refused.
    */
-  readonly pieceHashes?: readonly string[];
+  readonly pieceHashes?: ReadonlySet<string>;
   /** This device has sent its `done` message. */
   readonly ownDone: boolean;
   readonly peer?: { readonly vector: VersionVector; readonly fingerprint: string };
@@ -574,16 +577,17 @@ export function onSyncMessage(
 const hashOfChanges = (message: { changes: readonly Change[]; more?: boolean }): string =>
   hashOf({ changes: message.changes, more: message.more === true });
 
-const MAX_PIECE_HASHES = 256;
+const MAX_PIECE_HASHES = 100_000;
 
 /** The session's piece hashes with this non-last piece added (nothing more is kept past the cap). */
 function withPieceHash(
   session: Session,
   message: { changes: readonly Change[]; more?: boolean },
-): { pieceHashes: readonly string[] } | Record<string, never> {
-  const held = session.pieceHashes ?? [];
-  if (held.length >= MAX_PIECE_HASHES) return {};
-  return { pieceHashes: [...held, hashOfChanges(message)] };
+): { pieceHashes: ReadonlySet<string> } | Record<string, never> {
+  const held = (session.pieceHashes as Set<string> | undefined) ?? new Set<string>();
+  if (held.size >= MAX_PIECE_HASHES) return {};
+  held.add(hashOfChanges(message));
+  return { pieceHashes: held };
 }
 
 /**
@@ -597,7 +601,7 @@ function piecesAgain(
   message: { changes: readonly Change[]; more?: boolean; last: boolean },
 ): Step {
   if (message.last) return lastAgain(session, replica, message);
-  if (session.pieceHashes?.includes(hashOfChanges(message))) return { session, replica, send: [] };
+  if (session.pieceHashes?.has(hashOfChanges(message))) return { session, replica, send: [] };
   return refused(session, replica, 'unexpected', 'repeated-changes');
 }
 
@@ -694,7 +698,7 @@ export async function receiveJudged(
   if (session.allReceived) return piecesAgain(session, replica, message);
   // An identical repeat of a non-last piece (a transport that delivers twice) is not judged again:
   // it would be counted twice against `maxSessionChanges`, `maxSessionChars` and the `quota` hook.
-  if (!message.last && session.pieceHashes?.includes(hashOfChanges(message))) {
+  if (!message.last && session.pieceHashes?.has(hashOfChanges(message))) {
     return { session, replica, send: [] };
   }
   if (options.fieldRules && !judge.fieldRules) judge = { ...judge, fieldRules: options.fieldRules };

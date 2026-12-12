@@ -31,7 +31,7 @@ whose prototype is not `Object.prototype` or null), functions (so a `toJSON` mem
 ## Markers
 
 `marker(appId, kind, version)` = `${appId}-${kind}:${version}`. `appId` must match
-`^[a-z][a-z0-9]{1,15}$`. `marker` throws `invalid appId` for anything else: in the low-level layers (the strict wire readers and writers of core, post and group, e.g. `readPostMessage`, `readMailbox`, `readEnvelope`, `parseHello`, `parseSealedMessage`, `readFileHeader`, `addEnvelopes`, `pruneMailbox`, `postStart`, `dayChecks`, `mailboxCheck`, `envelopeId`, `parseGrant`) an invalid app id is a programming error and throws. Only the drivers and predicates named in `docs/sync.md` and `docs/channel.md` answer a code or `false`. Every marker enters hashes, key derivation and AAD, so a different `appId` never
+`^[a-z][a-z0-9]{1,15}$`. `marker` throws `invalid appId` for anything else: in the low-level layers (the strict wire readers and writers of core, post and group, e.g. `readPostMessage`, `readMailbox`, `readEnvelope`, `parseHello`, `parseSealedMessage`, `readFileHeader`, `addEnvelopes`, `pruneMailbox`, `postStart`, `dayChecks`, `mailboxCheck`, `envelopeId`, `parseGrant`) and in the log layer's judging entry points (`readChanges`, `receiveJudged`, `signChange`; an empty data set is the same mistake) an invalid app id is a programming error and throws (`readChanges` and `receiveJudged` only once a key is known; before that a change is pending). Only the drivers and predicates named in `docs/sync.md` and `docs/channel.md` answer a code or `false`. Every marker enters hashes, key derivation and AAD, so a different `appId` never
 produces the same bytes. All markers of this format use version `2` (`FORMAT_VERSION`).
 
 ## Device keys and points
@@ -480,7 +480,7 @@ offending piece (in `receiveJudged`: of the whole session) is taken. `Session.re
   the per-session budgets (`maxSessionChanges`, `maxSessionChars`, `maxGroupChanges`, the `quota`
   hook). An identical repeat of the last piece is ignored. Pieces before the last may come in any
   order, but after the last piece a `changes` piece that is not an identical repeat of a piece already
-  received (the first 256 non-last pieces are remembered by hash) is refused the same way
+  received (the non-last pieces are remembered by hash, up to 100000) is refused the same way
   (`repeated-changes`); the refusal leaves what the session already took and sent untouched, and
   nothing in such a piece is judged or merged.
 
