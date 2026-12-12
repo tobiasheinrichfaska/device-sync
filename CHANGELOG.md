@@ -2,6 +2,7 @@
 
 ## 0.0.0 (unreleased)
 
+- audit 89 (sync): the exchange file's notice slot refuses a lone surrogate (`bad-input` when made, refused by the payload reader), as the wire rules say of every strict reader; `readStandMemory` takes the app's `deviceId` predicate so a stored stand memory built under an app-specific device id rule reads back after a restart; `tests/sync/audit89.test.ts`
 - audit 88 (lock): the audit 87 change cleared the `wiped` mark too eagerly: an `unlock` order no longer clears it for a removed device, and a counted `revive` contact no longer clears it while an operator hold remains (the wipe is handed out again only after the device was really unlocked); `tests/lock/audit87.test.ts`
 - audit 87 (lock): the `wiped` mark was never cleared, so after a first wipe and a lifted lock (counted `revive` contact, `unlock` order) a later expiry or operator lock handed out no wipe; a counted contact that lifts an expiry or clock lock and an `unlock` order (when no other lock holds) now clear it; `docs/lock.md`; `tests/lock/audit87.test.ts`
 - audit 86 (core): `importDeviceKeys` refuses (`inconsistent`) a key text whose signing and agreement halves are the same key (cross-protocol key reuse; every other entry point already refused `sig === dh`); `tests/core/keyexport.test.ts`

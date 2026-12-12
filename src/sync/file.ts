@@ -116,10 +116,17 @@ export function rememberStand(
   return out;
 }
 
+const LONE_SURROGATE = /\p{Cs}/u;
+
 /** A stored memory, strictly (version vectors by the log's reader, names of one spelling); else undefined. */
 export function readStandMemory(
   raw: unknown,
-  options: { readonly maxPeers?: number; readonly maxSets?: number } = {},
+  options: {
+    readonly maxPeers?: number;
+    readonly maxSets?: number;
+    /** The app's device id predicate (as the exchange file's `valid.deviceId`); default: the log layer's. */
+    readonly deviceId?: (id: string) => boolean;
+  } = {},
 ): StandMemory | undefined {
   try {
     return readMemory(raw, options);
@@ -130,7 +137,11 @@ export function readStandMemory(
 
 function readMemory(
   raw: unknown,
-  options: { readonly maxPeers?: number; readonly maxSets?: number },
+  options: {
+    readonly maxPeers?: number;
+    readonly maxSets?: number;
+    readonly deviceId?: (id: string) => boolean;
+  },
 ): StandMemory | undefined {
   const lim = resolveSyncLimits();
   const maxPeers = options.maxPeers ?? lim.maxRememberedPeers;
@@ -151,7 +162,9 @@ function readMemory(
     }
     const copy = dict<VersionVector>();
     for (const [set, vector] of Object.entries(sets)) {
-      const read = isSetName(set) ? parseVector(vector) : undefined;
+      const read = isSetName(set)
+        ? parseVector(vector, options.deviceId ? { deviceId: options.deviceId } : {})
+        : undefined;
       if (!read) return undefined;
       copy[set] = read;
     }
@@ -229,7 +242,12 @@ function readPayload(
       return undefined;
     }
     const notice = raw.notice;
-    if (notice !== null && (typeof notice !== 'string' || notice.length > lim.maxNoticeChars)) {
+    if (
+      notice !== null &&
+      (typeof notice !== 'string' ||
+        notice.length > lim.maxNoticeChars ||
+        LONE_SURROGATE.test(notice))
+    ) {
       return undefined;
     }
     const parse = {
@@ -373,7 +391,8 @@ export async function makeExchangeFile(
     params.replica.device !== own.device ||
     !Number.isFinite(params.nowMs) ||
     !Number.isFinite(new Date(params.nowMs).getTime()) ||
-    (params.notice !== undefined && params.notice.length > lim.maxNoticeChars)
+    (params.notice !== undefined &&
+      (params.notice.length > lim.maxNoticeChars || LONE_SURROGATE.test(params.notice)))
   ) {
     return refuse('bad-input');
   }

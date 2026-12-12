@@ -182,7 +182,7 @@ The file is sealed for ONE device (`sealFile`) and its payload is one compact JS
   budget, `more` when cut), signed, gapless per device, an erased change with its deletion.
 - `post` is at most `maxExchangeEnvelopes` envelopes of the mailbox, chosen as in the relay exchange (current days first, newest within a day); `notice` is an opaque text of at most
   `maxNoticeChars` that the package never reads (a slot for an app message, for example about a removal).
-- **Stand memory** (`StandMemory`, `rememberStand`, `readStandMemory`): per peer and set the last stand heard.
+- **Stand memory** (`StandMemory`, `rememberStand`, `readStandMemory`, which takes the app's `deviceId` predicate as `takeExchangeFile` does): per peer and set the last stand heard.
   Only stands received are remembered, never "what I sent" (a file may be lost). A newly received stand replaces
   the one remembered (a peer restored from an older backup gets the numbers it lacks), holds at most
   `maxRememberedPeers` peers (the one touched earliest goes), and costs a wrong memory one gap that the next
