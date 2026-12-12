@@ -154,10 +154,16 @@ describe('pieces in any order never corrupt a replica (judged session)', () => {
       const b = await signed(filled('b', 6 + Math.floor(rnd() * 10), rnd));
       const parts = piecesFor(a, b);
       let step = { session: startSession(a).session as Session, replica: a };
-      for (const part of shuffled(parts, rnd)) {
+      const order = shuffled(parts, rnd);
+      // Audit 81: a piece that is not the last one arriving AFTER the last piece ends the session
+      // (`unexpected`, `repeated-changes`); everything else must be refused never.
+      const lateIndex = order.findIndex((p) => p.t === 'changes' && p.last);
+      const late = order.slice(lateIndex + 1).some((p) => p.t === 'changes');
+      for (const part of order) {
         step = await receiveJudged(step.session, step.replica, json(part), judge, SMALL);
       }
-      expect(step.session.refusal).toBeUndefined();
+      if (late) expect(step.session.refusalReason).toBe('repeated-changes');
+      else expect(step.session.refusal).toBeUndefined();
       expectSound(step.replica);
       const [x, y] = plainSession(step.replica, b);
       expect(fingerprint(x)).toBe(fingerprint(y));

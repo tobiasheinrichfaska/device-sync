@@ -484,22 +484,22 @@ public key. Valid while `now < bis <= now + 3660` (one hour plus 60 seconds of c
 
 `POST /v1/einschreiben`, no access. The body has **exactly one** way, as before, and optional other members:
 
-| Member             | Meaning                                                                                 |
-| ------------------ | --------------------------------------------------------------------------------------- |
-| `nachweis`         | a proof (old way, group `1`)                                                            |
-| `einladung`        | an invitation `e1` (old way, group `1`) or `e2` (new)                                   |
-| `gruender`         | a founder ticket                                                                        |
-| `passwort`         | a developer password, then `app` and `mandant` too                                      |
-| `geraetSchluessel` | the device's public key (raw, 87 characters, a point on the curve); optional, see below |
-| `rolle`            | the role the device claims; only with `nachweis` or `einladung` `e1`; optional          |
-| `app`, `mandant`   | only with `passwort`: the app and the group; with any other way they are `unlesbar`     |
+| Member             | Meaning                                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `nachweis`         | a proof (old way, group `1`)                                                                          |
+| `einladung`        | an invitation `e1` (old way, group `1`) or `e2` (new)                                                 |
+| `gruender`         | a founder ticket                                                                                      |
+| `passwort`         | a developer password, then `app` and `mandant` too                                                    |
+| `geraetSchluessel` | the device's public key (raw, 87 characters, a point on the curve); optional, see below               |
+| `rolle`            | the role the device claims; only with `nachweis` or `einladung` `e1` and `geraetSchluessel`; optional |
+| `app`, `mandant`   | only with `passwort`: the app and the group; with any other way they are `unlesbar`                   |
 
 - `geraetSchluessel` is optional in group `1` where the old access is still served and **required** (`unlesbar`
   without it) in every other group, where the old procedure is strict and for `gruender` and `passwort`. A
   value that is not exactly 87 characters of base64url or not a point of the curve is `unlesbar`.
 - `rolle` must be one of the three forms. With `e2`, `gruender` and `passwort` the role comes from the invitation
   or is `buero`; a member `rolle` there is `unlesbar` (and uses nothing up). With the old ways it is a claim of
-  the new device that the relay cannot check (default `ohne`): a device with a claimed role gets no right
+  the new device that the relay cannot check (default `ohne`; the client sends it only together with the key and answers `bad-argument` for a role without a signer): a device with a claimed role gets no right
   beyond what the role rules give it, so an app that needs a role it can trust enrols by `e2`.
 - A **password** is looked up by `(app, mandant)` in the relay's list (the existing relay keeps scrypt hashes
   with an end time, a most number of uses and whether the group may already have devices). Refusals:

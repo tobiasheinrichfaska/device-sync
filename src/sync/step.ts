@@ -1,3 +1,4 @@
+import { isUint8Array } from '../core/bytes.ts';
 import { allowsOnly } from '../core/hook.ts';
 // One step of the sync driver. The app calls `syncOnce` when it likes (a timer, a poll loop, a
 // visibility change); the step reads the clock only from its parameter, keeps no timer and never
@@ -409,8 +410,12 @@ function shapeCollected(cap: number): (value: unknown) => CollectAllValue | unde
         const from = (m as { from?: unknown }).from;
         const content = (m as { content?: unknown }).content;
         const age = (m as { ageMs?: unknown }).ageMs;
-        if (typeof from !== 'string' || !(content instanceof Uint8Array)) return undefined;
-        messages.push({ from, content, ageMs: typeof age === 'number' ? age : 0 });
+        if (typeof from !== 'string' || !isUint8Array(content)) return undefined;
+        messages.push({
+          from,
+          content: Uint8Array.from(content),
+          ageMs: typeof age === 'number' ? age : 0,
+        });
       }
       if (!rawPresent.every((p) => typeof p === 'string')) return undefined;
       let interrupted: CollectAllValue['interrupted'];
@@ -1714,10 +1719,9 @@ export function queueFile(
   const lim = resolveSyncLimits(cfg.limits);
   let frames: ReturnType<typeof frameOf> | undefined;
   try {
-    frames =
-      file instanceof Uint8Array
-        ? frameOf(cfg.trust.appId, file, checkedRandom(cfg.random))
-        : undefined;
+    frames = isUint8Array(file)
+      ? frameOf(cfg.trust.appId, Uint8Array.from(file), checkedRandom(cfg.random))
+      : undefined;
   } catch (error) {
     if (!(error instanceof RandomFailure)) throw error;
   }

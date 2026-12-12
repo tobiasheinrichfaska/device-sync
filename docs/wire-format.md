@@ -478,8 +478,11 @@ offending piece (in `receiveJudged`: of the whole session) is taken. `Session.re
   SECOND `changes` message with `last: true` that differs from the first one is refused as
   `unexpected` with the reason `repeated-changes`: otherwise each further last piece would restart
   the per-session budgets (`maxSessionChanges`, `maxSessionChars`, `maxGroupChanges`, the `quota`
-  hook). An identical repeat of the last piece is ignored. (Pieces before the last may come in any
-  order, so a non-last piece after the last one is not refused; it is never taken.)
+  hook). An identical repeat of the last piece is ignored. Pieces before the last may come in any
+  order, but after the last piece a `changes` piece that is not an identical repeat of a piece already
+  received (the first 256 non-last pieces are remembered by hash) is refused the same way
+  (`repeated-changes`); the refusal leaves what the session already took and sent untouched, and
+  nothing in such a piece is judged or merged.
 
 **Memory.** `receiveJudged` holds verified changes (to take), verified erased changes (waiting for
 their deletion) and changes whose author's key is unknown, at most `maxSessionChanges` changes and
@@ -678,7 +681,8 @@ itself is always a root and its own writes always count.
    under the keys T0 gives the writer, not only the newest) are collected. A device that is in P only
    through a removed voucher is not in T0, so the keys it writes carry no authority. More than one distinct `sig` or `dh`: `d` is not
    trusted through the chain (reason `key-conflict`); a met device keeps the keys learned in person,
-   a conflicting vouch is ignored and reported (`key-mismatch`). More than one distinct `relayId`: the
+   a conflicting vouch is ignored and reported (`key-mismatch`). A relay id may change (re-enrolment), so for it only the newest write of each voucher counts; more than one distinct
+   such newest `relayId` across the vouchers: the
    relay id is dropped (`relay-conflict`), the device stays trusted. **What a removed device wrote
    carries no authority for key conflicts, nor does what a device in P only through a removed device
    wrote, and a removed device does not vouch** (what it introduced

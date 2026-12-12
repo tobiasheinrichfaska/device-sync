@@ -37,7 +37,7 @@ describe('coupling guard', () => {
   it('no file names a private project or its domain', () => {
     const hits: string[] = [];
     for (const path of files(ROOT)) {
-      if (path === SELF || /\.(png|jpg|ico)$/.test(path)) continue;
+      if (path === SELF || /\.(png|jpg|ico|tgz)$/.test(path)) continue;
       const text = readFileSync(path, 'utf8');
       // Whole words only: the repository owner's name contains one of them.
       for (const word of FORBIDDEN) {

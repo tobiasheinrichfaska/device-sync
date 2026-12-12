@@ -12,6 +12,7 @@
 //   "want":<version vector>   asker to answerer, a new round: send me a snapshot (my stand is this)
 //   "snap":<snapshot>         answerer to asker, in the round of `want`
 import { isAppId } from '../core/appid.ts';
+import { isUint8Array } from '../core/bytes.ts';
 import { allowsOnly } from '../core/hook.ts';
 import { hasDuplicateKeys, isCompactJson } from '../core/json.ts';
 import { marker } from '../core/markers.ts';
@@ -173,12 +174,13 @@ export function readPacket(
 
 function readPacketUnguarded(
   appId: string,
-  bytes: unknown,
+  input: unknown,
   options: ParseOptions,
   post: Partial<PostLimits> | undefined,
   expectSnapshot: ((set: string, round: string) => boolean) | undefined,
 ): Packet | undefined {
-  if (!(bytes instanceof Uint8Array) || bytes.length === 0) return undefined;
+  if (!isUint8Array(input) || input.length === 0) return undefined;
+  const bytes = Uint8Array.from(input);
   if (bytes.length > maxPacketBytes(options, post) || !looksLikePacket(appId, bytes)) {
     return undefined;
   }

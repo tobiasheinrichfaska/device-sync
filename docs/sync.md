@@ -80,7 +80,9 @@ without that check. A peer that is in sync is asked again every `idleRoundMs`.
 - _Presentation_: data authored by removed devices is shown as untrusted (`deviceStatus`).
 - _Re-admission_: a removed id stays removed; a returning device enrols with a new id.
 - The relay id of a device must be written into its entry (`addDevice(..., { relayId })`) by a vouching
-  device; the package never learns a relay id from the relay.
+  device; the package never learns a relay id from the relay. A relay id may change (re-enrolment at the
+  relay): the vouching device writes the new one with `addDevice` again and its newest write counts; only
+  vouchers whose newest ids differ make the id `relay-conflict` (dropped, the device cannot be addressed).
 
 ## Data sets
 

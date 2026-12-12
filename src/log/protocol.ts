@@ -135,6 +135,11 @@ export interface Session {
   readonly allReceived: boolean;
   /** Hash of the last piece (an identical repeat is ignored, another last piece is refused). */
   readonly lastHash?: string;
+  /**
+   * Hashes of the non-last pieces received so far (at most `MAX_PIECE_HASHES`): after the last piece
+   * only an identical repeat of one of them is ignored, any other `changes` piece is refused.
+   */
+  readonly pieceHashes?: readonly string[];
   /** This device has sent its `done` message. */
   readonly ownDone: boolean;
   readonly peer?: { readonly vector: VersionVector; readonly fingerprint: string };
@@ -512,7 +517,7 @@ export function onSyncMessage(
     };
   }
   if (message.t === 'changes') {
-    if (message.last && session.allReceived) return lastAgain(session, replica, message);
+    if (session.allReceived) return piecesAgain(session, replica, message);
     const merged: MergeResult & { readonly approval?: ApprovalReport } = options.approval
       ? mergeApproved(replica, message.changes, options.approval)
       : merge(replica, message.changes);
@@ -531,6 +536,7 @@ export function onSyncMessage(
       taken: session.taken + merged.applied,
       waiting: merged.held.length,
       allReceived: session.allReceived || message.last,
+      ...(message.last ? {} : withPieceHash(session, message)),
       ...(message.last ? { lastHash: hashOfChanges(message) } : {}),
       ...(message.last && message.more ? { peerMore: true } : {}),
     };
@@ -567,6 +573,33 @@ export function onSyncMessage(
 /** The hash that tells an identical repeat of the last piece from a second one. */
 const hashOfChanges = (message: { changes: readonly Change[]; more?: boolean }): string =>
   hashOf({ changes: message.changes, more: message.more === true });
+
+const MAX_PIECE_HASHES = 256;
+
+/** The session's piece hashes with this non-last piece added (nothing more is kept past the cap). */
+function withPieceHash(
+  session: Session,
+  message: { changes: readonly Change[]; more?: boolean },
+): { pieceHashes: readonly string[] } | Record<string, never> {
+  const held = session.pieceHashes ?? [];
+  if (held.length >= MAX_PIECE_HASHES) return {};
+  return { pieceHashes: [...held, hashOfChanges(message)] };
+}
+
+/**
+ * A `changes` piece after the last one. Only an identical repeat of a piece already received (a
+ * transport that delivers twice) is ignored; anything else ends the session without touching what was
+ * taken, so a forged piece cannot spoil a completed session.
+ */
+function piecesAgain(
+  session: Session,
+  replica: Replica,
+  message: { changes: readonly Change[]; more?: boolean; last: boolean },
+): Step {
+  if (message.last) return lastAgain(session, replica, message);
+  if (session.pieceHashes?.includes(hashOfChanges(message))) return { session, replica, send: [] };
+  return refused(session, replica, 'unexpected', 'repeated-changes');
+}
 
 /**
  * A second `last` piece. The last piece ends the changes of the other side: another one would restart
@@ -658,7 +691,7 @@ export async function receiveJudged(
   const message = parseSyncMessage(raw, options);
   if (!message) return refused(session, replica, 'unreadable', 'unparsable');
   if (message.t !== 'changes') return onSyncMessage(session, replica, message, options);
-  if (message.last && session.allReceived) return lastAgain(session, replica, message);
+  if (session.allReceived) return piecesAgain(session, replica, message);
   if (options.fieldRules && !judge.fieldRules) judge = { ...judge, fieldRules: options.fieldRules };
   const limits = resolveLimits(options.limits);
   const admission = await admit(
@@ -681,7 +714,13 @@ export async function receiveJudged(
     );
   }
   const judging = admission.judging;
-  if (!message.last) return { session: buffering(session, judging), replica, send: [] };
+  if (!message.last) {
+    return {
+      session: buffering({ ...session, ...withPieceHash(session, message) }, judging),
+      replica,
+      send: [],
+    };
+  }
   const { judging: _j, ...open } = session;
   const read = await settle(replica, judging, judge, {
     limits,

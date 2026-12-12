@@ -74,7 +74,9 @@ export interface CredentialStore {
  * `e1` of a device. Revision 2 adds an invitation `e2` (the role and the group come with it), a
  * founder ticket and a developer password (both need the device key, `signer`). `role` is a claim
  * of the new device and is taken only by the old ways (proof, `e1`); the relay cannot check it, so
- * it gives such a device no right to block or list others.
+ * it gives such a device no right to block or list others. A `role` needs a client built with a
+ * `signer` (it is sent together with the key); without one `enrol` answers `bad-argument` instead of
+ * dropping the role and enrolling with the relay default.
  */
 export type Enrolment =
   | { readonly proof: string; readonly role?: string }
@@ -1263,6 +1265,9 @@ export class RelayClient {
     const way = this.wayOf(how);
     if (!way) return local('bad-argument');
     const signer = this.o.signer;
+    // A claimed role travels only with the device key (revision 2); a version-1 relay does not know the
+    // member. Without a signer it would be dropped silently, so it is refused before anything is sent.
+    if (way.role !== undefined && !signer) return local('bad-argument');
     // An invitation of revision 2 is taken in together with this device's key: without a signer nothing is sent.
     if (way.member === 'einladung' && !way.old && !signer) return local('no-signer');
     const request = (withKey: boolean) => {

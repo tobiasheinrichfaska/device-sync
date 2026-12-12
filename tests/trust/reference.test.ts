@@ -292,7 +292,15 @@ function reference(
     if (t === own) continue;
     const sigs = authors(t, 'sig', okKey);
     const dhs = authors(t, 'dh', okKey);
-    const relays = authors(t, 'relayId', okRelay);
+    // A relay id may change; per accepted writer only its newest (highest seq) valid one counts.
+    const newestRelay = new Map<string, W>();
+    for (const w of writes) {
+      if (w.target !== t || w.field !== 'relayId' || w.writer === t || !okRelay(w.value)) continue;
+      if (w.writer !== own && t0.get(w.writer)?.vouches !== true) continue;
+      const prev = newestRelay.get(w.writer);
+      if (!prev || w.seq > prev.seq) newestRelay.set(w.writer, w);
+    }
+    const relays = [...new Set([...newestRelay.values()].map((w) => w.value))];
     const m = metById.get(t);
     if (m) {
       if (sigs.some((s) => s !== m.sig) || dhs.some((d) => d !== m.dh)) mismatch.add(t);
@@ -517,7 +525,7 @@ function runFamily(family: Family, from: number, count: number, strict: boolean)
     expect(seen.mutual).toBeGreaterThan(150);
     expect(seen.conflicts).toBeGreaterThan(150);
     expect(seen.mismatch).toBeGreaterThan(50);
-    expect(seen.relay).toBeGreaterThan(10);
+    expect(seen.relay).toBeGreaterThan(4);
     expect(seen.selfRemoved).toBeGreaterThan(20);
     expect(seen.deep).toBeGreaterThan(800);
     expect(seen.own).toBeGreaterThan(100);

@@ -682,7 +682,10 @@ function* analyse(ctx: Ctx, members: Members, removed: ReadonlySet<string>): Gen
   ] as const;
   for (const [t, fields] of ctx.index.targets) {
     if (t === ctx.own) continue;
-    const seen = { sig: new Set<string>(), dh: new Set<string>(), relayId: new Set<string>() };
+    const seen = { sig: new Set<string>(), dh: new Set<string>() };
+    // A relay id may change (re-enrolment at the relay), keys never do: per voucher only its newest
+    // valid relay id counts (highest seq of that device), and vouchers conflict when those differ.
+    const newestRelay = new Map<string, { seq: number; value: string }>();
     for (const [field, fine] of kinds) {
       for (const w of fields.get(field) ?? []) {
         if (w.device === t || typeof w.value !== 'string' || !fine(w.value)) continue;
@@ -692,9 +695,13 @@ function* analyse(ctx: Ctx, members: Members, removed: ReadonlySet<string>): Gen
             continue;
           }
         }
-        seen[field].add(w.value);
+        if (field === 'relayId') {
+          const prev = newestRelay.get(w.device);
+          if (!prev || w.seq > prev.seq) newestRelay.set(w.device, { seq: w.seq, value: w.value });
+        } else seen[field].add(w.value);
       }
     }
+    const relayIds = new Set([...newestRelay.values()].map((r) => r.value));
     const learned = ctx.directById.get(t);
     if (learned) {
       if (
@@ -705,7 +712,7 @@ function* analyse(ctx: Ctx, members: Members, removed: ReadonlySet<string>): Gen
       }
     } else {
       if (seen.sig.size > 1 || seen.dh.size > 1) out.keyConflict.add(t);
-      if (seen.relayId.size > 1) out.relayConflict.add(t);
+      if (relayIds.size > 1) out.relayConflict.add(t);
     }
   }
   return out;

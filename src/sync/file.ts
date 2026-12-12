@@ -59,6 +59,7 @@ import {
   type Trust,
 } from '../trust/index.ts';
 import { FORBIDDEN_NAMES } from '../log/validate.ts';
+import { isUint8Array } from '../core/bytes.ts';
 import { allowsOnly, swallowThenable } from '../core/hook.ts';
 import { resolveSyncLimits, type SyncCode } from './limits.ts';
 import type { SyncHeld } from './sets.ts';
@@ -207,11 +208,12 @@ export function readExchangePayload(
 
 function readPayload(
   appId: string,
-  bytes: Uint8Array,
+  input: Uint8Array,
   cfg: Pick<SyncConfig, 'log' | 'limits' | 'post'>,
   deviceId: (id: string) => boolean,
 ): FilePayload | undefined {
-  if (!(bytes instanceof Uint8Array)) return undefined;
+  if (!isUint8Array(input)) return undefined;
+  const bytes = input;
   const lim = resolveSyncLimits(cfg.limits);
   if (bytes.length === 0 || bytes.length > lim.maxExchangeFileBytes) return undefined;
   const text = decodeUtf8(bytes);
@@ -623,7 +625,7 @@ export async function takeExchangeFile(
   if (
     !trustNamesOk(cfg.trust) ||
     params.replica.device !== own.device ||
-    !(params.file instanceof Uint8Array) ||
+    !isUint8Array(params.file) ||
     !Number.isFinite(params.nowMs) ||
     !Number.isFinite(new Date(params.nowMs).getTime())
   ) {
