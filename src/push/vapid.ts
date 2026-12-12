@@ -102,11 +102,16 @@ export async function buildVapid(p: VapidParams): Promise<PushResult<Vapid, Vapi
     // A private key that does not belong to the public one would give a token the push service refuses.
     if (!(await crypto.subtle.verify(ES256, publicKey, signature, utf8.encode(input))))
       return fail('key-mismatch');
-    return pass({
-      header: `vapid t=${input}.${base64url(signature)}, k=${p.publicKey}`,
-      audience,
-      expiresS,
-    });
+    const header = `vapid t=${input}.${base64url(signature)}, k=${p.publicKey}`;
+    // `checkVapid` (and the relay) refuse a header over `ringVapidMax`: never sign one. The subject is
+    // named when the header without it would fit, else the host (the audience) is too long.
+    if (header.length > PUSH_LIMITS.ringVapidMax) {
+      if (p.subject === undefined) return fail('audience');
+      const { subject: _omit, ...bare } = p;
+      const without = await buildVapid(bare);
+      return fail(without.ok ? 'subject' : 'audience');
+    }
+    return pass({ header, audience, expiresS });
   } catch {
     return fail('crypto');
   }

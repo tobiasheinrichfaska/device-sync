@@ -288,6 +288,9 @@ function* evaluate(ctx: Ctx, members: Members, t: string): Gen<Found | undefined
   return { entry, logEntry, keys: new Set([learned.sig]) };
 }
 
+/** A voucher flag that flipped this many times in one closure is pinned to non-voucher (audit 82). */
+const MAX_VOUCHER_FLIPS = 4;
+
 const byDevice = (a: readonly [string, unknown], b: readonly [string, unknown]): number =>
   a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
 
@@ -327,6 +330,8 @@ function* closure(ctx: Ctx, excluded: ReadonlySet<string>): Gen<Members> {
   }
   for (const t of ctx.index.byWriter.get(ctx.own) ?? []) dirty.add(t);
   const maxRounds = 64 + 4 * (ctx.index.targets.size + ctx.direct.length);
+  const flips = new Map<string, number>();
+  const pinned = new Set<string>();
   for (let round = 0; dirty.size > 0 && round < maxRounds; round += 1) {
     const staged: [string, Found][] = [];
     for (const t of dirty) {
@@ -363,7 +368,18 @@ function* closure(ctx: Ctx, excluded: ReadonlySet<string>): Gen<Members> {
     for (const t of changed) {
       const m = members.get(t) as Member;
       const was = m.voucher;
-      m.voucher = can(m.entry);
+      m.voucher = pinned.has(t) ? false : can(m.entry);
+      if (m.voucher !== was) {
+        // A flag that keeps flipping (devices that demote each other) is pinned to non-voucher once
+        // it flipped MAX_VOUCHER_FLIPS times: rounds are synchronous, so every device pins the same
+        // members in the same round, and the cost of the closure stays a small multiple of the writes.
+        const n = (flips.get(t) ?? 0) + 1;
+        flips.set(t, n);
+        if (n >= MAX_VOUCHER_FLIPS) {
+          pinned.add(t);
+          m.voucher = false;
+        }
+      }
       if (was || m.voucher) for (const w of ctx.index.byWriter.get(t) ?? []) next.add(w);
     }
     dirty = next;
@@ -584,16 +600,26 @@ function* removalsOf(ctx: Ctx, members: Members): Gen<Set<string>> {
       },
     };
   }
-  /** The reachability for the devices removed so far (rebuilt only when a removal was added). */
+  /**
+   * The reachability for the devices removed so far. Only a removed device that has outgoing edges
+   * (it vouches and wrote an identity field into another entry) can change what another device
+   * needs, so only those are blocked; a removed leaf changes no chain to any other device, and the
+   * tree is rebuilt only when this set grew (audit 82: a chain with a junk removal per level cost a
+   * rebuild per level).
+   */
   let full: Reach | undefined;
   let current: Reach | undefined;
   let currentFor = -1;
   function* reachNow(removed: ReadonlySet<string>): Gen<Reach> {
-    const blocked = new Set([...removed].filter((id) => id !== ctx.own));
+    const blocked = new Set<string>();
+    for (const id of removed) {
+      if (id === ctx.own || !vouches(id)) continue;
+      if ((yield* edges(id)).length > 0) blocked.add(id);
+    }
     if (blocked.size === 0) return (full ??= yield* reach(NONE));
-    if (currentFor !== removed.size) {
+    if (currentFor !== blocked.size) {
       current = yield* reach(blocked);
-      currentFor = removed.size;
+      currentFor = blocked.size;
     }
     return current as Reach;
   }

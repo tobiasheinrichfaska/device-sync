@@ -630,6 +630,12 @@ itself is always a root and its own writes always count.
    that is later given another role by a vouching device stops vouching, but whoever it introduced
    while it vouched is not taken out of P again by that (P only grows: a device that joined stays, the
    rounds are bounded, so a derivation always ends; test `N10` in `tests/trust/review5.test.ts`).
+   Devices that demote each other (each writes a role that withdraws the other's vouching, both newer
+   than the introducing write) would make the voucher flags flip every round: a flag that has flipped
+   4 times in one derivation is pinned to non-voucher for the rest of it. Rounds are synchronous, so
+   every device pins the same members in the same round whatever the delivery order, and the work
+   stays a small multiple of the writes (`tests/trust/audit82.test.ts`); flags that never reach 4
+   flips behave as before.
    What this means in the demotion cases: whoever the voucher introduced WHILE its newest entry said
    it vouches stays in P; the voucher flag follows the newest entry, so what it introduces after the
    demotion does not join, and a device that was only waiting for a vouch from it when the demotion
@@ -721,7 +727,10 @@ checkable device (rule 5: not only T), derives once per replica state, and lists
 collection in `neverErase`.
 
 Cost. One pass over the log builds an index of the entries (kept per log array); the rounds then
-touch only the entries a newly vouching device wrote, so a chain of 400 devices derives in about 10 ms
+touch only the entries a newly vouching device wrote (a voucher flag that flips 4 times is pinned to
+non-voucher, so mutually demoting devices cannot make the rounds repeat), the removal pass rebuilds its
+reachability tree only when a removed device that has outgoing vouching edges was added (a removed
+leaf changes no chain), so a chain of 400 devices derives in about 10 ms
 once its signatures are checked (checks are remembered per change). `readChanges` of a long chain is
 linear in practice because the key source is asked against the replica plus the waiting changes (see
 "Verdicts").

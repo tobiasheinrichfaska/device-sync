@@ -809,9 +809,11 @@ async function run(
   // 5. Collect (asking the presence of the peers in the same call).
   let collected: readonly CollectedMessage[] = [];
   const ask = [
-    ...roster.byRelay.keys(),
-    ...[...state.noticeTargets.values()].map((t) => t.relayId),
-    ...[...state.noticeWatch.values()].map((t) => t.relayId),
+    ...new Set([
+      ...roster.byRelay.keys(),
+      ...[...state.noticeTargets.values()].map((t) => t.relayId),
+      ...[...state.noticeWatch.values()].map((t) => t.relayId),
+    ]),
   ].slice(0, 200);
   const got = await hostileRelay<CollectAllValue>(
     () =>
@@ -1576,6 +1578,8 @@ async function run(
     const smallBudget = lim.maxDropsPerStep - bulkFramesPerStep(lim);
     for (let call = 0; call < lim.maxDropsPerStep; call += 1) {
       const batch: { device: string; content: Uint8Array; q: Queued }[] = [];
+      // the relay refuses two recipients with one relay id: one entry per relay id in a batch
+      const batchRelay = new Set<string>();
       for (const [device, all] of state.outbox) {
         const trusted = roster.peers.get(device);
         const peer = trusted ?? state.noticeTargets.get(device);
@@ -1590,7 +1594,10 @@ async function run(
           small && (!big || (smallSent.get(device) ?? 0) < smallBudget) ? small : (big ?? small);
         if (!q) continue;
         const content = q.frames[q.next];
-        if (content) batch.push({ device, content, q });
+        if (content && !batchRelay.has(peer.relayId)) {
+          batchRelay.add(peer.relayId);
+          batch.push({ device, content, q });
+        }
         if (batch.length >= 50) break;
       }
       if (batch.length === 0) return;

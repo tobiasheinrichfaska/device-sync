@@ -53,9 +53,16 @@ export function noticeTargetsOf(
     candidates.push({ id, peer: { device: id, dh: entry.dh, relayId }, rank });
   }
   // presence is not known yet: devices that are never present must not hold the slots for good
-  candidates.sort((x, y) => x.rank - y.rank);
   const out = new Map<string, Peer>();
-  for (const c of candidates.slice(0, Math.max(0, max))) {
+  // two removed devices may name one relay id: only the first (by rank, then id) is a target, so the
+  // relay is never asked or sent to the same id twice
+  const usedRelay = new Set<string>();
+  for (const c of candidates.sort(
+    (x, y) => x.rank - y.rank || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0),
+  )) {
+    if (out.size >= Math.max(0, max)) break;
+    if (usedRelay.has(c.peer.relayId)) continue;
+    usedRelay.add(c.peer.relayId);
     out.set(c.id, c.peer);
     state.noticeAsked.delete(c.id);
     state.noticeAsked.set(c.id, nowMs);
@@ -82,13 +89,16 @@ export function noticeWatchOf(
 ): Map<string, Peer> {
   const out = new Map<string, Peer>();
   const removed = new Set(trust.removed);
+  const usedRelay = new Set<string>();
+  for (const t of targets.values()) usedRelay.add(t.relayId);
   for (const id of state.told.keys()) {
     if (out.size >= Math.max(0, max)) break;
     if (!removed.has(id) || targets.has(id) || state.noticeLapsed.has(id)) continue;
     const entry = trust.checkableById.get(id);
     const relayId = entry?.relayId;
     if (!entry || relayId === undefined || !RELAY_DEVICE_ID.test(relayId)) continue;
-    if (relayId === ownRelayId || roster.byRelay.has(relayId)) continue;
+    if (relayId === ownRelayId || roster.byRelay.has(relayId) || usedRelay.has(relayId)) continue;
+    usedRelay.add(relayId);
     out.set(id, { device: id, dh: entry.dh, relayId });
   }
   return out;

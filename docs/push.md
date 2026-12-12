@@ -114,7 +114,7 @@ before the self-check, and `checkVapid` refuses the high-s twin (`s` replaced by
 verifier that does not look) with the code `signature`.
 
 `checkVapid` is stricter than RFC 8292 on purpose (one spelling, `t` before `k`, only the claims above, the
-JWT header exactly as written). A push service may be more liberal; a token built here passes both.
+JWT header exactly as written). A push service may be more liberal; a token built here passes both: `buildVapid` refuses (`audience`, or `subject` when the subject alone makes it too long) a header over `ringVapidMax`, which `checkVapid` would refuse as `header`.
 
 ### Service worker template
 
